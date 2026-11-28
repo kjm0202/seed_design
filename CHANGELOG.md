@@ -1,3 +1,16 @@
+## 2.2.0
+
+Based on SEED Design React/CSS 3.5.0.
+
+### Changes
+
+- **Attachments:** Show a video duration badge on image items with `SeedAttachmentItem.duration`, as `2:05` below an hour and `1:02:05` from an hour on. Screen readers hear a phrase such as "재생시간 1시간 2분 5초" (new `SeedLabel.playbackDuration`, `durationHours`, `durationMinutes`, and `durationSeconds`). `durationLabel` replaces the visible text, and `copyWith(clearDuration: true)` removes the badge.
+- **Attachments:** Blur the thumbnail behind the representative badge (2px backdrop blur).
+
+### Example and web
+
+- **Attachments:** Add a Video Duration demo to the AttachmentDisplayField page.
+
 ## 2.1.0
 
 Based on SEED Design React 3.4.0 and CSS/rootage 3.4.1.
