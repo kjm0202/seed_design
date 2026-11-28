@@ -1386,6 +1386,34 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+    testWidgets('the video duration demo shows duration badges', (
+      tester,
+    ) async {
+      await open(tester, '/attachment-display-field');
+      final field = find.byWidgetPredicate(
+        (w) =>
+            w is SeedAttachmentDisplayField &&
+            w.label == 'Video Duration (재생시간 배지)',
+      );
+      await tester.ensureVisible(field);
+      final input = tester.widget<SeedAttachmentInput>(
+        find.descendant(of: field, matching: find.byType(SeedAttachmentInput)),
+      );
+      expect(input.items.map((item) => item.duration), [
+        null,
+        const Duration(seconds: 125),
+        const Duration(seconds: 3725),
+      ]);
+      expect(
+        find.descendant(of: field, matching: find.text('2:05')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: field, matching: find.text('1:02:05')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('Form layout and serialization', () {

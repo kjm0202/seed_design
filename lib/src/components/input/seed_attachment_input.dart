@@ -1,6 +1,7 @@
 import '../../localization/seed_localizations.dart';
 
 import 'dart:math' as math;
+import 'dart:ui' as ui show ImageFilter;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -58,6 +59,9 @@ enum SeedAttachmentType {
 // Keep the sliver's horizontal extent estimate in sync with its actual tile.
 const double _attachmentFileTileWidth = 160.0;
 
+// typeImage.enabled.badge·durationBadge backdropBlur (rootage 3.5.0).
+const double _attachmentBadgeBackdropBlur = 2.0;
+
 /// A model describing an attachment item.
 class SeedAttachmentItem {
   /// Creates an immutable attachment presentation record.
@@ -65,7 +69,8 @@ class SeedAttachmentItem {
   /// [imageProvider] are external display values. [type] defaults to image
   /// and [status] to completed. [progress] is app-supplied upload progress.
   /// [isRepresentative], [readOnly], [enabled], [isDragging] and
-  /// [removeEnabled] configure item badges and interaction.
+  /// [removeEnabled] configure item badges and interaction. [duration] and
+  /// [durationLabel] show a video duration badge on image items.
   const SeedAttachmentItem({
     required this.id,
     this.name,
@@ -80,6 +85,8 @@ class SeedAttachmentItem {
     this.enabled = true,
     this.isDragging = false,
     this.removeEnabled = true,
+    this.duration,
+    this.durationLabel,
   });
 
   /// Stable identifier used by controller updates and list keys.
@@ -113,6 +120,22 @@ class SeedAttachmentItem {
   /// Defaults: false, true, false and true, respectively.
   final bool readOnly, enabled, isDragging, removeEnabled;
 
+  /// Video duration shown in a badge at the top-left of an image item, like
+  /// the React `AttachmentInputItemDurationBadge` / `AttachmentDisplayItem
+  /// DurationBadge` snippets' `seconds` (React 3.5.0). Null shows no badge.
+  ///
+  /// The badge reads `m:ss` below an hour and `h:mm:ss` from an hour on,
+  /// such as `2:05` and `1:02:05`. Fractions of a second are dropped, hours
+  /// keep counting past a day, and a negative duration shows `0:00`. Screen
+  /// readers hear a phrase such as "재생시간 1시간 2분 5초". File items do not
+  /// show the badge, as in the official `type=image`-only recipe.
+  final Duration? duration;
+
+  /// Replaces the badge's visible text, like passing children to the official
+  /// `ItemDurationBadge`. When [duration] is also set, screen readers still
+  /// hear its spoken phrase; otherwise they hear this text.
+  final String? durationLabel;
+
   /// Returns [imageProvider], a [NetworkImage] for [thumbnailUrl], or null.
   ImageProvider? get effectiveImageProvider =>
       imageProvider ??
@@ -120,7 +143,8 @@ class SeedAttachmentItem {
 
   /// Copies display values and status while preserving the original ID/type.
   /// Null arguments keep existing values; [clearProgress] explicitly clears
-  /// [progress] instead of retaining its previous value.
+  /// [progress] instead of retaining its previous value, and [clearDuration]
+  /// clears [duration] and [durationLabel] to remove the duration badge.
   SeedAttachmentItem copyWith({
     String? name,
     String? sizeText,
@@ -134,6 +158,9 @@ class SeedAttachmentItem {
     bool? isDragging,
     bool? removeEnabled,
     bool? isRepresentative,
+    Duration? duration,
+    String? durationLabel,
+    bool clearDuration = false,
   }) => SeedAttachmentItem(
     id: id,
     name: name ?? this.name,
@@ -148,6 +175,8 @@ class SeedAttachmentItem {
     isDragging: isDragging ?? this.isDragging,
     removeEnabled: removeEnabled ?? this.removeEnabled,
     isRepresentative: isRepresentative ?? this.isRepresentative,
+    duration: clearDuration ? null : duration ?? this.duration,
+    durationLabel: clearDuration ? null : durationLabel ?? this.durationLabel,
   );
 }
 
@@ -754,31 +783,54 @@ class SeedAttachmentInput extends StatelessWidget {
           ),
         ),
 
-        // Representative badge at bottom
+        // Representative badge at bottom. typeImage.enabled.badge blurs the
+        // thumbnail behind it (backdropBlur 2px, CSS 3.5.0); CSS blur() and
+        // Flutter's sigma share the Gaussian standard deviation.
         if (item.isRepresentative)
           Positioned(
             left: 0,
             right: 0,
             bottom: 0,
-            child: Container(
-              height: SeedDimension.x6,
-              padding: const EdgeInsets.symmetric(horizontal: SeedDimension.x1),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: colors.bg.overlay,
-                borderRadius: const BorderRadius.only(
-                  bottomLeft: Radius.circular(SeedRadius.r3),
-                  bottomRight: Radius.circular(SeedRadius.r3),
+            child: ClipRRect(
+              borderRadius: const BorderRadius.only(
+                bottomLeft: Radius.circular(SeedRadius.r3),
+                bottomRight: Radius.circular(SeedRadius.r3),
+              ),
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(
+                  sigmaX: _attachmentBadgeBackdropBlur,
+                  sigmaY: _attachmentBadgeBackdropBlur,
+                ),
+                child: Container(
+                  height: SeedDimension.x6,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: SeedDimension.x1,
+                  ),
+                  alignment: Alignment.center,
+                  color: colors.bg.overlay,
+                  child: Text(
+                    _representativeLabel ??
+                        SeedLocalizations.label(
+                          context,
+                          SeedLabel.representative,
+                        ),
+                    textAlign: TextAlign.center,
+                    style: typography.t2Medium.copyWith(
+                      color: const Color(0xFFFFFFFF),
+                    ),
+                  ),
                 ),
               ),
-              child: Text(
-                _representativeLabel ??
-                    SeedLocalizations.label(context, SeedLabel.representative),
-                textAlign: TextAlign.center,
-                style: typography.t2Medium.copyWith(
-                  color: const Color(0xFFFFFFFF),
-                ),
-              ),
+            ),
+          ),
+
+        if (item.duration != null || item.durationLabel != null)
+          Positioned(
+            top: SeedDimension.x1_5,
+            left: SeedDimension.x1_5,
+            child: _SeedAttachmentDurationBadge(
+              duration: item.duration,
+              label: item.durationLabel,
             ),
           ),
 
@@ -1611,4 +1663,97 @@ class _SeedAttachmentFileName extends StatelessWidget {
       style: style,
     );
   }
+}
+
+// Official AttachmentInput/AttachmentDisplay ItemDurationBadge
+// (attachment-input-item.yaml typeImage.enabled.durationBadge, React 3.5.0).
+class _SeedAttachmentDurationBadge extends StatelessWidget {
+  const _SeedAttachmentDurationBadge({this.duration, this.label});
+
+  final Duration? duration;
+  final String? label;
+
+  @override
+  Widget build(BuildContext context) {
+    final typography = context.seedTypography;
+    final text = label ?? _formatAttachmentDuration(duration!);
+    final spoken = duration == null
+        ? text
+        : SeedLocalizations.label(
+            context,
+            SeedLabel.playbackDuration,
+          ).replaceAll(
+            '{duration}',
+            _attachmentDurationPhrase(context, duration!),
+          );
+    // The registry snippet gives the badge role="img" with this phrase, so
+    // the visible digits are not read separately.
+    return Semantics(
+      container: true,
+      image: true,
+      label: spoken,
+      excludeSemantics: true,
+      child: ClipRRect(
+        borderRadius: SeedBorderRadius.full,
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(
+            sigmaX: _attachmentBadgeBackdropBlur,
+            sigmaY: _attachmentBadgeBackdropBlur,
+          ),
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: SeedDimension.x1_5,
+              vertical: SeedDimension.x0_5,
+            ),
+            color: SeedPalette.staticBlackAlpha800,
+            child: Text(
+              text,
+              maxLines: 1,
+              softWrap: false,
+              style: typography.t1Medium.copyWith(
+                color: SeedPalette.staticWhite,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// Whole seconds of [duration]; negative durations count as zero, like the
+// registry's formatDuration in production.
+({int hours, int minutes, int seconds}) _attachmentDurationParts(
+  Duration duration,
+) {
+  final total = duration.isNegative ? 0 : duration.inSeconds;
+  return (
+    hours: total ~/ 3600,
+    minutes: total % 3600 ~/ 60,
+    seconds: total % 60,
+  );
+}
+
+// `m:ss` below an hour and `h:mm:ss` from an hour on (CLDR `en`
+// durationUnit, as the rootage durationBadgeLabel describes).
+String _formatAttachmentDuration(Duration duration) {
+  final parts = _attachmentDurationParts(duration);
+  String pad(int value) => value.toString().padLeft(2, '0');
+  if (parts.hours == 0) return '${parts.minutes}:${pad(parts.seconds)}';
+  return '${parts.hours}:${pad(parts.minutes)}:${pad(parts.seconds)}';
+}
+
+// "1시간 2분 5초": zero units are left out and a zero duration reads "0초",
+// like the registry's formatDurationLabel.
+String _attachmentDurationPhrase(BuildContext context, Duration duration) {
+  final parts = _attachmentDurationParts(duration);
+  String unit(SeedLabel key, int count) =>
+      SeedLocalizations.label(context, key).replaceAll('{count}', '$count');
+  final units = [
+    if (parts.hours > 0) unit(SeedLabel.durationHours, parts.hours),
+    if (parts.minutes > 0) unit(SeedLabel.durationMinutes, parts.minutes),
+    if (parts.seconds > 0) unit(SeedLabel.durationSeconds, parts.seconds),
+  ];
+  return units.isEmpty ? unit(SeedLabel.durationSeconds, 0) : units.join(' ');
 }

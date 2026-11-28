@@ -29,6 +29,14 @@ enum SeedLabel {
   uploadingFile,
   /// Retry a failed upload
   retryUpload,
+  /// Spoken attachment video duration; template retains `{duration}`
+  playbackDuration,
+  /// Hours in a spoken duration; template retains `{count}`
+  durationHours,
+  /// Minutes in a spoken duration; template retains `{count}`
+  durationMinutes,
+  /// Seconds in a spoken duration; template retains `{count}`
+  durationSeconds,
   /// Retry a failed action
   retry,
   /// Remove an attachment
@@ -198,6 +206,10 @@ class SeedLocalizations extends StatelessWidget {
     SeedLabel.representative: 'Cover',
     SeedLabel.uploadingFile: 'Uploading attachment',
     SeedLabel.retryUpload: 'Retry',
+    SeedLabel.playbackDuration: 'Duration {duration}',
+    SeedLabel.durationHours: '{count} hr',
+    SeedLabel.durationMinutes: '{count} min',
+    SeedLabel.durationSeconds: '{count} sec',
     SeedLabel.retry: 'Retry',
     SeedLabel.deleteFile: 'Remove file',
     SeedLabel.deleteImage: 'Delete image',
@@ -250,6 +262,10 @@ class SeedLocalizations extends StatelessWidget {
     SeedLabel.representative: '대표',
     SeedLabel.uploadingFile: '첨부 파일 업로드 중',
     SeedLabel.retryUpload: '재시도',
+    SeedLabel.playbackDuration: '재생시간 {duration}',
+    SeedLabel.durationHours: '{count}시간',
+    SeedLabel.durationMinutes: '{count}분',
+    SeedLabel.durationSeconds: '{count}초',
     SeedLabel.retry: '재시도',
     SeedLabel.deleteFile: '파일 제거',
     SeedLabel.deleteImage: '이미지 삭제',

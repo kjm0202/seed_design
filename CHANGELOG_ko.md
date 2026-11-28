@@ -1,3 +1,16 @@
+## 2.2.0
+
+SEED Design React/CSS 3.5.0 기준입니다.
+
+### 변경 사항
+
+- **Attachments:** `SeedAttachmentItem.duration`으로 이미지 항목에 동영상 재생시간 뱃지를 표시합니다. 1시간 미만은 `2:05`, 1시간 이상은 `1:02:05` 형식입니다. 스크린리더는 "재생시간 1시간 2분 5초"처럼 읽습니다(`SeedLabel.playbackDuration`, `durationHours`, `durationMinutes`, `durationSeconds` 추가). `durationLabel`로 보이는 문구를 바꾸고, `copyWith(clearDuration: true)`로 뱃지를 없앱니다.
+- **Attachments:** 대표 뱃지 뒤의 썸네일을 흐리게 합니다(2px 백드롭 블러).
+
+### 예제와 웹
+
+- **Attachments:** AttachmentDisplayField 화면에 재생시간 뱃지 데모를 추가합니다.
+
 ## 2.1.0
 
 SEED Design React 3.4.0, CSS·rootage 3.4.1 기준입니다.
