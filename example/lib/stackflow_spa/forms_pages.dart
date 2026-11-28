@@ -1398,6 +1398,19 @@ class _AttachmentPage extends StatelessWidget {
               presetPrefix: 'customizing',
             ),
             _AttachmentDemo(
+              title: 'Video Duration (재생시간 배지)',
+              description: '동영상 항목에 ItemDurationBadge 표시',
+              display: true,
+              initialCount: 3,
+              presetPrefix: 'duration',
+              // As the official video-duration example, a media picker is
+              // assumed to return each video's duration with its thumbnail.
+              presetDurations: {
+                1: Duration(seconds: 125),
+                2: Duration(seconds: 3725),
+              },
+            ),
+            _AttachmentDemo(
               title: 'Disabled',
               description: 'trigger는 비활성, 제거는 가능',
               display: true,
@@ -1489,6 +1502,7 @@ class _AttachmentDemo extends StatefulWidget {
     this.initialCount = 0,
     this.presetPrefix,
     this.featured = false,
+    this.presetDurations = const {},
     this.maxCount = 5,
     this.errorMessage,
     this.invalid,
@@ -1510,6 +1524,9 @@ class _AttachmentDemo extends StatefulWidget {
   final int initialCount;
   final String? presetPrefix;
   final bool featured;
+
+  /// Video durations of the preset entries, keyed by their zero-based index.
+  final Map<int, Duration> presetDurations;
   final int maxCount;
   final String? errorMessage;
   final bool? invalid;
@@ -1552,6 +1569,7 @@ class _AttachmentDemoState extends State<_AttachmentDemo> {
           : SeedAttachmentStatus.uploading,
       progress: completed ? 1 : 0,
       isRepresentative: widget.featured && counter == 1,
+      duration: completed ? widget.presetDurations[counter - 1] : null,
     );
   }
 
