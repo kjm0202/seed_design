@@ -1,5 +1,8 @@
-import 'dart:ui' as ui show ImageFilter;
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
@@ -22,8 +25,57 @@ void main() {
         widget.constraints == BoxConstraints.tight(const Size(80, 80)),
   );
 
-  Finder blurOf(Finder badge) =>
-      find.descendant(of: badge, matching: find.byType(BackdropFilter));
+  // A thumbnail of 2px black and white vertical stripes. A badge that only
+  // tints it keeps a fraction of the stripes' contrast; a 2px backdrop blur
+  // smooths them out.
+  Future<ImageProvider> stripes(WidgetTester tester) async {
+    final bytes = await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder)
+        ..drawColor(const Color(0xFFFFFFFF), BlendMode.src);
+      for (var x = 0; x < 80; x += 4) {
+        canvas.drawRect(
+          Rect.fromLTWH(x.toDouble(), 0, 2, 80),
+          Paint()..color = const Color(0xFF000000),
+        );
+      }
+      final image = await recorder.endRecording().toImage(80, 80);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      return data!.buffer.asUint8List();
+    });
+    return MemoryImage(bytes!);
+  }
+
+  const boundaryKey = Key('boundary');
+
+  // Renders [item] on a striped thumbnail and returns the rendered pixels.
+  Future<_Pixels> render(WidgetTester tester, SeedAttachmentItem item) async {
+    await tester.pumpWidget(
+      koreanAppCentered(
+        RepaintBoundary(
+          key: boundaryKey,
+          child: SeedAttachmentInput(items: [item], maxCount: 10),
+        ),
+      ),
+    );
+    await tester.runAsync(
+      () => precacheImage(item.imageProvider!, tester.element(thumbnailOf)),
+    );
+    await tester.pump();
+    final origin = tester.getTopLeft(find.byKey(boundaryKey));
+    final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.byKey(boundaryKey),
+    );
+    final pixels = await tester.runAsync(() async {
+      final image = await boundary.toImage();
+      final data = await image.toByteData();
+      final pixels = _Pixels(data!, image.width, origin);
+      image.dispose();
+      return pixels;
+    });
+    return pixels!;
+  }
 
   group('duration badge', () {
     testWidgets('formats m:ss below an hour and h:mm:ss from an hour', (
@@ -84,25 +136,41 @@ void main() {
         ]),
       );
       final thumbnail = tester.getRect(thumbnailOf);
-      final text = find.text('1:05');
-      final badge = find.ancestor(of: text, matching: find.byType(ClipRRect));
-      final badgeRect = tester.getRect(badge.first);
-      expect(badgeRect.topLeft - thumbnail.topLeft, const Offset(6, 6));
+      final badge = tester.getRect(find.bySemanticsLabel('재생시간 1분 5초'));
+      expect(badge.topLeft - thumbnail.topLeft, const Offset(6, 6));
       // paddingX x1_5 and paddingY x0_5 around the t1 label.
-      final label = tester.getRect(text);
-      expect(label.left - badgeRect.left, 6);
-      expect(label.top - badgeRect.top, 2);
+      final label = tester.getRect(find.text('1:05'));
+      expect(label.left - badge.left, 6);
+      expect(label.top - badge.top, 2);
+      expect(badge.right - label.right, 6);
+      expect(badge.bottom - label.bottom, 2);
+    });
 
-      final box = tester.widget<ClipRRect>(badge.first);
-      expect(box.borderRadius, SeedBorderRadius.full);
-      final style = tester.widget<Text>(text).style!;
-      expect(style.color, SeedPalette.staticWhite);
-      expect(style.fontWeight, FontWeight.w500);
-      expect(style.fontFeatures, contains(const FontFeature.tabularFigures()));
-      expect(
-        tester.widget<BackdropFilter>(blurOf(badge.first)).filter,
-        ui.ImageFilter.blur(sigmaX: 2, sigmaY: 2),
+    testWidgets('blurs the thumbnail inside its rounded pill only', (
+      tester,
+    ) async {
+      final image = await stripes(tester);
+      final plain = await render(
+        tester,
+        SeedAttachmentItem(id: 'video', imageProvider: image),
       );
+      final badged = await render(
+        tester,
+        SeedAttachmentItem(
+          id: 'video',
+          imageProvider: image,
+          duration: const Duration(seconds: 65),
+        ),
+      );
+      final badge = tester.getRect(find.bySemanticsLabel('재생시간 1분 5초'));
+      // The first row, above the label, from the end of the left padding.
+      final row = Rect.fromLTWH(badge.left + 6, badge.top + 1, 12, 1);
+      expect(badged.mean(row), lessThan(plain.mean(row)));
+      expect(badged.contrast(row), lessThan(plain.contrast(row) * .1));
+      // The rounded corner and the thumbnail beside the pill are untouched.
+      expect(badged.at(badge.topLeft), plain.at(badge.topLeft));
+      final beside = Offset(badge.left, badge.bottom + 4);
+      expect(badged.at(beside), plain.at(beside));
     });
 
     testWidgets('a custom label replaces the text but keeps the phrase', (
@@ -142,7 +210,6 @@ void main() {
         ]),
       );
       expect(find.text('0:30'), findsNothing);
-      expect(find.byType(BackdropFilter), findsNothing);
     });
 
     testWidgets('the display field shows entry durations', (tester) async {
@@ -184,26 +251,59 @@ void main() {
   testWidgets('the representative badge blurs the thumbnail behind it', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      input(const [SeedAttachmentItem(id: 'cover', isRepresentative: true)]),
+    final image = await stripes(tester);
+    final plain = await render(
+      tester,
+      SeedAttachmentItem(id: 'cover', imageProvider: image),
     );
-    final label = find.text('대표');
-    final clip = find.ancestor(of: label, matching: find.byType(ClipRRect));
-    expect(
-      tester.widget<ClipRRect>(clip.first).borderRadius,
-      const BorderRadius.only(
-        bottomLeft: Radius.circular(SeedRadius.r3),
-        bottomRight: Radius.circular(SeedRadius.r3),
+    final badged = await render(
+      tester,
+      SeedAttachmentItem(
+        id: 'cover',
+        imageProvider: image,
+        isRepresentative: true,
       ),
     );
-    expect(
-      tester.widget<BackdropFilter>(blurOf(clip.first)).filter,
-      ui.ImageFilter.blur(sigmaX: 2, sigmaY: 2),
-    );
-    // Badge geometry is unchanged: full width, x6 tall, flush with the bottom.
+    expect(find.text('대표'), findsOneWidget);
+    // The badge covers the bottom x6 (24px) of the thumbnail, full width.
     final thumbnail = tester.getRect(thumbnailOf);
-    final badge = tester.getRect(clip.first);
-    expect(badge.size, const Size(80, 24));
-    expect(badge.bottomLeft, thumbnail.bottomLeft);
+    final top = thumbnail.bottom - 24;
+    final row = Rect.fromLTWH(thumbnail.left + 14, top + 1, 16, 1);
+    expect(badged.mean(row), lessThan(plain.mean(row)));
+    expect(badged.contrast(row), lessThan(plain.contrast(row) * .1));
+    final above = row.shift(const Offset(0, -3));
+    expect(badged.mean(above), plain.mean(above));
+    expect(badged.contrast(above), plain.contrast(above));
   });
+}
+
+class _Pixels {
+  _Pixels(this._data, this._width, this._origin);
+
+  final ByteData _data;
+  final int _width;
+  final Offset _origin;
+
+  // RGBA of the pixel under the global [point].
+  int at(Offset point) {
+    final local = point - _origin;
+    return _data.getUint32((local.dy.floor() * _width + local.dx.floor()) * 4);
+  }
+
+  double _luminance(Offset point) {
+    final rgba = at(point);
+    return ((rgba >> 24 & 0xFF) + (rgba >> 16 & 0xFF) + (rgba >> 8 & 0xFF)) / 3;
+  }
+
+  Iterable<double> _row(Rect row) => [
+    for (var x = row.left; x < row.right; x++)
+      _luminance(Offset(x + .5, row.top + .5)),
+  ];
+
+  double mean(Rect row) => _row(row).reduce((a, b) => a + b) / row.width;
+
+  double contrast(Rect row) {
+    final values = _row(row);
+    return values.reduce(math.max) - values.reduce(math.min);
+  }
 }

@@ -27,8 +27,9 @@ reviews:
   path_instructions:
     - path: "lib/**/*.dart"
       instructions: |
-        This package is a Flutter port of the official SEED Design React
-        (current baseline: @seed-design/react 3.3.0).
+        This package is a Flutter port of the official SEED Design React.
+        Compare against the baseline version recorded in AGENTS.md (the tags and
+        commit it names), not the latest upstream release.
         - When a public widget's prop names, types, or default values change, check that
           they match the official React API and flag unexplained deviations.
         - Do not normalize names such as defaultValue/defaultValues/defaultChecked/defaultEntries
