@@ -9,10 +9,15 @@ import 'package:material_ui/material_ui.dart';
 import '../../foundations/colors/seed_color_scheme.dart';
 import '../../foundations/dimensions/seed_dimension.dart';
 import '../../foundations/radius/seed_radius.dart';
+import '../../localization/seed_number_format.dart';
 import '../../theme/seed_theme.dart';
 
-String _formatTemperature(double value) =>
-    '${value == value.truncateToDouble() ? value.toStringAsFixed(0) : value}°C';
+String _formatTemperature(BuildContext context, double value) {
+  final number = value == value.truncateToDouble()
+      ? value.toStringAsFixed(0)
+      : value.toString();
+  return '${localizeSeedNumber(context, number)}°C';
+}
 
 /// Helper class to resolve temperature to SEED 10-level scale.
 class SeedMannerTempLevel {
@@ -69,12 +74,13 @@ class SeedMannerTempLevel {
 /// Compact badge displaying Karrot manner temperature (e.g. 36.5°C)
 /// with level-specific background and text color tokens.
 class SeedMannerTempBadge extends StatelessWidget {
-  /// Celsius temperature displayed in the badge.
+  /// Celsius temperature displayed in the badge using the app's number format.
   final double temperature;
 
   /// Explicit React level (l1..l10), independent of the displayed temperature.
   /// Null preserves the temperature-derived level.
   final int? level;
+
   /// Displays a system emoji after the temperature (false by default).
   final bool showEmoji;
 
@@ -109,7 +115,7 @@ class SeedMannerTempBadge extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Text(
-            _formatTemperature(temperature),
+            _formatTemperature(context, temperature),
             style: typography.t1Bold.copyWith(color: mannerColor.text),
           ),
           if (showEmoji) ...[
@@ -132,8 +138,14 @@ class SeedMannerTempBadge extends StatelessWidget {
 /// Shows temperature with progress bar gauge, level indicator,
 /// and descriptive reliability level.
 class SeedMannerTemp extends StatelessWidget {
-  /// Celsius temperature shown and mapped into a 10-level scale.
+  /// Celsius temperature used for the localized reading and the gauge.
   final double temperature;
+
+  /// Explicit color and emote level (1–10), independent of [temperature].
+  ///
+  /// Defaults to the level derived from [temperature].
+  final int? level;
+
   /// Optional smaller line of text beneath the temperature.
   final String? subtitle;
 
@@ -142,32 +154,35 @@ class SeedMannerTemp extends StatelessWidget {
 
   /// Opt-in compatibility display; system emoji are not the official artwork.
   final bool showEmoji;
+
   /// Shows an 80 px progress gauge from 0 to 99 °C when true (default false).
   final bool showProgress;
 
   /// Creates the larger manner-temperature reading.
   ///
-  /// [emoteBuilder] receives the computed 1–10 level for licensed imagery.
+  /// [emoteBuilder] receives the resolved 1–10 level for licensed imagery.
   /// When it is absent [showEmoji] selects a system emoji fallback; both
   /// are omitted by default. [showProgress] enables the optional gauge.
+  /// A [level] outside 1–10 is rejected by assertion.
   const SeedMannerTemp({
     super.key,
     required this.temperature,
+    this.level,
     this.subtitle,
     this.emoteBuilder,
     this.showEmoji = false,
     this.showProgress = false,
-  });
+  }) : assert(level == null || (level >= 1 && level <= 10));
 
   @override
   Widget build(BuildContext context) {
     final colors = context.seedColor;
     final typography = context.seedTypography;
-    final int level = SeedMannerTempLevel.fromTemperature(temperature);
-    final SeedMannerTempColor mannerColor = colors.mannerTemp.byLevel(level);
-
-    // Temperature clamped between 0 and 99°C for progress meter
-    final double progress = (temperature / 99.0).clamp(0.0, 1.0);
+    final level = this.level;
+    final resolvedLevel = level != null && temperature.isFinite
+        ? level
+        : SeedMannerTempLevel.fromTemperature(temperature);
+    final mannerColor = colors.mannerTemp.byLevel(resolvedLevel);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.end,
@@ -181,7 +196,7 @@ class SeedMannerTemp extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
-                  _formatTemperature(temperature),
+                  _formatTemperature(context, temperature),
                   style: typography.t5Bold.copyWith(color: mannerColor.text),
                 ),
                 if (subtitle != null)
@@ -206,10 +221,11 @@ class SeedMannerTemp extends StatelessWidget {
                     minHeight: 32,
                     maxHeight: 32,
                     child:
-                        emoteBuilder?.call(context, level) ??
+                        emoteBuilder?.call(context, resolvedLevel) ??
                         Center(
                           child: Text(
-                            SeedMannerTempLevel.getEmoji(level),
+                            SeedMannerTempLevel.getEmoji(resolvedLevel),
+                            textScaler: TextScaler.noScaling,
                             style: const TextStyle(fontSize: 28, height: 1),
                           ),
                         ),
@@ -226,7 +242,7 @@ class SeedMannerTemp extends StatelessWidget {
             child: ClipRRect(
               borderRadius: SeedBorderRadius.full,
               child: LinearProgressIndicator(
-                value: progress,
+                value: (temperature / 99.0).clamp(0.0, 1.0),
                 backgroundColor: colors.bg.neutralWeak,
                 valueColor: AlwaysStoppedAnimation<Color>(mannerColor.text),
                 minHeight: 4.0,

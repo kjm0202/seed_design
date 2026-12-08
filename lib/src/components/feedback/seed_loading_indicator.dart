@@ -63,16 +63,15 @@ class SeedLoadingIndicator extends StatelessWidget {
   /// Blocks pointer and focus input to the hidden [child] while [loading]
   /// when true (the default). The indicator itself never takes input.
   ///
-  /// This affects only [child]'s subtree. A surrounding pressable that owns
-  /// the action decides separately whether it accepts taps while loading.
+  /// A surrounding pressable that owns the action decides separately whether
+  /// it accepts input while loading.
   final bool disableOnLoading;
 
   /// Position of the indicator within the content's box.
   final AlignmentGeometry alignment;
 
-  /// Spoken label for the default indicator; ignored with a custom
-  /// [indicator]. Its value announces the loading state either way, unless
-  /// the custom indicator provides no semantics.
+  /// Spoken label for the default indicator. A custom [indicator] provides
+  /// its own semantics.
   final String? semanticsLabel;
 
   @override
@@ -87,25 +86,30 @@ class SeedLoadingIndicator extends StatelessWidget {
           maintainSize: true,
           maintainAnimation: true,
           maintainState: true,
+          maintainSemantics: true,
           maintainInteractivity: !disableOnLoading,
           maintainFocusability: !disableOnLoading,
-          child: child,
+          // Invalidate the semantics tree even when the hidden child keeps
+          // its pointer and focus settings.
+          child: ExcludeSemantics(excluding: loading, child: child),
         ),
         if (loading)
           Positioned.fill(
             child: IgnorePointer(
-              child: OverflowBox(
-                minWidth: 0,
-                minHeight: 0,
-                maxWidth: double.infinity,
-                maxHeight: double.infinity,
-                alignment: alignment,
-                child:
-                    indicator ??
-                    SeedProgressCircle(
-                      size: 24,
-                      semanticsLabel: semanticsLabel,
-                    ),
+              child: ExcludeFocus(
+                child: OverflowBox(
+                  minWidth: 0,
+                  minHeight: 0,
+                  maxWidth: double.infinity,
+                  maxHeight: double.infinity,
+                  alignment: alignment,
+                  child:
+                      indicator ??
+                      SeedProgressCircle(
+                        size: 24,
+                        semanticsLabel: semanticsLabel,
+                      ),
+                ),
               ),
             ),
           ),

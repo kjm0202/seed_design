@@ -1,8 +1,11 @@
+import 'dart:ui' show SemanticsAction;
+
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_host.dart';
 
 class _Counter extends StatefulWidget {
   const _Counter();
@@ -158,5 +161,114 @@ void main() {
       tester.getSize(find.byKey(const ValueKey('content'))),
       const Size(300, 48),
     );
+  });
+
+  group('Keyboard and pointer interaction', () {
+    for (final disable in [true, false]) {
+      testWidgets(
+        'custom indicator is read-only with disableOnLoading=$disable',
+        (tester) async {
+          final before = FocusNode();
+          final content = FocusNode();
+          final indicator = FocusNode();
+          final after = FocusNode();
+          for (final node in [before, content, indicator, after]) {
+            addTearDown(node.dispose);
+          }
+          var contentCalls = 0;
+          var indicatorCalls = 0;
+
+          Future<void> show(bool loading) => tester.pumpWidget(
+            seedAppCentered(
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SeedButton(
+                    label: 'Before',
+                    focusNode: before,
+                    onPressed: () {},
+                  ),
+                  SeedLoadingIndicator(
+                    loading: loading,
+                    disableOnLoading: disable,
+                    indicator: SeedButton(
+                      label: 'Saving',
+                      focusNode: indicator,
+                      onPressed: () => indicatorCalls++,
+                    ),
+                    child: SeedButton(
+                      label: 'Save',
+                      focusNode: content,
+                      onPressed: () => contentCalls++,
+                    ),
+                  ),
+                  SeedButton(
+                    label: 'After',
+                    focusNode: after,
+                    onPressed: () {},
+                  ),
+                ],
+              ),
+            ),
+          );
+
+          Future<void> press(LogicalKeyboardKey key) async {
+            await tester.sendKeyEvent(key);
+            await tester.pump();
+          }
+
+          await show(false);
+          before.requestFocus();
+          await tester.pump();
+          await press(LogicalKeyboardKey.tab);
+          expect(content.hasPrimaryFocus, isTrue);
+
+          await show(true);
+          await tester.pump();
+          expect(content.hasPrimaryFocus, !disable);
+          await tester.tap(find.text('Saving'), warnIfMissed: false);
+          expect(indicatorCalls, 0);
+          expect(contentCalls, disable ? 0 : 1);
+
+          before.requestFocus();
+          await tester.pump();
+          await press(LogicalKeyboardKey.tab);
+          await press(LogicalKeyboardKey.enter);
+          expect(indicatorCalls, 0);
+          expect(indicator.hasPrimaryFocus, isFalse);
+          expect((disable ? after : content).hasPrimaryFocus, isTrue);
+          expect(contentCalls, disable ? 0 : 2);
+          if (!disable) {
+            await press(LogicalKeyboardKey.tab);
+            await press(LogicalKeyboardKey.enter);
+            expect(after.hasPrimaryFocus, isTrue);
+            expect(indicatorCalls, 0);
+            expect(contentCalls, 2);
+          }
+
+          expect(find.semantics.byLabel('Save'), findsNothing);
+          final savingNode = find.semantics.byLabel('Saving').evaluate().single;
+          expect(
+            savingNode.getSemanticsData().hasAction(SemanticsAction.tap),
+            isFalse,
+          );
+
+          indicator.requestFocus();
+          await tester.pump();
+          expect(indicator.hasPrimaryFocus, isFalse);
+
+          await show(false);
+          before.requestFocus();
+          await tester.pump();
+          await press(LogicalKeyboardKey.tab);
+          expect(content.hasPrimaryFocus, isTrue);
+          await press(LogicalKeyboardKey.enter);
+          expect(contentCalls, disable ? 1 : 3);
+          expect(indicatorCalls, 0);
+          expect(find.semantics.byLabel('Saving'), findsNothing);
+          expect(find.semantics.byLabel('Save'), findsOne);
+        },
+      );
+    }
   });
 }
