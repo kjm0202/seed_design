@@ -8,15 +8,17 @@
 
 ## 개발 환경
 
-- Flutter >= 3.47.0
-- Dart >= 3.13.0
-- `material_ui` >= 1.7.0
+- Flutter `>=3.47.0` (이 패키지의 Flutter 제약에는 상한이 없습니다)
+- Dart `>=3.13.0 <4.0.0` (이 범위의 Dart를 포함한 Flutter SDK를 사용하세요)
+- `material_ui` `>=1.7.0 <2.0.0` (`^1.7.0`)
 
-Flutter SDK 3.47.7에서 개발 및 테스트되었습니다.
+현재 검증 SDK는 Flutter 3.50.2(stable, Dart 3.14.2)입니다.
 
 ## 설치
 
-앱의 `pubspec.yaml`에 의존성을 추가합니다.
+앱의 `pubspec.yaml`에 의존성을 추가합니다. `Icon(Icons.add)` 등 `Icons`의
+글리프에 필요한 Material 아이콘 폰트를 번들에 포함하려면 같은 파일에
+`uses-material-design`을 설정합니다.
 
 ```yaml
 dependencies:
@@ -24,6 +26,9 @@ dependencies:
     sdk: flutter
   material_ui: ^1.7.0
   seed_design: ^2.2.0
+
+flutter:
+  uses-material-design: true
 ```
 
 ```sh
@@ -71,12 +76,19 @@ Text(
 SeedTheme(data: SeedThemeData.dark(), child: const PreviewScreen());
 ```
 
-기존 앱의 테마에 적용할 때는 `withSeedDesign()`을 사용합니다. 기존 글꼴을 유지하며, `fontFamily`를 지정하면 해당 글꼴로 바뀝니다.
+기존 앱의 테마에 적용할 때는 `withSeedDesign()`을 사용합니다.
 
 ```dart
 final theme = existingTheme.withSeedDesign();
 final customFontTheme = existingTheme.withSeedDesign(fontFamily: 'MyFont');
 ```
+
+`fontFamily`를 명시하면 전달한 `seedTheme`나 기존 앱 테마의 글꼴보다
+우선합니다. 대체 글꼴 목록은 선택된 테마의 설정을 따릅니다. `fontFamily`를
+생략하면 전달한 `seedTheme`의 타이포그래피를 사용하고, 기본 SEED 테마를
+만드는 경우에는 기존 앱의 글꼴 설정을 이어받습니다. 밝기는 전달한
+`seedTheme`가 결정합니다. 기본 SEED 테마를 만들 때는 `brightness`가 기존
+앱 테마의 밝기보다 우선합니다.
 
 화면 단위로 적용할 수도 있습니다.
 
@@ -84,31 +96,66 @@ final customFontTheme = existingTheme.withSeedDesign(fontFamily: 'MyFont');
 const SeedMaterialBridge(child: ExistingScreen());
 ```
 
-기존 앱도 `material_ui`를 사용해야 합니다. `SeedMaterialBridge`가 예전 머티리얼 타입을 변환해 주지는 않습니다.
+브리지 안에서는 `material_ui` 위젯을 사용합니다. 브리지의 `theme`에는
+`SeedThemeData`를 전달할 수 있으며, 이 값이 `brightness`보다 우선합니다.
+
+기본 SEED Material 테마에서 `Checkbox`, `Switch`, `Radio`의 선택 상태에는
+기본 SEED 컨트롤과 같은 브랜드 색을 사용합니다. Material 체크 표시와 스위치
+손잡이에는 대비를 위한 `fg.onBrandSolid` 토큰을 적용합니다.
 
 ## Material 앱에서 점진적으로 이전하기
 
-기존 `MaterialApp`, `Scaffold`, Router와 필요한 Material 위젯을 유지하면서 테마부터 적용하세요. 기존 버튼 padding·모양, 입력 padding 같은 component theme 설정을 보존하려면 아래 옵션을 사용합니다. 앱이 지정한 필드는 그대로 유지되고 지정하지 않은 필드만 SEED 값으로 채워지므로, dialog의 `insetPadding`만 바꾼 경우에도 SEED dialog 모양과 색상은 유지됩니다. 기본값은 SEED component theme으로 교체하는 `false`입니다.
+기존 `MaterialApp`, `Scaffold`, Router와 필요한 Material 위젯을 유지하면서 테마부터 적용하세요. 기존 버튼 padding·모양, 입력 padding 같은 component theme 설정을 보존하려면 아래 옵션을 사용합니다. 호스트 값이 우선하며 null인 필드는 SEED 값으로 채워집니다. Dialog의 `insetPadding`만 바꾼 경우에도 SEED dialog 모양과 색상은 유지됩니다. 기본값은 SEED component theme으로 교체하는 `false`입니다.
 
 ```dart
 final light = existingLightTheme.withSeedDesign(preserveComponentThemes: true);
 final dark = existingDarkTheme.withSeedDesign(preserveComponentThemes: true);
-// 화면 단위에서도 동일한 옵션을 사용할 수 있습니다.
 SeedMaterialBridge(preserveComponentThemes: true, child: ExistingScreen());
 ```
 
 Material component theme은 Material 위젯에 적용됩니다. SEED 위젯은 SEED 토큰과 각 위젯의 props로 조정합니다.
 
+Material 입력 테마의 `filled`는 기본값이 `false`인 비널 필드입니다.
+`contentPadding`만 지정한 입력도 보존 모드에서 `filled: false`를 유지합니다.
+기존 패딩과 SEED 배경 채움을 함께 사용하려면 이전 전에 호스트 입력 테마에
+`filled: true`를 지정합니다.
+
+```dart
+final filledHost = existingLightTheme.copyWith(
+  inputDecorationTheme:
+      existingLightTheme.inputDecorationTheme.copyWith(filled: true),
+);
+final lightWithFilledInputs =
+    filledHost.withSeedDesign(preserveComponentThemes: true);
+```
+
+기본 Material `FilledButton`은 SEED 브랜드 배경을 유지합니다. 활성 버튼의
+기본 상태에서 불투명 배경과 레이블의 대비는 4.5:1 이상입니다. 기존 SEED 브랜드 전경과 상호작용 색을
+유지할 Material 버튼에는 `style`로
+`FilledButton.styleFrom(foregroundColor: context.seedColor.fg.onBrandSolid)`를
+지정합니다. 앱 전역에 적용하려면 호스트의 `FilledButtonThemeData`에 이 스타일을
+추가하고 `preserveComponentThemes: true`로 이전합니다.
+
+`withSeedDesign()`과 `SeedMaterialBridge`는 테마를 적용합니다. 위젯을 직접
+교체하고 인자를 옮길 때 `SeedMigration.componentMapping`을 참고하세요.
+
 | 기존 위젯/동작 | 이전 방법 |
 | --- | --- |
-| `TextField` | `SeedTextInput`: controller, `hintText`, `onSubmitted` 유지 |
-| `TextFormField` | `SeedTextField`: `defaultValue`, `placeholder`, validator/onSaved/onReset, `onFieldSubmitted` |
+| `TextField` | `SeedTextInput`에 기존 컨트롤러 또는 `defaultValue`를 사용합니다. `hintText`와 `onSubmitted`는 유지합니다. |
+| `TextFormField` | `SeedTextField`에 `defaultValue`, `placeholder`, `onFieldSubmitted`를 사용합니다. `validator`, `onSaved`, `Form.reset()`을 계속 사용하고 필요하면 `onReset`을 지정합니다. |
 | `DropdownButtonFormField` | `SeedSelectFormField`: 검증·저장·reset을 지원하며 단일 선택도 리스트 값을 사용 |
+| `Tooltip` | 마우스 호버와 포커스에 반응하는 `SeedHelpBubbleTooltip(title: message, child: child)`를 사용합니다. |
+| `LinearProgressIndicator` | Material 위젯을 SEED 테마 아래 유지하고 `value`와 접근성 의미를 보존합니다. |
 | `TabBar` + `TabBarView` | `SeedTabBar` + 기존 `TabBarView`: controller 또는 `DefaultTabController`로 양방향 연결 |
 | `AppBar` | `SeedTopNavigation`: Drawer/뒤로가기 자동 연결, `bottom: SeedTabBar(...)` 지원 |
 | `SnackBar` | `showSeedSnackbar`: 액션 종료 사유는 `action`, 액션이 있으면 기본 유지. 시간 제한이 필요하면 `persist: false` |
 | `FloatingActionButton` | `SeedFloatingActionButton`: 기존 `heroTag`, `tooltip`을 명시적으로 전달 |
 | 고급 Material 기능 | 기존 Material 위젯을 SEED 테마 아래 유지하고 필요한 부분부터 교체 |
+
+라벨과 입력을 배치할 때는 `SeedField`, 말풍선 카드를 표시할 때는
+`SeedHelpBubble`, 로딩 자리를 표시할 때는 `SeedSkeleton`을 사용합니다.
+
+칩 탭을 앱 바에 넣을 때는 `Scaffold`를 만드는 빌드 메서드에서 `SeedTopNavigation(bottom: tabs.withPreferredSize(context))`를 사용하세요. 탭에 적용할 테마와 글자 배율이 상속되는 컨텍스트를 전달하면 큰 라벨에 필요한 높이를 앱 바가 확보합니다.
 
 폼에는 `SeedTextField`와 `SeedSelectFormField`를 사용하세요. 예를 들어 기존 `Form`의 자식으로 다음 필드를 배치할 수 있습니다.
 
@@ -136,7 +183,12 @@ SeedSelectFormField<String>(
 
 `SeedTextField.errorMessage`와 `forceErrorText`는 `Form.validate()`를 실패시키며, 둘 다 지정하면 `forceErrorText`가 우선합니다. `maxGraphemeCount` 초과도 검증에 반영되지만 원문은 유지합니다. 입력 자체를 제한하려면 `enforceMaxLength: true`를 지정하세요. `required`는 표시·접근성 정보이므로 필수 검증은 validator로 작성합니다. `SeedSelect` 자체는 폼에 등록되지 않으므로 폼에서는 전용 `SeedSelectFormField`를 사용하세요.
 
-폼에 등록되는 위젯은 `SeedTextField`, `SeedSelectFormField`, `SeedFormField`뿐이며, 다른 SEED 입력은 `Form.reset()`·`save()`의 영향을 받지 않습니다. 다른 입력을 검증·저장·초기화하려면 Material `Checkbox`를 `FormField`로 감싸듯이 `SeedFormField`로 감싸세요.
+`SeedTextField`, `SeedSelectFormField`, `SeedSegmentedTextInputFormField`,
+`SeedFormField`는 상위 `Form`에 자동으로 등록됩니다. 분할 입력의 칸별 값인
+`List<String>`을 검증·저장·초기화하려면 `SeedSegmentedTextInputFormField`를
+사용하세요. 단독 `SeedSegmentedTextInput`은 `Form`과 독립적으로 편집 상태를
+관리합니다. `SeedCheckbox` 같은 단독 입력에 폼 동작을 추가하려면
+`SeedFormField`로 감싸세요.
 
 ```dart
 SeedFormField<bool>(

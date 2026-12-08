@@ -22,6 +22,18 @@ For the browser, use `flutter run -d chrome`. The same default entrypoint is use
 
 The port uses Flutter’s `Navigator` for named routes, push/replace/pop, and native back gestures. DOM/CSS-only behavior and some transitions are adapted for Flutter. Intentional web bug reproducers, performance probes, and E2E fixtures are excluded from the supported tour.
 
+## Flutter package examples
+
+The Home sections follow the official Stackflow SPA tour and include Flutter adaptations such as `SeedBox.margin` with `EdgeInsets` at `/margin-playground`. Use the widgets icon in the Home app bar to open the separate **Flutter 패키지 예제** catalog at `/flutter`. It contains focused examples of additional public widgets.
+
+| Example route | Public API demonstrated |
+| --- | --- |
+| `/flutter/scroll` | `SeedScrollArea` keyboard navigation, scroll-driven `SeedFloatingActionButton` label transitions, and a `SeedContextualFloatingButton` that returns to the top |
+| `/flutter/disclosure` | `SeedNotificationBadge` icon and text placement in both reading directions, `SeedCollapsible` closing and preserving input, and declarative `SeedModalTrigger` opened with `SeedTextButton` |
+| `/flutter/layout` | `SeedSelectFormField` validation, save, and reset, `SeedBottomNavigation` destination selection, and composition with `SeedGrid`, `SeedContentPlaceholder`, `SeedMiddleTruncate`, and `SeedFooter` |
+
+The examples use the public `seed_design.dart` import. See [Flutter package example source](lib/stackflow_spa/flutter_example_pages.dart).
+
 ## Source files
 
 | File | Contents |
@@ -55,5 +67,9 @@ The [GitHub Pages workflow](../.github/workflows/showcase.yml) builds and deploy
 To build the same site locally, run this from the example directory:
 
 ```sh
-flutter build web --release --base-href /seed_design/
+flutter pub get
+flutter build web --release --wasm --no-pub --base-href /seed_design/
+dart tool/prepare_showcase_pages.dart
 ```
+
+Serve `build/web` under `/seed_design/`. Registered showcase pages have a directory index, so `/seed_design/demo/home/` returns HTTP 200. The host may redirect `/seed_design/demo/home` to the trailing-slash URL. For a local preview, enable `index.html` as the directory index and use `404.html` as the error page with HTTP 404 for missing paths.

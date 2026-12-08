@@ -8,15 +8,17 @@ An unofficial Flutter port of Karrot(also known as Danggn in Korea)’s [SEED De
 
 ## Requirements
 
-- Flutter 3.47.0 or later
-- Dart 3.13.0 or later
-- `material_ui` 1.7.0 or later
+- Flutter `>=3.47.0` (no upper bound in this package’s Flutter constraint)
+- Dart `>=3.13.0 <4.0.0` (use a Flutter SDK that bundles a Dart version in this range)
+- `material_ui` `>=1.7.0 <2.0.0` (`^1.7.0`)
 
-Tested on Flutter 3.47.0 and 3.47.7.
+Current verification SDK: Flutter 3.50.2 (stable, Dart 3.14.2).
 
 ## Installation
 
-Add these dependencies to your app’s `pubspec.yaml`.
+Add these dependencies to your app’s `pubspec.yaml`. Enable
+`uses-material-design` in the same file to bundle the Material icon font used
+by `Icon(Icons.add)` and other `Icons` glyphs.
 
 ```yaml
 dependencies:
@@ -24,6 +26,9 @@ dependencies:
     sdk: flutter
   material_ui: ^1.7.0
   seed_design: ^2.2.0
+
+flutter:
+  uses-material-design: true
 ```
 
 ```sh
@@ -71,16 +76,19 @@ Wrap part of your app in `SeedTheme` to give it a different theme.
 SeedTheme(data: SeedThemeData.dark(), child: const PreviewScreen());
 ```
 
-To apply SEED styles to an existing theme, use `withSeedDesign()`. It keeps the existing font unless you supply `fontFamily`.
+To apply SEED styles to an existing theme, use `withSeedDesign()`.
 
 ```dart
 final theme = existingTheme.withSeedDesign();
 final customFontTheme = existingTheme.withSeedDesign(fontFamily: 'MyFont');
 ```
 
-An explicit `fontFamily` also overrides the typography of a supplied `seedTheme`,
-while retaining its fallback fonts. A supplied `seedTheme` controls brightness;
-the `brightness` argument is used when creating a default SEED theme.
+`fontFamily` takes precedence over the font in a supplied `seedTheme` or the
+host theme. The selected theme supplies the fallback fonts. Without a font
+override, the supplied `seedTheme` provides the typography, or the host font
+settings carry over when SEED creates the default theme. A supplied `seedTheme`
+also determines brightness. For a default SEED theme, `brightness` takes
+precedence over the host brightness.
 
 You can also apply the styles to a single screen:
 
@@ -88,28 +96,16 @@ You can also apply the styles to a single screen:
 const SeedMaterialBridge(child: ExistingScreen());
 ```
 
-Existing apps also need to use `material_ui`. `SeedMaterialBridge` does not convert types from the old Material package.
+Use `material_ui` widgets inside the bridge. The bridge’s `theme` argument
+accepts a `SeedThemeData` and takes precedence over its `brightness` argument.
 
-`withSeedDesign()` and `SeedMaterialBridge` apply themes; replace widgets and
-adapt their arguments manually using `SeedMigration.componentMapping`:
-
-| Material widget | Migration |
-| --- | --- |
-| `TextField` | `SeedTextInput`; preserve the controller or use `defaultValue` |
-| `TextFormField` | `SeedTextField`; retain `validator`, `onSaved` and `Form.reset()` |
-| `Tooltip` | `SeedHelpBubbleTooltip(title: message, child: child)` for hover and focus behavior |
-| `LinearProgressIndicator` | Keep the Material widget under the SEED theme, retaining `value` and semantics |
-
-`SeedField` provides field layout around an input. `SeedHelpBubble` is a bubble
-card. `SeedSkeleton` is a loading placeholder. These have different behavior
-from the form field, tooltip and numeric progress widgets above.
-
-The themed Material Checkbox, Switch and Radio use the same brand selection
-colors as the default Seed controls, including contrasting checked marks.
+The default SEED Material theme gives `Checkbox`, `Switch`, and `Radio` the
+same selected brand color as the default SEED controls. The Material checkmark
+and switch thumb use the contrasting `fg.onBrandSolid` token.
 
 ## Migrate a Material app incrementally
 
-Keep your `MaterialApp`, `Scaffold`, Router and the Material widgets your app needs. Start with themes. To preserve existing component overrides such as button padding, shapes and input padding, opt in below. Each field your theme sets wins, and SEED fills the fields it leaves unset, so a partial override such as a dialog's `insetPadding` keeps the SEED dialog shape and colors. The default `false` installs SEED component themes.
+Keep your `MaterialApp`, `Scaffold`, Router and the Material widgets your app needs. Start with themes. To preserve existing component overrides such as button padding, shapes and input padding, opt in below. Host values take precedence and SEED fills unset nullable values. A partial override such as a dialog's `insetPadding` keeps the SEED dialog shape and colors. The default `false` installs SEED component themes.
 
 ```dart
 final light = existingLightTheme.withSeedDesign(preserveComponentThemes: true);
@@ -119,16 +115,48 @@ SeedMaterialBridge(preserveComponentThemes: true, child: ExistingScreen());
 
 Material component themes style Material widgets. SEED widgets use SEED tokens and their own props.
 
+Material input theme flags such as `filled` have non-nullable defaults. A host
+theme that sets only `contentPadding` therefore keeps `filled: false` in
+preservation mode. To keep that padding and draw the SEED fill, set
+`filled: true` on the host input theme before migration.
+
+```dart
+final filledHost = existingLightTheme.copyWith(
+  inputDecorationTheme:
+      existingLightTheme.inputDecorationTheme.copyWith(filled: true),
+);
+final lightWithFilledInputs =
+    filledHost.withSeedDesign(preserveComponentThemes: true);
+```
+
+The default Material `FilledButton` keeps the SEED brand background. On an opaque
+fill, its enabled label has at least 4.5:1 contrast at rest. To retain the original
+SEED brand foreground and interaction colors on a Material button, set its
+`style` to `FilledButton.styleFrom(foregroundColor: context.seedColor.fg.onBrandSolid)`.
+For an app-wide override, use that style in the host's `FilledButtonThemeData`
+and migrate with `preserveComponentThemes: true`.
+
+`withSeedDesign()` and `SeedMaterialBridge` apply themes. Use
+`SeedMigration.componentMapping` as a reference when replacing widgets and
+adapting their arguments manually.
+
 | Existing widget/behavior | Migration |
 | --- | --- |
-| `TextField` | `SeedTextInput`: retain controller, `hintText`, `onSubmitted` |
-| `TextFormField` | `SeedTextField`: `defaultValue`, `placeholder`, validator/onSaved/onReset and `onFieldSubmitted` |
+| `TextField` | `SeedTextInput` with the existing controller or `defaultValue`. Retain `hintText` and `onSubmitted`. |
+| `TextFormField` | `SeedTextField` with `defaultValue`, `placeholder` and `onFieldSubmitted`. Retain `validator`, `onSaved` and `Form.reset()` support with `onReset` if needed. |
 | `DropdownButtonFormField` | `SeedSelectFormField`: validation, save and reset; single selection also uses a list |
+| `Tooltip` | `SeedHelpBubbleTooltip(title: message, child: child)` for hover and focus behavior |
+| `LinearProgressIndicator` | Keep the Material widget under the SEED theme, retaining `value` and semantics |
 | `TabBar` + `TabBarView` | `SeedTabBar` + existing `TabBarView`, sharing a controller or `DefaultTabController` |
 | `AppBar` | `SeedTopNavigation`: automatic Drawer/back controls and `bottom: SeedTabBar(...)` |
 | `SnackBar` | `showSeedSnackbar`: action close reason; actions persist by default, or use `persist: false` |
 | `FloatingActionButton` | `SeedFloatingActionButton`: explicitly forward `heroTag` and `tooltip` |
 | Advanced Material features | Keep existing Material widgets under a SEED theme and replace incrementally |
+
+Use `SeedField` to lay out a label and input, `SeedHelpBubble` for a bubble
+card, and `SeedSkeleton` for a loading placeholder.
+
+For a chip tab bar, use `SeedTopNavigation(bottom: tabs.withPreferredSize(context))` in the build method that creates the `Scaffold`. Pass a context under the theme and text scaling the tabs will use so the app bar reserves enough height for larger labels.
 
 Use `SeedTextField` and `SeedSelectFormField` inside your existing `Form`:
 
@@ -156,7 +184,12 @@ SeedSelectFormField<String>(
 
 `SeedTextField.errorMessage` and `forceErrorText` make `Form.validate()` fail; `forceErrorText` takes precedence. Exceeding `maxGraphemeCount` also fails validation while retaining the original text. To limit input itself, set `enforceMaxLength: true`. `required` provides presentation and accessibility information; implement required validation in your validator. Plain `SeedSelect` does not register with a Form; use `SeedSelectFormField` for form behavior.
 
-Only `SeedTextField`, `SeedSelectFormField` and `SeedFormField` register with a Form; `Form.reset()` and `save()` leave other SEED inputs alone. To validate, save or reset another input, wrap it in `SeedFormField`, as you would wrap a Material `Checkbox` in a `FormField`:
+`SeedTextField`, `SeedSelectFormField`, `SeedSegmentedTextInputFormField`, and
+`SeedFormField` automatically register with an enclosing `Form`. Use
+`SeedSegmentedTextInputFormField` to validate, save, and reset the `List<String>`
+of segment values. Standalone `SeedSegmentedTextInput` manages editing
+independently of `Form`. To add form behavior to other standalone inputs such
+as `SeedCheckbox`, wrap them in a `SeedFormField`:
 
 ```dart
 SeedFormField<bool>(

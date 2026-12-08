@@ -22,6 +22,18 @@ flutter run
 
 Flutter의 `Navigator`로 이름 기반 경로, push/replace/pop, 네이티브 뒤로 가기를 처리합니다. DOM/CSS 전용 동작과 일부 전환 효과는 Flutter에 맞게 대응합니다. 의도적인 웹 버그 재현, 성능 진단, E2E 전용 화면은 지원 대상 탐색에서 제외합니다.
 
+## Flutter 패키지 예제
+
+홈의 섹션은 공식 Stackflow SPA 투어를 따르며, `/margin-playground`의 `SeedBox.margin`과 `EdgeInsets`처럼 Flutter에 맞춘 사용법을 포함합니다. 홈 App Bar의 위젯 아이콘으로 `/flutter`의 **Flutter 패키지 예제** 카탈로그를 열면 추가 공개 위젯의 사용법을 직접 확인할 수 있습니다.
+
+| 예제 경로 | 직접 시연하는 공개 API |
+| --- | --- |
+| `/flutter/scroll` | `SeedScrollArea` 키보드 탐색, 스크롤 방향에 따른 `SeedFloatingActionButton` 레이블 전환, 목록 맨 위로 이동하는 `SeedContextualFloatingButton` |
+| `/flutter/disclosure` | 두 읽기 방향의 아이콘·텍스트에서 `SeedNotificationBadge` 위치 비교, `SeedCollapsible` 닫힘과 편집값 유지, `SeedTextButton`으로 여는 선언형 `SeedModalTrigger` |
+| `/flutter/layout` | `SeedSelectFormField` 검증·저장·초기화, `SeedBottomNavigation` 목적지 선택, `SeedGrid`·`SeedContentPlaceholder`·`SeedMiddleTruncate`·`SeedFooter` 조합 |
+
+예제는 공개 진입점인 `seed_design.dart`를 사용합니다. 구현은 [Flutter 패키지 예제 소스](lib/stackflow_spa/flutter_example_pages.dart)에서 볼 수 있습니다.
+
 ## 소스 위치
 
 | 파일 | 내용 |
@@ -55,5 +67,9 @@ flutter test
 같은 사이트를 로컬에서 빌드하려면 예제 폴더에서 실행합니다.
 
 ```sh
-flutter build web --release --base-href /seed_design/
+flutter pub get
+flutter build web --release --wasm --no-pub --base-href /seed_design/
+dart tool/prepare_showcase_pages.dart
 ```
+
+`build/web`을 `/seed_design/` 아래에서 제공합니다. 등록된 쇼케이스 페이지에는 디렉터리 인덱스가 있어 `/seed_design/demo/home/`은 HTTP 200을 반환합니다. 호스트는 `/seed_design/demo/home`을 끝에 슬래시가 붙은 주소로 리디렉션할 수 있습니다. 로컬에서 미리 볼 때는 `index.html`을 디렉터리 인덱스로 사용하고 없는 경로에는 `404.html`을 HTTP 404 응답으로 제공하도록 설정합니다.
