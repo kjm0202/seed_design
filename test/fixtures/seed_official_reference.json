@@ -1,7 +1,7 @@
 {
   "upstream": "https://github.com/daangn/seed-design",
-  "revision": "5c98c886e1b4bec422b420f073e70401eb3803db",
-  "checkedOn": "2026-11-13",
+  "tag": "@seed-design/css@3.5.0",
+  "revision": "c62593c16a87e1bed420745c9b037167435005eb",
   "sources": [
     "packages/rootage/color.yaml",
     "packages/rootage/dimension.yaml",
@@ -2989,12 +2989,28 @@
             "color": "$color.bg.overlay",
             "height": "$dimension.x6",
             "cornerRadius": "$radius.r3",
-            "paddingX": "$dimension.x1"
+            "paddingX": "$dimension.x1",
+            "backdropBlur": "2px"
           },
           "badgeLabel": {
             "color": "$color.palette.static-white",
             "fontSize": "$font-size.t2",
             "lineHeight": "$line-height.t2",
+            "fontWeight": "$font-weight.medium"
+          },
+          "durationBadge": {
+            "color": "$color.palette.static-black-alpha-800",
+            "cornerRadius": "$radius.full",
+            "paddingX": "$dimension.x1_5",
+            "paddingY": "$dimension.x0_5",
+            "fromTop": "$dimension.x1_5",
+            "fromLeft": "$dimension.x1_5",
+            "backdropBlur": "2px"
+          },
+          "durationBadgeLabel": {
+            "color": "$color.palette.static-white",
+            "fontSize": "$font-size.t1",
+            "lineHeight": "$line-height.t1",
             "fontWeight": "$font-weight.medium"
           }
         },
@@ -6523,8 +6539,7 @@
         "enabled": {
           "root": {
             "paddingX": "$dimension.x4",
-            "paddingY": "$dimension.x2_5",
-            "minHeight": "$dimension.x10"
+            "paddingY": "$dimension.x2_5"
           },
           "prefixIcon": {
             "size": "$dimension.x4",
@@ -6868,8 +6883,6 @@
             "color": "$color.bg.transparent",
             "colorDuration": "$duration.color-transition",
             "colorTimingFunction": "$timing-function.easing",
-            "scaleDuration": "$duration.pressed-scale",
-            "scaleTimingFunction": "$timing-function.pressed-scale",
             "size": "$dimension.x10",
             "cornerRadius": "$radius.r2"
           },
@@ -6881,7 +6894,7 @@
         "pressed": {
           "root": {
             "color": "$color.bg.transparent-pressed",
-            "scale": "$scale.s97"
+            "scaleScope": "self"
           }
         },
         "disabled": {
@@ -6899,8 +6912,6 @@
         "enabled": {
           "root": {
             "color": "$color.bg.transparent",
-            "scaleDuration": "$duration.pressed-scale",
-            "scaleTimingFunction": "$timing-function.pressed-scale",
             "size": "$dimension.x10",
             "cornerRadius": "$radius.r2"
           },
@@ -6914,7 +6925,7 @@
         "pressed": {
           "root": {
             "color": "$color.bg.transparent-pressed",
-            "scale": "$scale.s97"
+            "scaleScope": "self"
           }
         },
         "selected": {

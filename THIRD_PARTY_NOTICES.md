@@ -4,9 +4,19 @@
 
 Reference: https://github.com/daangn/seed-design
 
-Reviewed revision: `5c98c886e1b4bec422b420f073e70401eb3803db` (React/CSS 3.3.0, 2026-11-13).
+The YAML token and component snapshot in `test/fixtures/seed_official_reference.json`
+comes from revision `c62593c16a87e1bed420745c9b037167435005eb` (React, CSS and
+rootage 3.5.0). With PyYAML installed, use
+`python tool/seed_reference.py doc/react_package_3.3.0 --check` to verify the
+snapshot against the release tag. Omit `--check` to regenerate the fixture.
 
-The full YAML token/component snapshot in `test/fixtures/seed_official_reference.json`, gradient stop definitions generated into `lib/src/foundations/gradient/seed_gradient.dart`, reviewed design specification values and manner-temperature boundaries are based on the official source. The upstream project uses Apache License 2.0; a copy is included at `third_party/seed-design/LICENSE`. Manner-temperature boundary logic was adapted to Dart with finite-number validation. Official emote images are not bundled.
+The gradient stop definitions in `lib/src/foundations/gradient/seed_gradient.dart`
+were generated from revision `5c98c886e1b4bec422b420f073e70401eb3803db` (3.3.0),
+and 3.5.0 carries the same gradient definitions. Reviewed design specification
+values and manner-temperature boundaries are based on the official source.
+The upstream project uses Apache License 2.0. A copy is included at
+`third_party/seed-design/LICENSE`. Manner-temperature boundary logic was adapted
+to Dart with finite-number validation. Official emote images are not bundled.
 
 The upstream attribution notice is reproduced without changes at `third_party/seed-design/NOTICE`. SEED-derived material remains subject to Apache License 2.0; the package's MIT license applies to its original Flutter-specific implementation. The adapted temperature logic is in `lib/src/components/manner_temp/seed_manner_temp.dart`, which identifies the source and modifications.
 

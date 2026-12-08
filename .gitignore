@@ -36,7 +36,8 @@ migrate_working_dir/
 /doc/
 /.gemini/
 /.claude/
-/tool/
+/tool/*
+!/tool/seed_reference.py
 
 # Keep working reports, audits, API notes and other Markdown local by default.
 *.md
