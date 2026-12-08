@@ -14,25 +14,37 @@ import '../overlay/seed_anchored_overlay.dart';
 class SeedFloatingActionButton extends StatelessWidget {
   /// Primary icon; uses 24 px in compact mode and 16 px with a label.
   final Widget icon;
+
   /// Optional text displayed by the extended button.
   final String? label;
+
   /// Explicit accessible name, defaulting to [label] when provided.
   final String? semanticsLabel;
+
   /// Activation callback; null disables the action.
   final VoidCallback? onPressed;
+
   /// Whether the label is eligible to appear; null uses `label != null`.
   final bool? extended;
-  /// Optional scroll source; scrolling down hides the label, up shows it.
-  /// The controller remains owned and disposed by the caller.
+
+  /// Optional scroll source. With exactly one position, increasing the offset
+  /// hides the label and decreasing it or returning to the start shows it.
+  /// With zero or multiple positions, scrolling leaves visibility unchanged.
+  /// The caller owns and disposes the controller.
   final ScrollController? scrollController;
+
   /// Menu sections for the [SeedFloatingActionButton.menu] constructor.
   final List<SeedMenuGroupData>? menuGroups;
+
   /// Optional external controller for a menu-trigger floating button.
   final SeedOverlayController? menuController;
+
   /// Brand fill when true; neutral fill when false (default true).
   final bool isBrand;
+
   /// Flutter Hero transition tag; null disables Hero wrapping.
   final Object? heroTag;
+
   /// Optional Flutter Material tooltip.
   final String? tooltip;
 
@@ -118,10 +130,10 @@ class SeedFloatingActionButton extends StatelessWidget {
       );
     }
     return _SeedFabVisibility(
-      extended: extended ?? label != null,
+      extended: label != null && (extended ?? true),
       controller: scrollController,
       builder: (context, showLabel) {
-        final label = showLabel ? this.label : null;
+        final label = this.label;
         final colors = context.seedColor;
         final typography = context.seedTypography;
         final shadows = context.seedShadows;
@@ -133,59 +145,75 @@ class SeedFloatingActionButton extends StatelessWidget {
             ? colors.fg.onBrandSolid
             : colors.fg.onNeutralSolid;
 
-        return AnimatedSize(
-          duration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : SeedDuration.d4,
-          curve: SeedCurves.easing,
-          child: SeedPressable(
-            focusBorderRadius: SeedBorderRadius.full,
-            semanticsLabel: semanticsLabel ?? this.label,
-            onTap: onPressed,
-            builder: (context, isPressed) => AnimatedContainer(
-              duration: SeedDuration.colorTransition,
+        return SeedPressable(
+          focusBorderRadius: SeedBorderRadius.full,
+          semanticsLabel: semanticsLabel ?? label,
+          onTap: onPressed,
+          builder: (context, isPressed) => AnimatedContainer(
+            duration: SeedDuration.colorTransition,
+            curve: SeedCurves.easing,
+            decoration: BoxDecoration(
+              color: isPressed
+                  ? (isBrand
+                        ? colors.bg.brandSolidPressed
+                        : colors.bg.neutralSolidPressed)
+                  : bgColor,
+              borderRadius: SeedBorderRadius.full,
+              boxShadow: shadows.s3,
+            ),
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(end: showLabel && label != null ? 1.0 : 0.0),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : SeedDuration.d4,
               curve: SeedCurves.easing,
-              decoration: BoxDecoration(
-                color: isPressed
-                    ? (isBrand
-                          ? colors.bg.brandSolidPressed
-                          : colors.bg.neutralSolidPressed)
-                    : bgColor,
-                borderRadius: SeedBorderRadius.full,
-                boxShadow: shadows.s3,
-              ),
-              child: Container(
-                constraints: label == null
-                    ? const BoxConstraints.tightFor(width: 56.0, height: 56.0)
-                    : const BoxConstraints(minHeight: 48.0),
-                padding: label != null
-                    ? const EdgeInsets.symmetric(
-                        horizontal: SeedDimension.x4_5,
-                        vertical: SeedDimension.x3,
-                      )
-                    : EdgeInsets.zero,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    IconTheme(
-                      data: IconThemeData(
-                        color: fgColor,
-                        size: label == null ? 24 : 16,
-                      ),
-                      child: icon,
+              child: label == null
+                  ? null
+                  : Text(
+                      label,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.clip,
+                      style: typography.t5Bold.copyWith(color: fgColor),
                     ),
-                    if (label != null) ...[
-                      const SizedBox(width: SeedDimension.x1),
-                      Text(
-                        label,
-                        style: typography.t5Bold.copyWith(color: fgColor),
+              builder: (context, expanded, caption) {
+                final iconSize = 24 - 8 * expanded;
+                return Container(
+                  constraints: BoxConstraints(minHeight: 56 - 8 * expanded),
+                  padding: EdgeInsets.symmetric(
+                    horizontal:
+                        SeedDimension.x4 +
+                        (SeedDimension.x4_5 - SeedDimension.x4) * expanded,
+                    vertical: SeedDimension.x3 * expanded,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SizedBox.square(
+                        dimension: iconSize,
+                        child: IconTheme(
+                          data: IconThemeData(color: fgColor, size: iconSize),
+                          child: icon,
+                        ),
                       ),
+                      if (caption != null) ...[
+                        SizedBox(width: SeedDimension.x1 * expanded),
+                        Flexible(
+                          child: ClipRect(
+                            child: Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              widthFactor: expanded,
+                              heightFactor: expanded,
+                              child: Opacity(opacity: expanded, child: caption),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             ),
           ),
         );
@@ -209,30 +237,78 @@ class _SeedFabVisibility extends StatefulWidget {
 
 class _SeedFabVisibilityState extends State<_SeedFabVisibility> {
   bool _visible = true;
-  double _last = 0;
+  ScrollPosition? _position;
+  late double _lastPixels;
+
   @override
   void initState() {
     super.initState();
     widget.controller?.addListener(_scroll);
+    _setBaseline(_singlePosition);
+    _syncAfterLayout(refreshBaseline: true);
+  }
+
+  ScrollPosition? get _singlePosition {
+    final positions = widget.controller?.positions;
+    if (positions == null || positions.length != 1) return null;
+    final position = positions.first;
+    return position.hasPixels ? position : null;
+  }
+
+  void _setBaseline(ScrollPosition? position) {
+    _position = position;
+    if (position != null) _lastPixels = position.pixels;
+  }
+
+  void _syncAfterLayout({required bool refreshBaseline}) {
+    final controller = widget.controller;
+    if (controller == null) return;
+    // A sibling Scrollable may attach or restore its offset later in this frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !identical(controller, widget.controller)) return;
+      final position = _singlePosition;
+      if (refreshBaseline || !identical(position, _position)) {
+        _setBaseline(position);
+      }
+    });
   }
 
   void _scroll() {
-    final position = widget.controller!.position.pixels;
-    if ((position - _last).abs() < 2) return;
-    final visible = position <= 0 || position < _last;
-    _last = position;
-    if (visible != _visible) setState(() => _visible = visible);
+    final position = _singlePosition;
+    if (position == null || !identical(position.context, _position?.context)) {
+      _setBaseline(position);
+      return;
+    }
+    // Flutter can replace a position while retaining the same scrollable and
+    // absorbing its offset, for example after a scroll configuration change.
+    _position = position;
+
+    final pixels = position.pixels;
+    final delta = pixels - _lastPixels;
+    if (delta.abs() < 2) return;
+    _lastPixels = pixels;
+    final visible = pixels <= 0 || delta < 0;
+    if (!widget.extended) {
+      _visible = visible;
+    } else if (visible != _visible) {
+      setState(() => _visible = visible);
+    }
   }
 
   @override
   void didUpdateWidget(_SeedFabVisibility oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
+    final controllerChanged = !identical(
+      oldWidget.controller,
+      widget.controller,
+    );
+    if (controllerChanged) {
       oldWidget.controller?.removeListener(_scroll);
       widget.controller?.addListener(_scroll);
-      _last = 0;
+      _setBaseline(_singlePosition);
       _visible = true;
     }
+    _syncAfterLayout(refreshBaseline: controllerChanged);
   }
 
   @override

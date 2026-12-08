@@ -22,6 +22,7 @@ enum SeedToggleButtonVariant {
 enum SeedToggleButtonSize {
   /// 32 px high compact toggle.
   xsmall,
+
   /// 36 px high standard toggle.
   small;
 
@@ -56,32 +57,44 @@ enum SeedToggleButtonSize {
 class SeedToggleButton extends StatefulWidget {
   /// Controlled pressed state; null uses the widget's internal state.
   final bool? pressed;
+
   /// Initial internal pressed value (false by default).
   final bool defaultPressed;
+
   /// Receives the next pressed value after user activation.
   final ValueChanged<bool>? onPressedChange;
+
   /// Optional text; when omitted [prefixIcon] must be supplied.
   final String? label;
+
   /// Icon displayed before [label].
   final Widget? prefixIcon;
+
   /// Icon displayed after [label].
   final Widget? suffixIcon;
+
   /// Visual treatment, defaulting to [SeedToggleButtonVariant.brandSolid].
   final SeedToggleButtonVariant variant;
+
   /// Size preset, defaulting to [SeedToggleButtonSize.small].
   final SeedToggleButtonSize size;
+
   /// Replaces visible content with a spinner.
   final bool loading;
+
   /// Blocks activation during loading when true (the default).
   final bool disableOnLoading;
+
   /// Allows interaction when true (the default).
   final bool enabled;
+
   /// Overrides the accessible name derived from [label].
   final String? semanticsLabel;
 
   /// Legacy selected-state getter; reports constructor configuration.
   @Deprecated('Use pressed or defaultPressed instead.')
   bool get selected => pressed ?? defaultPressed;
+
   /// Legacy callback getter; use [onPressedChange].
   @Deprecated('Use onPressedChange instead.')
   ValueChanged<bool>? get onSelectedChanged => onPressedChange;
@@ -124,8 +137,8 @@ class SeedToggleButton extends StatefulWidget {
 class _SeedToggleButtonState extends State<SeedToggleButton> {
   late bool _pressed = widget.defaultPressed;
 
-  void _toggle(bool current) {
-    final next = !current;
+  void _toggle() {
+    final next = !(widget.pressed ?? _pressed);
     if (widget.pressed == null) setState(() => _pressed = next);
     widget.onPressedChange?.call(next);
   }
@@ -138,32 +151,34 @@ class _SeedToggleButtonState extends State<SeedToggleButton> {
     final size = widget.size;
     final label = widget.label;
     final loading = widget.loading;
+    final enabled =
+        widget.enabled &&
+        (widget.pressed == null || widget.onPressedChange != null);
 
     final TextStyle textStyle = (size == SeedToggleButtonSize.xsmall
         ? typography.t3Bold
         : typography.t4Bold);
 
     return SeedPressable(
-      enabled:
-          widget.enabled &&
-          (!widget.disableOnLoading || !loading) &&
-          (widget.pressed == null || widget.onPressedChange != null),
+      enabled: enabled && (!widget.disableOnLoading || !loading),
       toggled: selected,
       // The React toggle-button uses the full pill radius for both its body
       // and the focus-visible outline.
       focusBorderRadius: SeedBorderRadius.full,
       semanticsLabel: widget.semanticsLabel ?? label,
-      onTap: () => _toggle(selected),
+      onTap: _toggle,
       builder: (context, isPressed) {
         final (bgColor, fgColor) = _resolveColors(
           colors: colors,
           isPressed: isPressed || loading,
           selected: selected,
-          enabled: widget.enabled,
+          enabled: enabled,
         );
         final gray500 = colors.isDark
             ? SeedPalette.gray500Dark
             : SeedPalette.gray500Light;
+        final isBrandFilled =
+            widget.variant == SeedToggleButtonVariant.brandSolid && !selected;
 
         final content = Row(
           mainAxisSize: MainAxisSize.min,
@@ -177,7 +192,14 @@ class _SeedToggleButtonState extends State<SeedToggleButton> {
               if (label != null) const SizedBox(width: SeedDimension.x1),
             ],
             if (label != null)
-              Text(label, style: textStyle.copyWith(color: fgColor)),
+              Flexible(
+                child: Text(
+                  label,
+                  style: textStyle.copyWith(color: fgColor),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             if (widget.suffixIcon != null) ...[
               const SizedBox(width: SeedDimension.x1),
               IconTheme(
@@ -201,6 +223,7 @@ class _SeedToggleButtonState extends State<SeedToggleButton> {
           // the spinner, so the button keeps its size.
           child: Stack(
             alignment: Alignment.center,
+            clipBehavior: Clip.none,
             children: [
               Visibility(
                 visible: !loading,
@@ -210,15 +233,23 @@ class _SeedToggleButtonState extends State<SeedToggleButton> {
                 child: content,
               ),
               if (loading)
-                SeedProgressCircle(
-                  size: 14,
-                  strokeWidth: 2,
-                  color: fgColor,
-                  trackColor:
-                      widget.variant == SeedToggleButtonVariant.brandSolid &&
-                          !selected
-                      ? SeedPalette.staticWhiteAlpha300
-                      : gray500,
+                Positioned.fill(
+                  child: OverflowBox(
+                    minWidth: 0,
+                    minHeight: 0,
+                    maxWidth: double.infinity,
+                    maxHeight: double.infinity,
+                    child: SeedProgressCircle(
+                      size: 14,
+                      strokeWidth: 2,
+                      color: isBrandFilled
+                          ? colors.fg.onBrandSolid
+                          : colors.fg.neutral,
+                      trackColor: isBrandFilled
+                          ? SeedPalette.staticWhiteAlpha300
+                          : gray500,
+                    ),
+                  ),
                 ),
             ],
           ),

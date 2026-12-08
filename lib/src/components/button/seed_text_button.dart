@@ -13,16 +13,22 @@ import '../../theme/seed_theme.dart';
 class SeedTextButton extends StatelessWidget {
   /// Text shown in the button and used as the default accessible name.
   final String label;
+
   /// Invoked when activated; null disables the button.
   final VoidCallback? onPressed;
+
   /// Optional leading icon, sized to 16 logical pixels.
   final Widget? prefixIcon;
+
   /// Optional trailing icon, sized to 16 logical pixels.
   final Widget? suffixIcon;
+
   /// Whether user interaction is allowed; defaults to true.
   final bool enabled;
+
   /// Optional foreground override when the button is interactive.
   final Color? textColor;
+
   /// Accessible name override; defaults to [label].
   final String? semanticsLabel;
 
@@ -80,7 +86,12 @@ class SeedTextButton extends StatelessWidget {
               ),
               const SizedBox(width: SeedDimension.x1),
             ],
-            Text(label, style: typography.t4Bold.copyWith(color: effectiveFg)),
+            Flexible(
+              child: Text(
+                label,
+                style: typography.t4Bold.copyWith(color: effectiveFg),
+              ),
+            ),
             if (suffixIcon != null) ...[
               const SizedBox(width: SeedDimension.x1),
               IconTheme(

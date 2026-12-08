@@ -1,15 +1,14 @@
+import 'dart:ui' show Tristate;
+
 import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
-import 'support/seed_test_host.dart';
-
-import 'dart:ui' show Tristate;
-
-import 'package:flutter/semantics.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 Widget _host(SeedThemeData theme, SeedButton button) => MaterialApp(
   theme: theme.toThemeData(),
@@ -467,6 +466,46 @@ void main() {
         expect(count, 2);
       },
     );
+
+    for (final selected in [false, true]) {
+      testWidgets(
+        'ToggleButton and ReactionButton without callbacks use disabled colors and semantics (pressed=$selected)',
+        (tester) async {
+          await tester.pumpWidget(
+            seedAppCentered(
+              Column(
+                children: [
+                  SeedToggleButton(pressed: selected, label: 'Toggle'),
+                  SeedReactionButton(pressed: selected, label: 'Reaction'),
+                ],
+              ),
+            ),
+          );
+          for (final (type, label) in [
+            (SeedToggleButton, 'Toggle'),
+            (SeedReactionButton, 'Reaction'),
+          ]) {
+            final button = find.byType(type);
+            final colors = tester.element(button).seedColor;
+            final data = tester.getSemantics(button).getSemanticsData();
+            expect(data.hasAction(SemanticsAction.tap), isFalse);
+            expect(
+              tester.widget<Text>(find.text(label)).style!.color,
+              colors.fg.disabled,
+            );
+            final surface = tester.widget<AnimatedContainer>(
+              find.descendant(
+                of: button,
+                matching: find.byType(AnimatedContainer),
+              ),
+            );
+            final decoration = surface.decoration! as BoxDecoration;
+            expect(decoration.color, colors.bg.disabled);
+            expect(decoration.border, isNull);
+          }
+        },
+      );
+    }
   });
 
   group('loading', () {
@@ -711,6 +750,93 @@ void main() {
         }
         expect(values, [true, true, true, true]);
       },
+    );
+  });
+
+  group('Reaction counts', () {
+    testWidgets(
+      'reaction count defaults hide zero and a custom display keeps the raw '
+      'value and the button action',
+      (tester) async {
+        final requests = <bool>[];
+        final counts = <int>[];
+        final button = find.byType(SeedReactionButton);
+
+        Widget formatCount(int count) {
+          counts.add(count);
+          return Text(count == 0 ? '0' : '1.2천');
+        }
+
+        Future<void> show({
+          required int count,
+          bool custom = false,
+          bool loading = false,
+        }) => tester.pumpWidget(
+          koreanAppCentered(
+            SeedReactionButton(
+              count: count,
+              countBuilder: custom ? formatCount : null,
+              label: '관심',
+              loading: loading,
+              onPressedChange: requests.add,
+            ),
+          ),
+        );
+
+        await show(count: 0);
+        expect(find.text('0'), findsNothing);
+        expect(tester.getSemantics(button).getSemanticsData().value, '0');
+        await show(count: 1200);
+        expect(find.text('1200'), findsOneWidget);
+
+        await show(count: 0, custom: true);
+        expect(counts.last, 0);
+        expect(find.text('0'), findsOneWidget);
+        expect(tester.getSemantics(button).getSemanticsData().value, '0');
+
+        await show(count: 1200, custom: true);
+        expect(counts.last, 1200);
+        expect(find.text('1200'), findsNothing);
+        final formattedCount = find.text('1.2천');
+        expect(formattedCount, findsOneWidget);
+        final countContext = tester.element(formattedCount);
+        final countStyle = DefaultTextStyle.of(countContext).style;
+        expect(countStyle.fontWeight, FontWeight.bold);
+        expect(countStyle.color, countContext.seedColor.fg.neutral);
+        final semantics = tester.getSemantics(button).getSemanticsData();
+        expect(semantics.label, '관심');
+        expect(semantics.value, '1200');
+        expect(find.bySemanticsLabel('1.2천'), findsNothing);
+
+        final buildCount = counts.length;
+        final gesture = await tester.startGesture(tester.getCenter(button));
+        await tester.pump();
+        expect(counts.length, buildCount);
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(requests, [true]);
+        expect(
+          DefaultTextStyle.of(tester.element(formattedCount)).style.color,
+          countContext.seedColor.fg.brand,
+        );
+
+        final normalSize = tester.getSize(button);
+        await show(count: 1200, custom: true, loading: true);
+        expect(tester.getSize(button), normalSize);
+        final countVisibility = find.ancestor(
+          of: formattedCount,
+          matching: find.byType(Visibility),
+        );
+        expect(
+          tester.widget<Visibility>(countVisibility.first).visible,
+          isFalse,
+        );
+        expect(find.byType(SeedProgressCircle), findsOneWidget);
+        await tester.tap(button);
+        await tester.pump();
+        expect(requests, [true]);
+      },
+      semanticsEnabled: true,
     );
   });
 }

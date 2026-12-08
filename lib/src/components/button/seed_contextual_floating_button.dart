@@ -27,23 +27,32 @@ typedef SeedContextualFloatingButtonVariant = SeedContextualFloatingButtonTone;
 class SeedContextualFloatingButton extends StatelessWidget {
   /// Leading symbol; required when [label] is absent.
   final Widget? icon;
+
   /// Optional action text; omit for an icon-only button.
   final String? label;
+
   /// Accessible name; required for an icon-only button.
   final String? semanticsLabel;
+
   /// Invoked on activation while [enabled], subject to [disableOnLoading].
   final VoidCallback onPressed;
+
   /// Visual treatment (solid by default), corresponding to React `variant`.
   final SeedContextualFloatingButtonVariant variant;
+
   /// Deprecated alias for [variant].
   @Deprecated('Use variant instead.')
   SeedContextualFloatingButtonTone get tone => variant;
+
   /// Uses brand foreground/background tokens where applicable (default false).
   final bool isBrand;
+
   /// Displays a spinner in place of the content.
   final bool loading;
+
   /// Blocks activation during loading when true (the default).
   final bool disableOnLoading;
+
   /// Whether user activation is allowed (true by default).
   final bool enabled;
 
@@ -95,19 +104,19 @@ class SeedContextualFloatingButton extends StatelessWidget {
     final typography = context.seedTypography;
     final shadows = context.seedShadows;
 
-    Color bgColor;
-    Color fgColor;
+    final isSolid = variant == SeedContextualFloatingButtonTone.solid;
+    final progressColor = isSolid
+        ? (isBrand ? colors.fg.onBrandSolid : colors.fg.onNeutralSolid)
+        : (isBrand ? colors.fg.brand : colors.fg.neutral);
+    final fgColor = enabled ? progressColor : colors.fg.disabled;
 
+    Color bgColor;
     if (!enabled) {
       bgColor = colors.bg.disabled;
-      fgColor = colors.fg.disabled;
-    } else if (variant == SeedContextualFloatingButtonTone.solid) {
+    } else if (isSolid) {
       bgColor = isBrand ? colors.bg.brandSolid : colors.bg.neutralSolid;
-      fgColor = isBrand ? colors.fg.onBrandSolid : colors.fg.onNeutralSolid;
     } else {
-      // Layer
       bgColor = colors.bg.layerFloating;
-      fgColor = isBrand ? colors.fg.brand : colors.fg.neutral;
     }
 
     final TextStyle textStyle = typography.t4Medium.copyWith(color: fgColor);
@@ -131,7 +140,7 @@ class SeedContextualFloatingButton extends StatelessWidget {
         ),
         decoration: BoxDecoration(
           color: loading || (enabled && isPressed)
-              ? (variant == SeedContextualFloatingButtonTone.solid
+              ? (isSolid
                     ? (isBrand
                           ? colors.bg.brandSolidPressed
                           : colors.bg.neutralSolidPressed)
@@ -144,6 +153,7 @@ class SeedContextualFloatingButton extends StatelessWidget {
         // spinner, so the button keeps its size.
         child: Stack(
           alignment: Alignment.center,
+          clipBehavior: Clip.none,
           children: [
             Visibility(
               visible: !loading,
@@ -165,23 +175,31 @@ class SeedContextualFloatingButton extends StatelessWidget {
                     ),
                   if (label != null) ...[
                     if (icon != null) const SizedBox(width: SeedDimension.x1),
-                    Text(label!, style: textStyle),
+                    Flexible(child: Text(label!, style: textStyle)),
                   ],
                 ],
               ),
             ),
             if (loading)
-              SeedProgressCircle(
-                size: 16.0,
-                strokeWidth: 2,
-                color: fgColor,
-                trackColor: variant == SeedContextualFloatingButtonTone.solid
-                    ? (colors.isDark
-                          ? SeedPalette.gray700Dark
-                          : SeedPalette.gray700Light)
-                    : (colors.isDark
-                          ? SeedPalette.gray500Dark
-                          : SeedPalette.gray500Light),
+              Positioned.fill(
+                child: OverflowBox(
+                  minWidth: 0,
+                  minHeight: 0,
+                  maxWidth: double.infinity,
+                  maxHeight: double.infinity,
+                  child: SeedProgressCircle(
+                    size: 16.0,
+                    strokeWidth: 2,
+                    color: progressColor,
+                    trackColor: isSolid
+                        ? (colors.isDark
+                              ? SeedPalette.gray700Dark
+                              : SeedPalette.gray700Light)
+                        : (colors.isDark
+                              ? SeedPalette.gray500Dark
+                              : SeedPalette.gray500Light),
+                  ),
+                ),
               ),
           ],
         ),

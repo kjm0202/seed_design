@@ -238,8 +238,8 @@ class SeedButton extends StatelessWidget {
     final colors = context.seedColor;
     final typography = context.seedTypography;
     final scopeEnabled = enabled && SeedControlScope.enabledOf(context);
-    final effectiveEnabled =
-        scopeEnabled && (!disableOnLoading || !loading) && onPressed != null;
+    final actionEnabled = scopeEnabled && onPressed != null;
+    final effectiveEnabled = actionEnabled && (!disableOnLoading || !loading);
 
     TextStyle textStyle;
     switch (size) {
@@ -264,6 +264,7 @@ class SeedButton extends StatelessWidget {
 
     final button = SeedPressable(
       enabled: effectiveEnabled,
+      disabledMouseCursor: SystemMouseCursors.forbidden,
       semanticsLabel: semanticsLabel ?? label,
       focusNode: focusNode,
       autofocus: autofocus,
@@ -277,16 +278,17 @@ class SeedButton extends StatelessWidget {
               (loading &&
                   variant != SeedButtonVariant.brandOutline &&
                   variant != SeedButtonVariant.neutralOutline),
-          enabled: scopeEnabled && (onPressed != null || loading),
+          enabled: actionEnabled || (scopeEnabled && loading && !isGhost),
         );
 
-        final effectiveFg = isGhost && scopeEnabled
+        final effectiveFg = isGhost && actionEnabled
             ? textColor ?? fgColor
             : fgColor;
         final isIconOnly = icon != null && label == null;
         final normalContent = _buildContent(effectiveFg, textStyle);
         final content = Stack(
           alignment: Alignment.center,
+          clipBehavior: Clip.none,
           children: [
             Visibility(
               visible: !loading,
@@ -296,28 +298,36 @@ class SeedButton extends StatelessWidget {
               child: normalContent,
             ),
             if (loading)
-              SeedProgressCircle(
-                size: switch (size) {
-                  SeedButtonSize.xsmall || SeedButtonSize.small => 14,
-                  SeedButtonSize.medium => 16,
-                  SeedButtonSize.large => 18,
-                },
-                strokeWidth: 2,
-                color: effectiveFg,
-                trackColor: switch (variant) {
-                  SeedButtonVariant.brandSolid ||
-                  SeedButtonVariant.neutralSolid ||
-                  SeedButtonVariant.criticalSolid =>
-                    SeedPalette.staticWhiteAlpha300,
-                  SeedButtonVariant.brandOutline =>
-                    colors.isDark
-                        ? SeedPalette.carrot200Dark
-                        : SeedPalette.carrot200Light,
-                  _ =>
-                    colors.isDark
-                        ? SeedPalette.gray500Dark
-                        : SeedPalette.gray500Light,
-                },
+              Positioned.fill(
+                child: OverflowBox(
+                  minWidth: 0,
+                  minHeight: 0,
+                  maxWidth: double.infinity,
+                  maxHeight: double.infinity,
+                  child: SeedProgressCircle(
+                    size: switch (size) {
+                      SeedButtonSize.xsmall || SeedButtonSize.small => 14,
+                      SeedButtonSize.medium => 16,
+                      SeedButtonSize.large => 18,
+                    },
+                    strokeWidth: 2,
+                    color: effectiveFg,
+                    trackColor: switch (variant) {
+                      SeedButtonVariant.brandSolid ||
+                      SeedButtonVariant.neutralSolid ||
+                      SeedButtonVariant.criticalSolid =>
+                        SeedPalette.staticWhiteAlpha300,
+                      SeedButtonVariant.brandOutline =>
+                        colors.isDark
+                            ? SeedPalette.carrot200Dark
+                            : SeedPalette.carrot200Light,
+                      _ =>
+                        colors.isDark
+                            ? SeedPalette.gray500Dark
+                            : SeedPalette.gray500Light,
+                    },
+                  ),
+                ),
               ),
           ],
         );
@@ -325,10 +335,7 @@ class SeedButton extends StatelessWidget {
         final container = AnimatedContainer(
           duration: SeedDuration.colorTransition,
           curve: SeedCurves.easing,
-          constraints: BoxConstraints(
-            minHeight: size.height,
-            minWidth: isIconOnly ? size.height : 0,
-          ),
+          constraints: BoxConstraints(minHeight: size.height),
           padding: isIconOnly
               ? EdgeInsets.zero
               : size.padding -
@@ -340,20 +347,17 @@ class SeedButton extends StatelessWidget {
             borderRadius: size.borderRadius,
             border: strokeColor != null ? Border.all(color: strokeColor) : null,
           ),
-          child: isIconOnly
-              ? SizedBox(
-                  width: size.height,
-                  height: size.height,
-                  child: Center(child: content),
-                )
-              : content,
+          child: isIconOnly ? Center(child: content) : content,
         );
 
+        final surface = isIconOnly
+            ? SizedBox.square(dimension: size.height, child: container)
+            : container;
         if (isFullWidth) {
-          return SizedBox(width: double.infinity, child: container);
+          return SizedBox(width: double.infinity, child: surface);
         }
 
-        return container;
+        return surface;
       },
     );
     if (!bleed) return button;
