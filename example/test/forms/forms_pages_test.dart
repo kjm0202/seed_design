@@ -1,8 +1,8 @@
 import 'dart:async';
-import 'dart:convert';
 
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart' show SemanticsNode;
+import 'package:flutter/rendering.dart' show RenderParagraph, SemanticsNode;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seed_design/seed_design.dart';
@@ -88,10 +88,8 @@ Finder textInputAt(int index) => find.descendant(
   matching: find.byType(EditableText),
 );
 
-Map<String, dynamic> snackbarPayload(WidgetTester tester) {
-  final snackbar = tester.widget<SeedSnackbar>(find.byType(SeedSnackbar));
-  return jsonDecode(snackbar.message) as Map<String, dynamic>;
-}
+String submissionSummary(WidgetTester tester) =>
+    tester.widget<SeedCallout>(find.byType(SeedCallout)).description;
 
 Future<void> selectContact(WidgetTester tester, String label) async {
   FocusManager.instance.primaryFocus?.unfocus();
@@ -101,18 +99,9 @@ Future<void> selectContact(WidgetTester tester, String label) async {
     of: find.byType(SeedRadioGroup<String>),
     matching: find.text(label),
   );
-  final scroll = find
-      .ancestor(of: selected, matching: find.byType(SingleChildScrollView))
-      .first;
-  // The whole form is mounted offscreen in a SingleChildScrollView; the generic
-  // dragUntilVisible stops at `findsOneWidget` even when its hit target is below
-  // the viewport. Scroll the real surface until the radio is in the hit region.
-  for (var i = 0; i < 8 && tester.getCenter(selected).dy > 690; i++) {
-    await tester.drag(scroll, const Offset(0, -400));
-    await tester.pumpAndSettle();
-  }
-  expect(tester.getCenter(selected).dy, lessThan(690));
+  await tester.ensureVisible(selected);
   await tester.pumpAndSettle();
+  expect(selected.hitTestable(), findsOneWidget);
   await tester.tap(selected);
   await tester.pumpAndSettle();
 }
@@ -163,7 +152,6 @@ Future<void> _dragEdge(
 }) async {
   final center = tester.getCenter(find.byKey(ValueKey(id)));
   final gesture = await tester.startGesture(center);
-  await tester.pump(const Duration(milliseconds: 650));
   await gesture.moveTo(Offset(edgeX, center.dy));
   await tester.pump(const Duration(milliseconds: 160));
   for (var frame = 0; frame < 75; ++frame) {
@@ -189,8 +177,12 @@ Future<NavigatorState> _openScreenRoutes(
   return nav;
 }
 
-Future<NavigatorState> open(WidgetTester tester, String route) async {
-  tester.view.physicalSize = const Size(440, 900);
+Future<NavigatorState> open(
+  WidgetTester tester,
+  String route, {
+  Size size = const Size(440, 900),
+}) async {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -217,8 +209,12 @@ Future<void> openStackflowSpaVisualFix(
   await tester.pumpAndSettle();
 }
 
-Future<void> _openDirect(WidgetTester tester, String path) async {
-  tester.view.physicalSize = const Size(390, 844);
+Future<void> _openDirect(
+  WidgetTester tester,
+  String path, {
+  Size size = const Size(390, 844),
+}) async {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   tester.binding.platformDispatcher.defaultRouteNameTestValue = path;
@@ -270,6 +266,11 @@ String _semanticsText(SemanticsNode node) {
     return true;
   });
   return buffer.toString();
+}
+
+Future<void> _tapText(WidgetTester tester, String label) async {
+  await tester.tap(find.text(label));
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -474,76 +475,75 @@ void main() {
     });
   });
 
-  group('Form payloads and attachment fields', () {
+  group('Form submission summaries and attachment fields', () {
     for (final size in [const Size(390, 844), const Size(800, 800)]) {
+      testWidgets('form phone then sms: both summaries and fresh entry $size', (
+        tester,
+      ) async {
+        await openAttachmentForm(tester, size);
+        final group = tester.widget<SeedRadioGroup<String>>(
+          find.byType(SeedRadioGroup<String>),
+        );
+        expect(group.value, 'email');
+        expect(
+          tester
+              .widget<SeedSelectBoxGroup>(find.byType(SeedSelectBoxGroup))
+              .value,
+          'standard',
+        );
+
+        await tester.enterText(textInputAt(0), 'First Ext');
+        await tester.enterText(textInputAt(1), 'first.ext@example.test');
+        await selectContact(tester, '전화');
+        await submitForm(tester);
+        final first = submissionSummary(tester);
+        expect(first, contains('연락 방법 · 전화'));
+        expect(first, contains('이름 · First Ext'));
+        expect(first, contains('이메일 · first.ext@example.test'));
+
+        await tester.ensureVisible(textInputAt(0));
+        await tester.pumpAndSettle();
+        await tester.enterText(textInputAt(0), 'Second Ext');
+        await tester.enterText(textInputAt(1), 'second.ext@example.test');
+        await selectContact(tester, '문자');
+        await submitForm(tester);
+        final second = submissionSummary(tester);
+        expect(second, contains('연락 방법 · 문자'));
+        expect(second, contains('이름 · Second Ext'));
+        expect(second, contains('이메일 · second.ext@example.test'));
+        expect(second, isNot(contains('First Ext')));
+
+        final nav = tester.state<NavigatorState>(find.byType(Navigator));
+        nav.pushReplacementNamed('/');
+        await tester.pumpAndSettle();
+        nav.pushNamed('/form');
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<SeedRadioGroup<String>>(
+                find.byType(SeedRadioGroup<String>),
+              )
+              .value,
+          'email',
+        );
+        expect(
+          tester
+              .widget<SeedSelectBoxGroup>(find.byType(SeedSelectBoxGroup))
+              .value,
+          'standard',
+        );
+        expect(
+          tester.widget<EditableText>(textInputAt(0)).controller.text,
+          isEmpty,
+        );
+        expect(
+          tester.widget<EditableText>(textInputAt(1)).controller.text,
+          isEmpty,
+        );
+      });
+
       testWidgets(
-        'form phone then sms: both JSON payloads and fresh entry $size',
-        (tester) async {
-          await openAttachmentForm(tester, size);
-          final group = tester.widget<SeedRadioGroup<String>>(
-            find.byType(SeedRadioGroup<String>),
-          );
-          expect(group.value, 'email');
-          expect(
-            tester
-                .widget<SeedSelectBoxGroup>(find.byType(SeedSelectBoxGroup))
-                .value,
-            'standard',
-          );
-
-          await tester.enterText(textInputAt(0), 'First Ext');
-          await tester.enterText(textInputAt(1), 'first.ext@example.test');
-          await selectContact(tester, '전화');
-          await submitForm(tester);
-          final first = snackbarPayload(tester);
-          expect(first['contact'], ['phone']);
-          expect(first['name'], ['First Ext']);
-          expect(first['email'], ['first.ext@example.test']);
-
-          // Let the first snackbar expire before editing/submitting the second.
-          await tester.pump(const Duration(seconds: 6));
-          await tester.pump(const Duration(milliseconds: 400));
-          await tester.enterText(textInputAt(0), 'Second Ext');
-          await tester.enterText(textInputAt(1), 'second.ext@example.test');
-          await selectContact(tester, '문자');
-          await submitForm(tester);
-          final second = snackbarPayload(tester);
-          expect(second['contact'], ['sms']);
-          expect(second['name'], ['Second Ext']);
-          expect(second['email'], ['second.ext@example.test']);
-
-          final nav = tester.state<NavigatorState>(find.byType(Navigator));
-          nav.pushReplacementNamed('/');
-          await tester.pumpAndSettle();
-          nav.pushNamed('/form');
-          await tester.pumpAndSettle();
-          expect(
-            tester
-                .widget<SeedRadioGroup<String>>(
-                  find.byType(SeedRadioGroup<String>),
-                )
-                .value,
-            'email',
-          );
-          expect(
-            tester
-                .widget<SeedSelectBoxGroup>(find.byType(SeedSelectBoxGroup))
-                .value,
-            'standard',
-          );
-          expect(
-            tester.widget<EditableText>(textInputAt(0)).controller.text,
-            isEmpty,
-          );
-          expect(
-            tester.widget<EditableText>(textInputAt(1)).controller.text,
-            isEmpty,
-          );
-        },
-      );
-
-      testWidgets(
-        'form invalid draft blur then corrected email in JSON $size',
+        'form invalid draft blur then corrected email in the summary $size',
         (tester) async {
           await openAttachmentForm(tester, size);
           await tester.enterText(textInputAt(0), '테스트 사용자');
@@ -560,9 +560,9 @@ void main() {
             'qa@example.test',
           );
           await submitForm(tester);
-          final payload = snackbarPayload(tester);
-          expect(payload['name'], ['테스트 사용자']);
-          expect(payload['email'], ['qa@example.test']);
+          final summary = submissionSummary(tester);
+          expect(summary, contains('이름 · 테스트 사용자'));
+          expect(summary, contains('이메일 · qa@example.test'));
         },
       );
     }
@@ -826,16 +826,26 @@ void main() {
             ]);
 
             // Retry and removal still work on the movable item.
-            await tester.scrollUntilVisible(
-              item('b1-movable'),
-              -100,
-              scrollable: find
-                  .descendant(
-                    of: fieldFinder,
-                    matching: find.byType(Scrollable),
-                  )
-                  .first,
+            final strip = find.descendant(
+              of: fieldFinder,
+              matching: find.byType(CustomScrollView),
             );
+            final position = _position(tester, strip);
+            while (item('b1-movable').evaluate().isEmpty &&
+                position.pixels > position.minScrollExtent) {
+              // Dragging a preview now reorders it. Scroll the viewport to
+              // bring this tile into the cache before requesting reveal.
+              final before = position.pixels;
+              await tester.sendEventToBinding(
+                PointerScrollEvent(
+                  position: tester.getCenter(strip),
+                  scrollDelta: Offset(-position.viewportDimension / 2, 0),
+                ),
+              );
+              await tester.pumpAndSettle();
+              expect(position.pixels, lessThan(before));
+            }
+            await tester.ensureVisible(item('b1-movable'));
             await tester.pumpAndSettle();
             final retry = find.descendant(
               of: item('b1-movable'),
@@ -1346,18 +1356,18 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets(
-      'Form submits default values as JSON without messenger errors',
-      (tester) async {
-        await open(tester, '/form');
-        await tester.tap(find.widgetWithText(SeedButton, '제출'));
-        await tester.pumpAndSettle();
-        final snackbar = tester.widget<SeedSnackbar>(find.byType(SeedSnackbar));
-        expect(jsonDecode(snackbar.message), containsPair('name', ['']));
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox());
-      },
-    );
+    testWidgets('Form reports defaults inline without messenger errors', (
+      tester,
+    ) async {
+      await open(tester, '/form');
+      await tester.tap(find.widgetWithText(SeedButton, '제출'));
+      await tester.pumpAndSettle();
+      expect(submissionSummary(tester), contains('배송 방법 · 일반 배송 (3-5일)'));
+      expect(submissionSummary(tester), isNot(contains('이름 ·')));
+      expect(find.byType(SeedSnackbar), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
 
     testWidgets(
       'deleting the featured attachment promotes the current first entry',
@@ -1416,9 +1426,9 @@ void main() {
     });
   });
 
-  group('Form layout and serialization', () {
+  group('Form layout and result', () {
     testWidgets(
-      'Form keeps email and address side by side and serializes successful controls',
+      'Form keeps email and address side by side and reports selected options',
       (tester) async {
         await openStackflowSpaVisualFix(tester, '/form', width: 390);
         expect(find.text('Form Components'), findsOneWidget);
@@ -1436,12 +1446,10 @@ void main() {
         );
         await tester.tap(find.widgetWithText(SeedButton, '제출'));
         await tester.pumpAndSettle();
-        final data = jsonDecode(
-          tester.widget<SeedSnackbar>(find.byType(SeedSnackbar)).message,
-        ) as Map;
-        expect(data['attachments'], [{}]);
-        for (final key in ['category', 'extra', 'fruit', 'agreement']) {
-          expect(data.containsKey(key), false);
+        final summary = submissionSummary(tester);
+        expect(summary, contains('첨부 파일 · 0개'));
+        for (final label in ['카테고리', '추가 서비스', '좋아하는 과일', '약관 동의']) {
+          expect(summary, isNot(contains('$label ·')));
         }
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
@@ -1487,4 +1495,188 @@ void main() {
       },
     );
   });
+
+  testWidgets('segmented number previews advance and toggle registry formats', (
+    tester,
+  ) async {
+    await open(tester, '/segmented-text-input', size: const Size(440, 960));
+    final fields = find.byType(SeedSegmentedTextInput);
+    List<SeedSegmentedTextInputSegment> segments(int index) => tester
+        .widget<SeedSegmentedTextInput>(fields.at(index))
+        .children
+        .whereType<SeedSegmentedTextInputSegment>()
+        .toList();
+    expect(segments(0).map((part) => part.length), [4, 4, 4, 4]);
+    expect(segments(0).map((part) => part.masked), [false, true, true, false]);
+    final editors = find.byType(EditableText);
+    await tester.enterText(editors.first, '1234');
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<EditableText>(editors.at(1)).focusNode.hasFocus,
+      isTrue,
+    );
+    await _tapText(tester, '공식 카드 조합 보기');
+    expect(segments(0).map((part) => part.masked), [false, false, true, true]);
+    expect(segments(1).map((part) => part.length), [6, 1]);
+    expect(
+      (segments(1).last.staticSuffix as SeedSegmentedTextInputDots).count,
+      6,
+    );
+    await _tapText(tester, '6자리');
+    expect(find.byType(EditableText), findsNWidgets(5));
+    await _tapText(tester, '13자리');
+    expect(segments(1).last.length, 7);
+    expect(segments(1).last.masked, isTrue);
+  });
+
+  group('Two-week date picker', () {
+    testWidgets('two-week calendar crosses the year and retains selection', (
+      tester,
+    ) async {
+      await open(tester, '/date-picker-two-weeks', size: const Size(440, 960));
+      expect(find.text('2026년 12월'), findsOneWidget);
+      expect(find.text('30'), findsOneWidget);
+      await _tapText(tester, '30');
+      await tester.tap(find.byTooltip('다음 2주'));
+      await tester.pumpAndSettle();
+      expect(find.text('2027년 1월'), findsOneWidget);
+      expect(find.text('30'), findsNothing);
+      expect(find.text('선택: 2026-12-30'), findsOneWidget);
+      await tester.tap(find.byTooltip('이전 2주'));
+      await tester.pumpAndSettle();
+      expect(find.text('2026년 12월'), findsOneWidget);
+      expect(find.text('30'), findsOneWidget);
+      expect(find.text('선택: 2026-12-30'), findsOneWidget);
+    });
+
+    testWidgets('two-week calendar centers its guidance and selected date', (
+      tester,
+    ) async {
+      await open(tester, '/date-picker-two-weeks', size: const Size(951, 960));
+      final calendar = find.byType(SeedDatePicker);
+
+      void expectCenteredStatus(String message) {
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.text(message),
+        );
+        final bounds = paragraph
+            .getBoxesForSelection(
+              TextSelection(baseOffset: 0, extentOffset: message.length),
+            )
+            .map((box) => box.toRect())
+            .reduce((bounds, box) => bounds.expandToInclude(box));
+        expect(
+          paragraph.localToGlobal(bounds.center).dx,
+          closeTo(tester.getCenter(calendar).dx, 1),
+        );
+      }
+
+      expect(tester.getSize(calendar).width, 358);
+      expectCenteredStatus('날짜를 선택하세요.');
+      await _tapText(tester, '30');
+      expectCenteredStatus('선택: 2026-12-30');
+
+      tester.view.physicalSize = const Size(360, 960);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(calendar).width, 328);
+      expectCenteredStatus('선택: 2026-12-30');
+    });
+
+    testWidgets('two-week selected day cell stays selected after moving back', (
+      tester,
+    ) async {
+      await open(tester, '/date-picker-two-weeks', size: const Size(440, 960));
+      final semantics = tester.ensureSemantics();
+      await _tapText(tester, '30');
+      expect(
+        tester.getSemantics(find.text('30')),
+        isSemantics(isSelected: true),
+      );
+      expect(
+        tester.getSemantics(find.text('29')),
+        isNot(isSemantics(isSelected: true)),
+      );
+      await tester.tap(find.byTooltip('다음 2주'));
+      await tester.pumpAndSettle();
+      expect(find.text('30'), findsNothing);
+      await tester.tap(find.byTooltip('이전 2주'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSemantics(find.text('30')),
+        isSemantics(isSelected: true),
+      );
+      expect(
+        tester.getSemantics(find.text('29')),
+        isNot(isSemantics(isSelected: true)),
+      );
+      expect(find.text('선택: 2026-12-30'), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testWidgets('two-week route respects reduced motion during a view change', (
+      tester,
+    ) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await open(tester, '/date-picker-two-weeks', size: const Size(440, 960));
+      await tester.tap(find.byTooltip('다음 2주'));
+      await tester.pump();
+      final day = find.text('12');
+      final enteringCenter = tester.getCenter(day);
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(day), enteringCenter);
+      expect(find.text('2027년 1월'), findsOneWidget);
+    });
+  });
+
+  testWidgets('accordion slots expand and fieldset clears its error', (
+    tester,
+  ) async {
+    await open(tester, '/accordion-fieldset', size: const Size(440, 960));
+    expect(find.text('자세한 안내'), findsOneWidget);
+    expect(find.byIcon(Icons.expand_more), findsOneWidget);
+    final content = find.text('배송 예정일은 주문 화면에서 확인할 수 있습니다.');
+    expect(content.hitTestable(), findsNothing);
+    await _tapText(tester, '배송 정보와 일정');
+    expect(content.hitTestable(), findsOneWidget);
+    expect(find.text('연락처를 확인해 주세요.'), findsOneWidget);
+    await _tapText(tester, '오류 지우기');
+    expect(find.text('연락처를 확인해 주세요.'), findsNothing);
+  });
+
+  testWidgets('normal pushes release the Fold form text input client', (
+    tester,
+  ) async {
+    tester.view.padding = const FakeViewPadding(top: 30, left: 45);
+    await _openDirect(tester, '/form', size: const Size(840, 680));
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    final editor = find.byType(EditableText).first;
+    expect(tester.testTextInput.isVisible, isFalse);
+    for (final target in [
+      '/alert-dialog-step',
+      '/animated-tabs',
+      '/avatar',
+      '/badge',
+    ]) {
+      await tester.ensureVisible(editor);
+      await tester.enterText(editor, '유지할 입력');
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      expect(tester.testTextInput.isVisible, isTrue);
+      final field = tester.widget<EditableText>(editor);
+      navigator.pushNamed(target);
+      await tester.pumpAndSettle();
+      expect(field.focusNode.hasFocus, isFalse, reason: target);
+      expect(tester.testTextInput.hasAnyClients, isFalse, reason: target);
+      expect(tester.testTextInput.isVisible, isFalse, reason: target);
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(EditableText), findsWidgets);
+      expect(field.controller.text, '유지할 입력');
+    }
+    expect(tester.takeException(), isNull);
+  }, variant: const TargetPlatformVariant({TargetPlatform.android}));
 }
