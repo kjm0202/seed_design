@@ -47,8 +47,7 @@ jobs:
         working-directory: example
         run: |
           flutter build web --release --wasm --no-pub --base-href /seed_design/
-          # Path URLs need the app shell for routes opened directly.
-          cp build/web/index.html build/web/404.html
+          dart tool/prepare_showcase_pages.dart
       - name: Upload site
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
