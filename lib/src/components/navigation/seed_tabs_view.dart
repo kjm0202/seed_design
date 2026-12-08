@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 
@@ -31,6 +32,9 @@ class SeedTabsController extends ChangeNotifier {
 }
 
 /// Tab headers with content, optional swipe carousel and measured dynamic height.
+///
+/// When carousel selection changes with focus inside the exiting panel, focus
+/// returns to the header's keyboard entry point.
 class SeedTabsView extends StatefulWidget {
   /// Creates a combined SEED tab header and content view.
   ///
@@ -100,15 +104,6 @@ class SeedTabsView extends StatefulWidget {
   /// Reports a requested React-style tab ID after header selection or swiping.
   final ValueChanged<String>? onValueChange;
   String _valueAt(int index) => items[index].value ?? '$index';
-  int _indexOf(String value) {
-    final index = List.generate(items.length, _valueAt).indexOf(value);
-    if (index < 0) {
-      throw ArgumentError.value(value, 'value', 'Unknown tab value');
-    }
-    return index;
-  }
-
-  int? get _controlledIndex => value == null ? selectedIndex : _indexOf(value!);
 
   /// Initial zero-based selection when no value/controller is supplied.
   final int initialIndex;
@@ -136,7 +131,9 @@ class SeedTabsView extends StatefulWidget {
   /// [carousel] enables page transitions (default false); [swipeable] enables
   /// drag gestures within that carousel (default true). [dynamicHeight]
   /// animates measured page heights (default false). [keepAlive] preserves
-  /// inactive page state (default true unless [unmountOnExit] is true), while
+  /// inactive page state (default true unless [unmountOnExit] is true).
+  /// Retained inactive non-carousel pages take no layout space and have their
+  /// tickers muted.
   /// [lazyMount] defers unvisited content creation (default false) and
   /// [unmountOnExit] removes content after leaving a tab (default false).
   final bool fill,
@@ -151,16 +148,19 @@ class SeedTabsView extends StatefulWidget {
   final double? height;
 
   /// Duration of programmatic page animations; defaults to [SeedDuration.d4].
+  /// A zero or negative duration moves directly to the target page.
   final Duration duration;
 
-  /// [onSwipeStart] runs when a page drag begins, and [onSwipeEnd] when it
-  /// ends; these callbacks apply to the carousel interaction.
+  /// [onSwipeStart] runs when the carousel recognizes a page drag.
+  /// [onSwipeEnd] runs on release or cancellation of that drag, before any
+  /// remaining scroll motion settles.
   final VoidCallback? onSwipeStart, onSwipeEnd;
 
   /// Reports the zero-based page index when a swipe settles.
   final ValueChanged<int>? onSettle;
 
-  /// Scrolls newly selected content to offset zero when enabled.
+  /// Scrolls the destination content to offset zero after a user selection.
+  /// In controlled mode, this waits for the parent to accept the selection.
   final bool scrollToTopOnChange;
 
   /// Per-page scroll controllers used by [scrollToTopOnChange]; entries may
@@ -227,36 +227,89 @@ class SeedChipTabsView extends SeedTabsView {
 
 class _SeedTabsViewState extends State<SeedTabsView> {
   late List<String> _itemValues;
+  late Map<String, int> _itemIndices;
+
+  int _indexOf(String value) =>
+      _itemIndices[value] ??
+      (throw ArgumentError.value(value, 'value', 'Unknown tab value'));
+
+  int? get _controlledIndex =>
+      widget.value == null ? widget.selectedIndex : _indexOf(widget.value!);
+
   late int _index =
-      (widget._controlledIndex ??
+      (_controlledIndex ??
               widget.controller?.index ??
               (widget.defaultValue == null
                   ? widget.initialIndex
-                  : widget._indexOf(widget.defaultValue!)))
+                  : _indexOf(widget.defaultValue!)))
           .clamp(0, widget.items.length - 1);
-  late final PageController _pages = PageController(initialPage: _index);
-  late final Set<String> _visited = {widget._valueAt(_index)};
+  // The selected panel remains visible even when its trigger is disabled.
+  // Other disabled panels stay out of the swipe sequence.
+  List<int> _carouselIndices() => [
+    for (var i = 0; i < widget.items.length; i++)
+      if (i == _index || widget.items[i].enabled) i,
+  ];
+  late List<int> _pageItems = _carouselIndices();
+  late Map<String, int> _pageIndices = _indexPages(_pageItems);
+
+  Map<String, int> _indexPages(List<int> items) => {
+    for (var page = 0; page < items.length; page++)
+      _itemValues[items[page]]: page,
+  };
+
+  late final PageController _pages = PageController(
+    initialPage: _pageIndices[_itemValues[_index]]!,
+    keepPage:
+        false, // The selected tab, not a saved page offset, owns position.
+  );
+  late final Set<String> _visited = {_itemValues[_index]};
   final Map<String, double> _heights = {};
+  final FocusNode _headerFocus = FocusNode();
+  final FocusNode _carouselFocus = FocusNode();
   double? _lastViewportHeight;
   bool _heightAnimationReady = false;
   bool _heightInitializationScheduled = false;
+  bool _focusTransferScheduled = false;
   bool _swiping = false, _syncingController = false;
   bool _animating = false;
   int _animationId = 0;
-  bool _swipePageReported = false;
+  final Set<int> _swipePointers = {};
+  bool _swipeGestureActive = false;
+  String? _reportedSwipeValue;
+  bool _swipeSelectionOverridden = false;
+  String? _requestedScrollValue;
+  String? _scrollResetValue;
+  ({int from, int to, double t})? _swipeProgress() {
+    if (!_swiping || _animating || !_pages.hasClients || _pageItems.isEmpty) {
+      return null;
+    }
+    final page = _pages.page!.clamp(0.0, (_pageItems.length - 1).toDouble());
+    return (
+      from: _pageItems[page.floor()],
+      to: _pageItems[page.ceil()],
+      t: page - page.floor(),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
+    _indexItems();
+    widget.controller?.addListener(_controllerChanged);
+  }
+
+  void _indexItems() {
     assert(
-      widget.items.length == widget.children.length && widget.items.isNotEmpty,
-    );
-    assert(
-      List.generate(widget.items.length, widget._valueAt).toSet().length ==
-          widget.items.length,
-      'Tab values must be unique',
+      widget.items.isNotEmpty && widget.items.length == widget.children.length,
     );
     _itemValues = List.generate(widget.items.length, widget._valueAt);
-    widget.controller?.addListener(_controllerChanged);
+    _itemIndices = {
+      for (var i = 0; i < _itemValues.length; i++) _itemValues[i]: i,
+    };
+    assert(
+      _itemIndices.length == _itemValues.length,
+      'Tab values must be unique',
+    );
   }
 
   @override
@@ -266,70 +319,86 @@ class _SeedTabsViewState extends State<SeedTabsView> {
       oldWidget.controller?.removeListener(_controllerChanged);
       widget.controller?.addListener(_controllerChanged);
     }
-    assert(
-      widget.items.isNotEmpty && widget.items.length == widget.children.length,
-    );
-    final values = List.generate(widget.items.length, widget._valueAt);
-    assert(values.toSet().length == values.length, 'Tab values must be unique');
-    _visited.retainAll(values.toSet());
-    _heights.removeWhere((key, _) => !values.contains(key));
     final oldValues = _itemValues;
     final oldValue = oldValues[_index];
-    _itemValues = values;
-    final retainedIndex = values.indexOf(oldValue);
+    _indexItems();
+    _visited.removeWhere((value) => !_itemIndices.containsKey(value));
+    _heights.removeWhere((value, _) => !_itemIndices.containsKey(value));
     final next =
-        (widget._controlledIndex ??
+        (_controlledIndex ??
                 widget.controller?.index ??
-                (retainedIndex < 0 ? _index : retainedIndex))
+                _itemIndices[oldValue] ??
+                _index)
             .clamp(0, widget.items.length - 1);
-    final orderChanged =
-        oldValues.length != values.length ||
-        List.generate(
-          values.length,
-          (i) => i,
-        ).any((i) => oldValues[i] != values[i]);
+    final nextValue = _itemValues[next];
     final selectionChanged = next != _index;
-    _index = next;
-    _visited.add(widget._valueAt(_index));
-    if (orderChanged) {
-      _animationId++;
-      _animating = false;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _pages.hasClients && next == _index) {
-          _animating = true;
-          _pages.jumpToPage(next);
-          _animating = false;
-        }
-      });
-    } else if (selectionChanged && !_swiping) {
+    final releasedControl =
+        _controlledIndex == null &&
+        (oldWidget.value != null || oldWidget.selectedIndex != null);
+    _select(next, oldValue: oldValue);
+    if (nextValue != oldValue || releasedControl) {
+      if (nextValue == _requestedScrollValue && !releasedControl) {
+        _scheduleScrollReset(nextValue);
+      }
+      _requestedScrollValue = null;
+      if (_swiping && (releasedControl || nextValue != _reportedSwipeValue)) {
+        // A parent update takes precedence over the rest of this swipe.
+        _swipeSelectionOverridden = true;
+      }
+    }
+    if (!widget.carousel) {
+      _swiping = false;
+      _swipeSelectionOverridden = false;
+    }
+    final remapped = _updatePageItems(
+      orderChanged:
+          !listEquals(oldValues, _itemValues) ||
+          oldWidget.carousel != widget.carousel,
+    );
+    if (!remapped && selectionChanged && !_swiping) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && next == _index) _animate(next);
       });
     }
   }
 
+  bool _updatePageItems({bool orderChanged = false}) {
+    final pageItems = _carouselIndices();
+    if (!orderChanged && listEquals(_pageItems, pageItems)) return false;
+    _pageItems = pageItems;
+    _pageIndices = _indexPages(pageItems);
+    final id = ++_animationId;
+    _animating = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || id != _animationId) return;
+      if (_pages.hasClients) {
+        _pages.jumpToPage(_pageIndices[_itemValues[_index]]!);
+      }
+      _animating = false;
+    });
+    return true;
+  }
+
   void _controllerChanged() {
-    if (_syncingController || !mounted || widget._controlledIndex != null) {
+    if (_syncingController || !mounted || _controlledIndex != null) {
       return;
     }
     final next = widget.controller!.index.clamp(0, widget.items.length - 1);
     if (next != _index) {
-      setState(() {
-        _index = next;
-        _visited.add(widget._valueAt(_index));
-      });
-      _animate(next);
+      setState(() => _select(next));
+      if (!_updatePageItems()) _animate(next);
     }
   }
 
   void _recordHeight(String value, double height) {
     if (!mounted ||
-        !List.generate(widget.items.length, widget._valueAt).contains(value) ||
+        !widget.dynamicHeight ||
+        !_itemIndices.containsKey(value) ||
         _heights[value] == height) {
       return;
     }
     setState(() => _heights[value] = height);
-    if (value == widget._valueAt(_index) &&
+    if (value == _itemValues[_index] &&
         !_heightAnimationReady &&
         !_heightInitializationScheduled) {
       _heightInitializationScheduled = true;
@@ -342,14 +411,30 @@ class _SeedTabsViewState extends State<SeedTabsView> {
   }
 
   Future<void> _animate(int index) async {
-    if (!mounted || !_pages.hasClients) return;
-    if (!_animating && (_pages.page! - index).abs() < .001) return;
+    if (!mounted ||
+        !_pages.hasClients ||
+        index < 0 ||
+        index >= _itemValues.length) {
+      return;
+    }
+    final page = _pageIndices[_itemValues[index]];
+    final currentPage = _pages.page;
+    if (page == null ||
+        (!_animating &&
+            currentPage != null &&
+            (currentPage - page).abs() < .001)) {
+      return;
+    }
     final animationId = ++_animationId;
     _animating = true;
     final reduce = MediaQuery.disableAnimationsOf(context);
     try {
+      if (widget.duration <= Duration.zero) {
+        _pages.jumpToPage(page);
+        return;
+      }
       await _pages.animateToPage(
-        index,
+        page,
         duration: reduce ? const Duration(milliseconds: 1) : widget.duration,
         curve: SeedCurves.easing,
       );
@@ -358,42 +443,102 @@ class _SeedTabsViewState extends State<SeedTabsView> {
     }
   }
 
-  void _changed(int index, {bool fromPage = false}) {
-    if (index == _index) return;
-    if (!widget.items[index].enabled) {
-      if (fromPage) _animate(_index);
+  void _select(int index, {String? oldValue}) {
+    final previous = oldValue ?? _itemValues[_index];
+    _index = index;
+    final value = _itemValues[index];
+    _visited.add(value);
+    if (value != previous) _scrollResetValue = null;
+    if (!widget.carousel ||
+        value == previous ||
+        !_carouselFocus.hasFocus ||
+        _focusTransferScheduled) {
       return;
     }
-    widget.onTabSelected?.call(index);
-    widget.onValueChange?.call(widget._valueAt(index));
-    if (widget._controlledIndex != null) {
-      if (fromPage) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && widget._controlledIndex != index) {
-            _animate(widget._controlledIndex!);
-          }
-        });
+    _focusTransferScheduled = true;
+    final panelFocus = FocusManager.instance.primaryFocus;
+    final panelScope = panelFocus?.enclosingScope;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _focusTransferScheduled = false;
+      if (!widget.carousel || _itemValues[_index] == previous) return;
+      // Exclusion can return focus to a scope. Removing the panel can detach
+      // its primary node before the focus manager assigns a replacement.
+      final focused = FocusManager.instance.primaryFocus;
+      if (focused == null ||
+          focused == panelFocus ||
+          focused == panelScope ||
+          focused == _carouselFocus.enclosingScope) {
+        // SeedTabs's roving traversal exposes the selected enabled header,
+        // or the first enabled header when the selection is disabled.
+        _headerFocus.traversalDescendants.firstOrNull?.requestFocus();
       }
+    });
+  }
+
+  void _changed(int index, {bool fromPage = false}) {
+    if (index == _index || !widget.items[index].enabled) return;
+    final value = _itemValues[index];
+    final controlled = _controlledIndex != null;
+    if (controlled && widget.scrollToTopOnChange) _requestedScrollValue = value;
+    widget.onTabSelected?.call(index);
+    widget.onValueChange?.call(value);
+    if (controlled) {
+      if (fromPage && !_swiping) _reconcileSwipePage();
       return;
     }
-    setState(() {
-      _index = index;
-      _visited.add(widget._valueAt(_index));
-    });
+    setState(() => _select(index));
     _syncingController = true;
     widget.controller?.animateTo(index);
     _syncingController = false;
-    if (!fromPage) _animate(index);
-    if (widget.scrollToTopOnChange &&
-        index < widget.contentScrollControllers.length) {
-      final scroll = widget.contentScrollControllers[index];
-      if (scroll?.hasClients ?? false) scroll!.jumpTo(0);
+    if (!_updatePageItems() && !fromPage) _animate(index);
+    if (widget.scrollToTopOnChange) _scheduleScrollReset(value);
+  }
+
+  void _scheduleScrollReset(String value) {
+    _scrollResetValue = value;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _scrollResetValue != value) return;
+      if (!widget.scrollToTopOnChange ||
+          _itemValues[_index] != value ||
+          _index >= widget.contentScrollControllers.length) {
+        _scrollResetValue = null;
+        return;
+      }
+      final scroll = widget.contentScrollControllers[_index];
+      if (scroll == null || scroll.hasClients) {
+        _scrollResetValue = null;
+        scroll?.jumpTo(0);
+      }
+    });
+  }
+
+  void _reconcileSwipePage() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // The parent may accept a proposal, change selection, or release
+      // control before this runs. The resolved selection owns the page.
+      if (mounted && !_animating && !_swiping) _animate(_index);
+    });
+  }
+
+  void _addSwipePointer(PointerEvent event) =>
+      _swipePointers.add(event.pointer);
+
+  void _removeSwipePointer(PointerEvent event) {
+    if (_swipePointers.remove(event.pointer) &&
+        _swipePointers.isEmpty &&
+        _swipeGestureActive &&
+        mounted) {
+      _swipeGestureActive = false;
+      widget.onSwipeEnd?.call();
     }
   }
 
   @override
   void dispose() {
     widget.controller?.removeListener(_controllerChanged);
+    _headerFocus.dispose();
+    _carouselFocus.dispose();
     _pages.dispose();
     super.dispose();
   }
@@ -411,29 +556,34 @@ class _SeedTabsViewState extends State<SeedTabsView> {
     Widget body;
     if (!widget.carousel) {
       body = widget.keepAlive
-          ? IndexedStack(
-              index: _index,
+          ? Stack(
               children: [
                 for (var i = 0; i < widget.children.length; i++)
-                  if (!widget.lazyMount ||
-                      _visited.contains(widget._valueAt(i)))
+                  if (!widget.lazyMount || _visited.contains(_itemValues[i]))
                     KeyedSubtree(
-                      key: ValueKey<String>(widget._valueAt(i)),
-                      child: _pad(widget.children[i], insets),
+                      key: ValueKey<String>(_itemValues[i]),
+                      // Portaled content also reads the panel's visibility.
+                      child: Visibility(
+                        visible: i == _index,
+                        maintainState: true,
+                        child: _pad(widget.children[i], insets),
+                      ),
                     )
                   else
-                    SizedBox.shrink(key: ValueKey<String>(widget._valueAt(i))),
+                    SizedBox.shrink(key: ValueKey<String>(_itemValues[i])),
               ],
             )
           : KeyedSubtree(
-              key: ValueKey<String>(widget._valueAt(_index)),
+              key: ValueKey<String>(_itemValues[_index]),
               child: _pad(widget.children[_index], insets),
             );
     } else {
       body = LayoutBuilder(
         builder: (context, constraints) {
+          final selectedValue = _itemValues[_index];
+          final pageIndices = _pageIndices;
           final height = widget.dynamicHeight
-              ? (_heights[widget._valueAt(_index)] ??
+              ? (_heights[selectedValue] ??
                     _lastViewportHeight ??
                     widget.height ??
                     300)
@@ -445,6 +595,7 @@ class _SeedTabsViewState extends State<SeedTabsView> {
           return AnimatedContainer(
             duration:
                 MediaQuery.disableAnimationsOf(context) ||
+                    widget.duration <= Duration.zero ||
                     (widget.dynamicHeight && !_heightAnimationReady)
                 ? Duration.zero
                 : widget.duration,
@@ -461,28 +612,39 @@ class _SeedTabsViewState extends State<SeedTabsView> {
                         notification.dragDetails != null) ||
                     (notification is UserScrollNotification &&
                         notification.direction != ScrollDirection.idle);
-                if (userScroll && !_swiping) {
+                if (userScroll && !_swiping && _swipePointers.isNotEmpty) {
                   // A user drag takes over from an unfinished tab animation.
                   _animationId++;
                   _animating = false;
                   _swiping = true;
-                  _swipePageReported = false;
-                  widget.onSwipeStart?.call();
+                  _reportedSwipeValue = null;
+                  _swipeSelectionOverridden = false;
+                  if (!_swipeGestureActive) {
+                    _swipeGestureActive = true;
+                    widget.onSwipeStart?.call();
+                  }
                 }
                 if (notification is ScrollEndNotification) {
                   if (_swiping) {
-                    _swiping = false;
-                    if (!_swipePageReported) {
-                      _changed(_pages.page!.round(), fromPage: true);
+                    final page = _pages.page!.round();
+                    if (_reportedSwipeValue == null &&
+                        !_swipeSelectionOverridden &&
+                        !_animating &&
+                        page >= 0 &&
+                        page < _pageItems.length) {
+                      _changed(_pageItems[page], fromPage: true);
                     }
-                    widget.onSwipeEnd?.call();
+                    _swiping = false;
+                    _swipeSelectionOverridden = false;
+                    _reconcileSwipePage();
                   }
-                  if ((_pages.page! - _index).abs() < .001) {
+                  final selectedValue = _itemValues[_index];
+                  final selectedPage = _pageIndices[selectedValue]!;
+                  if ((_pages.page! - selectedPage).abs() < .001) {
+                    if (_scrollResetValue == selectedValue) {
+                      _scheduleScrollReset(selectedValue);
+                    }
                     widget.onSettle?.call(_index);
-                  }
-                  if (widget.selectedIndex != null &&
-                      widget.selectedIndex != _index) {
-                    _animate(widget.selectedIndex!);
                   }
                 }
                 return false;
@@ -503,61 +665,81 @@ class _SeedTabsViewState extends State<SeedTabsView> {
                 allowImplicitScrolling: !widget.lazyMount && widget.keepAlive,
                 scrollCacheExtent: ScrollCacheExtent.viewport(
                   !widget.lazyMount && widget.keepAlive
-                      ? widget.children.length.toDouble()
+                      ? _pageItems.length.toDouble()
                       : 0,
                 ),
                 physics: widget.swipeable
                     ? const PageScrollPhysics()
                     : const NeverScrollableScrollPhysics(),
-                itemCount: widget.children.length,
-                findChildIndexCallback: (key) {
-                  if (key is! ValueKey<String>) return null;
-                  final index = List.generate(
-                    widget.items.length,
-                    widget._valueAt,
-                  ).indexOf(key.value);
-                  return index < 0 ? null : index;
-                },
-                onPageChanged: (index) {
+                itemCount: _pageItems.length,
+                findChildIndexCallback: (key) =>
+                    key is ValueKey<String> ? pageIndices[key.value] : null,
+                onPageChanged: (page) {
                   // Passing intermediate pages is not a new tab selection.
-                  if (!_animating) {
-                    if (_swiping) _swipePageReported = true;
-                    _changed(index, fromPage: true);
+                  if (!_animating &&
+                      !_swipeSelectionOverridden &&
+                      page >= 0 &&
+                      page < _pageItems.length) {
+                    if (_swiping) {
+                      _reportedSwipeValue = _itemValues[_pageItems[page]];
+                    }
+                    _changed(_pageItems[page], fromPage: true);
                   }
                 },
-                itemBuilder: (context, index) {
-                  final value = widget._valueAt(index);
+                itemBuilder: (context, page) {
+                  final index = _pageItems[page];
+                  final value = _itemValues[index];
+                  final selected = index == _index;
                   Widget child = widget.children[index];
                   final mounted =
-                      (!widget.lazyMount ||
-                          _visited.contains(widget._valueAt(index))) &&
-                      !(widget.unmountOnExit && index != _index);
+                      (!widget.lazyMount || _visited.contains(value)) &&
+                      !(widget.unmountOnExit && !selected);
                   if (!mounted) {
                     child = const SizedBox.shrink();
                   } else {
                     child = _pad(child, insets);
                   }
-                  if (widget.dynamicHeight && mounted) {
-                    child = OverflowBox(
-                      minHeight: 0,
-                      maxHeight: double.infinity,
-                      alignment: Alignment.topCenter,
-                      child: _SeedPageMeasurer(
-                        onHeight: (height) => _recordHeight(value, height),
-                        child: child,
-                      ),
-                    );
-                  }
+                  final measureHeight = widget.dynamicHeight && mounted;
+                  child = OverflowBox(
+                    minHeight: measureHeight ? 0 : null,
+                    maxHeight: measureHeight ? double.infinity : null,
+                    alignment: Alignment.topCenter,
+                    child: _SeedPageMeasurer(
+                      onHeight: measureHeight
+                          ? (height) => _recordHeight(value, height)
+                          : null,
+                      child: child,
+                    ),
+                  );
                   return _SeedKeptAliveTabPage(
                     key: ValueKey<String>(value),
                     keepAlive: widget.keepAlive,
-                    child: child,
+                    child: ExcludeFocus(
+                      excluding: !selected,
+                      child: ExcludeSemantics(
+                        excluding: !selected,
+                        child: child,
+                      ),
+                    ),
                   );
                 },
               ),
             ),
           );
         },
+      );
+      body = Focus(
+        focusNode: _carouselFocus,
+        canRequestFocus: false,
+        includeSemantics: false,
+        child: Listener(
+          onPointerDown: _addSwipePointer,
+          onPointerPanZoomStart: _addSwipePointer,
+          onPointerUp: _removeSwipePointer,
+          onPointerCancel: _removeSwipePointer,
+          onPointerPanZoomEnd: _removeSwipePointer,
+          child: body,
+        ),
       );
     }
     body = Semantics(
@@ -584,9 +766,22 @@ class _SeedTabsViewState extends State<SeedTabsView> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        header,
-        if (widget.carousel && !widget.dynamicHeight && widget.height == null)
-          Flexible(child: body)
+        Focus(
+          focusNode: _headerFocus,
+          canRequestFocus: false,
+          includeSemantics: false,
+          child: TabSwipeScope(
+            ticks: _pages,
+            progress: _swipeProgress,
+            child: header,
+          ),
+        ),
+        if (widget.carousel)
+          Flexible(
+            // Keep the same viewport subtree when the height policy changes.
+            flex: !widget.dynamicHeight && widget.height == null ? 1 : 0,
+            child: body,
+          )
         else
           body,
       ],
@@ -646,7 +841,7 @@ class SeedCarouselPreventDrag extends StatelessWidget {
 
 class _SeedPageMeasurer extends SingleChildRenderObjectWidget {
   const _SeedPageMeasurer({required this.onHeight, required super.child});
-  final ValueChanged<double> onHeight;
+  final ValueChanged<double>? onHeight;
   @override
   RenderObject createRenderObject(BuildContext context) =>
       _SeedPageMeasureRender(onHeight);
@@ -660,17 +855,25 @@ class _SeedPageMeasurer extends SingleChildRenderObjectWidget {
 }
 
 class _SeedPageMeasureRender extends RenderProxyBox {
-  _SeedPageMeasureRender(this.onHeight);
-  ValueChanged<double> onHeight;
+  _SeedPageMeasureRender(this._onHeight);
+  ValueChanged<double>? _onHeight;
+  set onHeight(ValueChanged<double>? callback) {
+    if ((_onHeight == null) != (callback == null)) {
+      _height = null;
+      markNeedsLayout();
+    }
+    _onHeight = callback;
+  }
+
   double? _height;
   @override
   void performLayout() {
     super.performLayout();
-    if (_height != size.height) {
+    if (_onHeight != null && _height != size.height) {
       _height = size.height;
       final value = size.height;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (attached) onHeight(value);
+        if (attached && _height == value) _onHeight?.call(value);
       });
     }
   }

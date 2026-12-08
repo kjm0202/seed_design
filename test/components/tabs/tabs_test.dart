@@ -4,8 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 final _longTabs = <SeedTabItem>[
   for (var i = 0; i < 14; i++) SeedTabItem(label: 'Long tab title ${i + 1}'),
@@ -271,8 +271,160 @@ class _CounterPanelState extends State<CounterPanel> {
   );
 }
 
+const _lineAnimationItems = [
+  SeedTabItem(label: 'A'),
+  SeedTabItem(label: 'B', enabled: false),
+  SeedTabItem(label: 'Longer label'),
+];
+const _lineAnimationPages = [
+  SizedBox.expand(),
+  SizedBox.expand(),
+  SizedBox.expand(),
+];
+final _lineAnimationTheme = SeedThemeData.light();
+Widget _lineAnimationHost(
+  Widget child, {
+  bool reduced = false,
+  TextDirection direction = TextDirection.ltr,
+}) => MaterialApp(
+  theme: _lineAnimationTheme.toThemeData(),
+  home: Scaffold(
+    body: Builder(
+      builder: (context) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: reduced),
+        child: Directionality(
+          textDirection: direction,
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: SizedBox(width: 360, child: child),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
+
+Rect _lineIndicatorRect(WidgetTester tester) => tester.getRect(
+  find.descendant(
+    of: find.byType(SeedTabs),
+    matching: find.byWidgetPredicate(
+      (w) =>
+          w is ColoredBox &&
+          w.color == _lineAnimationTheme.colorScheme.fg.neutral,
+    ),
+  ),
+);
+Rect _lineTabRect(WidgetTester tester, String label) =>
+    tester.getRect(find.widgetWithText(SeedPressable, label));
+void _expectIndicatorGeometry(Rect actual, Rect expected, {double gutter = 0}) {
+  expect(actual.left, closeTo(expected.left + gutter, .05));
+  expect(actual.width, closeTo(expected.width - 2 * gutter, .05));
+}
+
 void main() {
   setUpAll(loadSeedTestFonts);
+
+  for (final fill in [true, false]) {
+    testWidgets('AppBar reserves the scaled line tab height: fill=$fill', (
+      tester,
+    ) async {
+      final scale = ValueNotifier(1.0);
+      addTearDown(scale.dispose);
+      final tabs = SeedTabBar(
+        fill: fill,
+        size: fill ? null : SeedTabsSize.medium,
+        items: const [
+          SeedTabItem(label: 'First'),
+          SeedTabItem(label: 'Second'),
+        ],
+      );
+      final host = MaterialApp(
+        theme: SeedThemeData.light(fontFamily: seedTestFontFamily)
+            .toThemeData(),
+        home: DefaultTabController(
+          length: 2,
+          child: ValueListenableBuilder<double>(
+            valueListenable: scale,
+            builder: (context, value, _) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(value))
+                  .applyTextStyleOverrides(
+                    lineHeightScaleFactorOverride: value > 1 ? 1.8 : null,
+                    letterSpacingOverride: null,
+                    wordSpacingOverride: null,
+                    paragraphSpacingOverride: null,
+                  ),
+              child: Builder(
+                builder: (context) => Scaffold(
+                  appBar: SeedTopNavigation(
+                    bottom: tabs.withPreferredSize(context),
+                  ),
+                  body: const TabBarView(
+                    children: [Text('Page one'), Text('Page two')],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(host);
+      await tester.pumpAndSettle();
+
+      final tabStrip = find.byType(SeedTabs);
+      final tabBar = find.byType(SeedTabBar);
+      final appBar = find.byType(SeedTopNavigation);
+      final pages = find.byType(TabBarView);
+      final baseHeight = fill ? 40.0 : 44.0;
+      expect(tabs.preferredSize.height, baseHeight);
+      expect(tester.getSize(tabStrip).height, baseHeight);
+      final tabState = tester.state(tabBar);
+
+      scale.value = 3;
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(tester.state(tabBar), same(tabState));
+      final header = tester.getRect(tabStrip);
+      final label = tester.getRect(find.text('First'));
+      expect(header.height, greaterThan(baseHeight));
+      expect(header.height, closeTo(label.height + 20, 0.01));
+      expect(label.height, closeTo((fill ? 14 : 16) * 3 * 1.8, 1));
+      expect(label.top - header.top, closeTo(10, 0.01));
+      expect(label.bottom, lessThan(header.bottom));
+      expect(
+        tester.widget<SeedTopNavigation>(appBar).bottom!.preferredSize.height,
+        closeTo(header.height, 0.01),
+      );
+      expect(header.top - tester.getTopLeft(appBar).dy, closeTo(56, 0.01));
+      expect(tester.getTopLeft(pages).dy, closeTo(header.bottom, 0.01));
+
+      final indicator = find.descendant(
+        of: tabStrip,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is AnimatedPositioned && widget.height == 2,
+        ),
+      );
+      expect(tester.getRect(indicator).bottom, closeTo(header.bottom, 0.01));
+      await tester.tap(find.text('Second'));
+      await tester.pumpAndSettle();
+      expect(find.text('Page two').hitTestable(), findsOneWidget);
+
+      scale.value = 1;
+      await tester.pumpAndSettle();
+      expect(tester.getSize(tabStrip).height, baseHeight);
+      expect(tester.state(tabBar), same(tabState));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      scale.value = 3;
+      await tester.pumpWidget(host);
+      expect(
+        tester.getSize(find.text('First')).height,
+        closeTo(label.height, 0.01),
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+    });
+  }
 
   for (final width in [390.0, 800.0]) {
     for (final direction in TextDirection.values) {
@@ -771,18 +923,30 @@ void main() {
                 .first,
           );
           final viewport = tester.getRect(scrollable);
-          // Place chip 7 fully inside the viewport, 4px from its right edge.
-          position.jumpTo(
-            position.pixels + chip(6).right - (viewport.right - 4),
+          // Pick a chip beyond the viewport so the starting offset is valid
+          // for both narrow and wide layouts, regardless of font metrics.
+          final target = List.generate(
+            13,
+            (i) => i,
+          ).firstWhere((i) => chip(i).right > viewport.right);
+          final offset =
+              position.pixels + chip(target).right - (viewport.right - 4);
+          expect(
+            offset,
+            inInclusiveRange(
+              position.minScrollExtent,
+              position.maxScrollExtent,
+            ),
           );
+          position.jumpTo(offset);
           await tester.pump();
-          expect(chip(6).right, closeTo(viewport.right - 4, 0.5));
-          final gapBefore = chip(7).left - chip(6).right;
+          expect(chip(target).right, closeTo(viewport.right - 4, 0.5));
+          final gapBefore = chip(target + 1).left - chip(target).right;
 
-          selected.value = 6;
+          selected.value = target;
           await tester.pumpAndSettle();
-          expect(chip(6).right, closeTo(viewport.right - 16, 0.5));
-          expect(chip(7).left - chip(6).right, gapBefore);
+          expect(chip(target).right, closeTo(viewport.right - 16, 0.5));
+          expect(chip(target + 1).left - chip(target).right, gapBefore);
         },
       );
 
@@ -1089,6 +1253,254 @@ void main() {
       expect(ends, 1);
       expect(find.text('Page B'), findsOneWidget);
     });
+
+    for (final chips in [false, true]) {
+      testWidgets(
+        'carousel swipes skip disabled pages in both directions (chips=$chips)',
+        (tester) async {
+          const items = [
+            SeedTabItem(label: 'A', value: 'a'),
+            SeedTabItem(label: 'B', value: 'b', enabled: false),
+            SeedTabItem(label: 'C', value: 'c'),
+          ];
+          const children = [
+            Center(child: Text('Page A')),
+            Center(child: Text('Page B')),
+            Center(child: Text('Page C')),
+          ];
+          final selected = <int>[];
+          final values = <String>[];
+          final settled = <int>[];
+          final controller = SeedTabsController(initialIndex: 2);
+          addTearDown(controller.dispose);
+          final view = chips ? SeedChipTabsView.new : SeedTabsView.new;
+          await tester.pumpWidget(
+            seedAppSized(
+              view(
+                items: items,
+                children: children,
+                carousel: true,
+                height: 100,
+                controller: controller,
+                onTabSelected: selected.add,
+                onValueChange: values.add,
+                onSettle: settled.add,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Page C').hitTestable(), findsOneWidget);
+          expect(find.text('Page B', skipOffstage: false), findsNothing);
+          expect(find.text('B'), findsOneWidget);
+          for (final (dx, index, label) in [
+            (230.0, 0, 'Page A'),
+            (-230.0, 2, 'Page C'),
+          ]) {
+            await tester.drag(find.byType(PageView), Offset(dx, 0));
+            await tester.pumpAndSettle();
+            expect(find.text(label).hitTestable(), findsOneWidget);
+            expect(controller.index, index);
+            expect(settled.last, index);
+          }
+          expect(selected, [0, 2]);
+          expect(values, ['a', 'c']);
+        },
+      );
+    }
+
+    testWidgets(
+      'changing enabled tabs remaps the current page without notifying',
+      (tester) async {
+        final selected = <int>[];
+        Widget view(bool enabled) => seedAppSized(
+          SeedTabsView(
+            items: [
+              SeedTabItem(label: 'First', enabled: enabled),
+              const SeedTabItem(label: 'Second'),
+              const SeedTabItem(label: 'Last'),
+            ],
+            selectedIndex: 1,
+            carousel: true,
+            height: 100,
+            onTabSelected: selected.add,
+            children: const [
+              Text('First page'),
+              Text('Second page'),
+              Text('Last page'),
+            ],
+          ),
+        );
+        for (final enabled in [true, false, true]) {
+          await tester.pumpWidget(view(enabled));
+          await tester.pumpAndSettle();
+          expect(find.text('Second page').hitTestable(), findsOneWidget);
+          expect(
+            find.text('First page', skipOffstage: false),
+            enabled ? findsOneWidget : findsNothing,
+          );
+        }
+        expect(selected, isEmpty);
+      },
+    );
+  });
+
+  group('line indicator and label animations', () {
+    for (final (fill, direction, reduced) in [
+      (false, TextDirection.rtl, false),
+      (true, TextDirection.ltr, false),
+      (false, TextDirection.ltr, true),
+    ]) {
+      testWidgets(
+        'carousel indicator follows a swipe and reports selection at halfway (fill=$fill, $direction, reduced motion=$reduced)',
+        (tester) async {
+          final indices = <int>[];
+          final values = <String>[];
+          await tester.pumpWidget(
+            _lineAnimationHost(
+              SeedTabsView(
+                items: _lineAnimationItems,
+                carousel: true,
+                height: 100,
+                fill: fill,
+                onTabSelected: indices.add,
+                onValueChange: values.add,
+                children: _lineAnimationPages,
+              ),
+              reduced: reduced,
+              direction: direction,
+            ),
+          );
+          await tester.pumpAndSettle();
+          final view = find.byType(PageView);
+          final dx = direction == TextDirection.rtl ? 1.0 : -1.0;
+          final gesture = await tester.startGesture(tester.getCenter(view));
+          await gesture.moveBy(Offset(30 * dx, 0));
+          await tester.pump();
+          for (final step in [65, 35, 110, 20]) {
+            await gesture.moveBy(Offset(step * dx, 0));
+            await tester.pump();
+            final page = tester.widget<PageView>(view).controller!.page!;
+            expect(page, inExclusiveRange(0, 1));
+            final from = _lineTabRect(tester, 'A'),
+                to = _lineTabRect(tester, 'Longer label');
+            expect(from.width, isNot(to.width));
+            final selectedNext = page >= .5;
+            final expected = reduced
+                ? (selectedNext ? to : from)
+                : Rect.lerp(from, to, page)!;
+            _expectIndicatorGeometry(
+              _lineIndicatorRect(tester),
+              expected,
+              gutter: fill ? SeedSpacingX.globalGutter : 0,
+            );
+            expect(indices, selectedNext ? [2] : isEmpty);
+            expect(values, selectedNext ? ['2'] : isEmpty);
+          }
+          await gesture.up();
+          await tester.pumpAndSettle();
+          expect(indices, [2]);
+          expect(values, ['2']);
+        },
+      );
+    }
+
+    testWidgets(
+      'Material TabBarView swipe interpolates the indicator without reporting a tap',
+      (tester) async {
+        final taps = <int>[];
+        await tester.pumpWidget(
+          _lineAnimationHost(
+            DefaultTabController(
+              length: 2,
+              child: Column(
+                children: [
+                  SeedTabBar(
+                    items: [
+                      _lineAnimationItems.first,
+                      _lineAnimationItems.last,
+                    ],
+                    fill: false,
+                    onTabSelected: taps.add,
+                  ),
+                  const SizedBox(
+                    height: 100,
+                    child: TabBarView(
+                      children: [SizedBox.expand(), SizedBox.expand()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final view = find.byType(TabBarView);
+        final gesture = await tester.startGesture(tester.getCenter(view));
+        await gesture.moveBy(const Offset(-30, 0));
+        await tester.pump();
+        await gesture.moveBy(const Offset(-90, 0));
+        await tester.pump();
+        final page = DefaultTabController.of(tester.element(view))
+            .animation!
+            .value;
+        expect(page, inExclusiveRange(0, .5));
+        _expectIndicatorGeometry(
+          _lineIndicatorRect(tester),
+          Rect.lerp(
+            _lineTabRect(tester, 'A'),
+            _lineTabRect(tester, 'Longer label'),
+            page,
+          )!,
+        );
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(taps, isEmpty);
+      },
+    );
+
+    for (final reduced in [false, true]) {
+      testWidgets(
+        'line labels start with the correct color and use d4 for selection after layout (reduced motion=$reduced)',
+        (tester) async {
+          final index = ValueNotifier(2);
+          addTearDown(index.dispose);
+          await tester.pumpWidget(
+            _lineAnimationHost(
+              ValueListenableBuilder<int>(
+                valueListenable: index,
+                builder: (_, selected, _) => SeedTabs(
+                  items: _lineAnimationItems,
+                  selectedIndex: selected,
+                  onTabSelected: (i) => index.value = i,
+                ),
+              ),
+              reduced: reduced,
+            ),
+          );
+          final initial = _lineAnimationTheme.colorScheme.fg.neutralSubtle,
+              target = _lineAnimationTheme.colorScheme.fg.neutral;
+          Color? color(String label) =>
+              tester.widget<Text>(find.text(label)).style!.color;
+          expect(color('A'), initial);
+          expect(color('Longer label'), target);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('A'));
+          await tester.pump();
+          expect(color('A'), reduced ? target : initial);
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(
+            color('A'),
+            reduced
+                ? target
+                : Color.lerp(initial, target, SeedCurves.easing.transform(.5)),
+          );
+          expect(color('B'), _lineAnimationTheme.colorScheme.fg.disabled);
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(color('A'), target);
+          expect(color('Longer label'), initial);
+        },
+      );
+    }
   });
 
   group('sticky header', () {

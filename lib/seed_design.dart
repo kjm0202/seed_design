@@ -157,7 +157,8 @@ export 'src/components/input/seed_select.dart';
 export 'src/components/input/seed_select_form_field.dart';
 
 // Components - Navigation
-export 'src/components/navigation/seed_tabs.dart';
+export 'src/components/navigation/seed_tabs.dart'
+    hide TabSwipeScope, seedChipTabsHeight, seedLineTabsMetrics;
 export 'src/components/navigation/seed_tab_bar.dart';
 export 'src/components/navigation/seed_tabs_view.dart';
 export 'src/components/navigation/seed_top_navigation.dart';
