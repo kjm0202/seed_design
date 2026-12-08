@@ -567,53 +567,22 @@ class _SafeAreaBleedPageState extends State<_SafeAreaBleedPage> {
     ),
   );
 
-  Widget _imageFrame(EdgeInsets insets) {
-    // Mirrors the official `ImageFrameIndicator` recipe
-    // (image-frame-indicator.yaml): static-black-alpha-800 pill, x1_5/x0_5
-    // padding, t1 medium white label.
-    Widget indicator(String label) => DecoratedBox(
-      decoration: const BoxDecoration(
-        color: SeedPalette.staticBlackAlpha800,
-        borderRadius: SeedBorderRadius.full,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: SeedDimension.x1_5,
-          vertical: SeedDimension.x0_5,
-        ),
-        child: Text(
-          label,
-          style: context.seedTypography.t1Medium.copyWith(
-            color: SeedPalette.staticWhite,
-          ),
-        ),
-      ),
-    );
-
-    final frame = SeedImageFrame(
+  Widget _imageFrame(EdgeInsets insets) => _insideSafeArea(
+    SeedImageFrame(
       imageProvider: const AssetImage('assets/peng.jpeg'),
       semanticLabel: 'penguin',
       customRatio: 2,
       borderRadius: BorderRadius.zero,
-      bottomLeading: Padding(
-        padding: _extend ? insets : EdgeInsets.zero,
-        child: indicator('1 / 5'),
-      ),
-      bottomTrailing: Padding(
-        padding: _extend ? insets : EdgeInsets.zero,
-        child: const SeedImageFrameReactionButton(semanticsLabel: '좋아요'),
-      ),
-      overlay: Align(
+      bleed: _extend ? insets : EdgeInsets.zero,
+      bottomLeading: const SeedImageFrameIndicator(child: Text('1 / 5')),
+      bottomTrailing: const SeedImageFrameReactionButton(semanticsLabel: '좋아요'),
+      overlay: const SeedImageFrameFloater(
         alignment: Alignment.topCenter,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: indicator('center'),
-        ),
+        offsetX: 0,
+        child: SeedImageFrameIndicator(child: Text('center')),
       ),
-    );
-    // Keep the frame mounted so its reaction state survives toggling.
-    return Padding(padding: _extend ? EdgeInsets.zero : insets, child: frame);
-  }
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -1214,126 +1183,131 @@ class _ArticlePreventPullPage extends StatelessWidget {
   );
 }
 
-/// The yellow case inset is fixed at x3 (12px), while each blue DemoBox has
-/// its own independent margin, just as in the React margin playground.
+/// Shows external space around real SeedBoxes, plus Flutter compositions for
+/// the corresponding cases in the official Stackflow activity.
 class _MarginPlaygroundPage extends StatelessWidget {
   const _MarginPlaygroundPage();
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, size) {
-      final width = size.maxWidth;
-      final md = width >= 768;
-      // Official packages/css/breakpoints/index.mjs: sm=480, md=768, lg=1280.
+    builder: (context, constraints) {
+      final width = constraints.maxWidth;
       final sm = width >= 480;
+      final md = width >= 768;
       final lg = width >= 1280;
-      final cases = <Widget>[
-        _marginSection('Shorthand cascade', [
+      return _scrollPage([
+        const Padding(
+          padding: EdgeInsets.only(bottom: 24),
+          child: Text(
+            'SeedBox.margin takes a non-negative EdgeInsetsGeometry in logical '
+            'pixels. The yellow panel has its own 12 dp padding. The space '
+            'outside the blue box shows the margin.',
+          ),
+        ),
+        _marginSection('SeedBox.margin', [
           _marginCase(
-            "m='x4' — all four sides",
-            'm="x4"',
+            'All four sides',
+            'EdgeInsets.all(16)',
             margin: const EdgeInsets.all(16),
           ),
           _marginCase(
-            "mx='x6' · my='x2'",
-            'mx="x6" · my="x2"',
-            description: 'horizontal vs vertical shorthands',
+            'Horizontal and vertical insets',
+            'EdgeInsets.symmetric(horizontal: 24, vertical: 8)',
             margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
           ),
           _marginCase(
-            "m='x4' + mt='x8' (specific override)",
-            'm="x4" · mt="x8"',
-            description:
-                'marginTop overrides the shorthand only for the top edge.',
+            'A larger top inset',
+            'EdgeInsets.fromLTRB(16, 32, 16, 16)',
             margin: const EdgeInsets.fromLTRB(16, 32, 16, 16),
           ),
           _marginCase(
-            "m='x6' + mx='x2' + mr='x10' (three-level cascade)",
-            'm=x6 · mx=x2 · mr=x10',
-            description:
-                'margin → marginX → marginRight, each level overrides.',
+            'Different left and right insets',
+            'EdgeInsets.fromLTRB(8, 24, 40, 24)',
             margin: const EdgeInsets.fromLTRB(8, 24, 40, 24),
           ),
-        ]),
-        _marginSection('Value types', [
           _marginCase(
-            "Dimension token: mt='spacingY.componentDefault'",
-            'mt="spacingY.componentDefault"',
-            margin: const EdgeInsets.only(top: 12),
+            'SEED spacing constant',
+            'EdgeInsets.only(top: SeedDimension.x3)',
+            margin: const EdgeInsets.only(top: SeedDimension.x3),
           ),
           _marginCase(
-            "Raw CSS string: mx='24px'",
-            'mx="24px"',
-            margin: const EdgeInsets.symmetric(horizontal: 24),
+            'Insets that follow the reading direction',
+            'EdgeInsetsDirectional.only(start: 24)',
+            margin: const EdgeInsetsDirectional.only(start: 24),
           ),
-          _marginCase('Zero: m={0}', 'm={0}'),
           _marginCase(
-            "Negative: mt='-8px'",
-            'mt="-8px"',
-            description: 'margin supports negative values.',
-            offsetY: -8,
+            'Zero margin',
+            'EdgeInsets.zero',
+            margin: EdgeInsets.zero,
           ),
         ]),
-        _marginSection('auto — static centering / push', [
+        _marginSection('Flutter alignment and overlap', [
           _marginCase(
-            "mx='auto' — horizontal centering",
-            'mx="auto"',
-            description: 'Centered at every viewport.',
+            'Horizontal centering',
+            'Align(alignment: Alignment.center)',
+            description: 'Flutter uses alignment for CSS auto margins.',
             align: Alignment.center,
           ),
           _marginCase(
-            "ml='auto' — push to right",
-            'ml="auto"',
+            'Push to the right',
+            'Align(alignment: Alignment.centerRight)',
             align: Alignment.centerRight,
           ),
-          _marginCase("mr='auto' — push to left (explicit)", 'mr="auto"'),
           _marginCase(
-            "my='auto' inside a tall flex parent",
-            'my="auto"',
-            description: 'Vertical centering via flex + auto.',
+            'Push to the left',
+            'Align(alignment: Alignment.centerLeft)',
+          ),
+          _marginCase(
+            'Center inside a tall panel',
+            'Align(alignment: Alignment.center)',
             align: Alignment.center,
             minHeight: 200,
           ),
-        ]),
-        _marginSection('Responsive values', [
           _marginCase(
-            "mx={{ base: 'x2', md: 'x8' }}",
-            'base: x2 · md: x8',
-            description: 'Tighter on mobile, roomier on desktop.',
+            '8 dp overlap at the top',
+            'Custom overlap layout',
+            description:
+                'The parent moves the blue box up and reduces the space it '
+                'reserves by 8 dp. SeedBox.margin accepts non-negative insets.',
+            offsetY: -8,
+          ),
+        ]),
+        _marginSection('Responsive layout with LayoutBuilder', [
+          _marginCase(
+            'Insets from the available width',
+            'horizontal: width >= 768 ? 32 : 8',
+            description:
+                'LayoutBuilder selects a numeric inset and passes it through '
+                'EdgeInsets. CSS breakpoint maps and shorthands belong to React Box.',
             margin: EdgeInsets.symmetric(horizontal: md ? 32 : 8),
           ),
           _marginCase(
-            "mx={{ base: 'auto', md: 0 }}",
-            'base: auto · md: 0',
-            description: 'Centered on mobile, flush left from md up.',
+            'Center on narrow layouts',
+            'width >= 768 ? centerLeft : center',
             align: md ? Alignment.centerLeft : Alignment.center,
           ),
           _marginCase(
-            "mx={{ base: 0, md: 'auto' }}",
-            'base: 0 · md: auto',
-            description: 'Flush left on mobile, centered from md up.',
+            'Center on wider layouts',
+            'width >= 768 ? center : centerLeft',
             align: md ? Alignment.center : Alignment.centerLeft,
           ),
           _marginCase(
-            "mx={{ base: 'auto', md: '16px' }}",
-            'base: auto · md: 16px',
-            description: 'Auto and a dimension mixed across breakpoints.',
+            'Center or add horizontal insets',
+            'width >= 768 ? 16 dp : centered',
             align: md ? Alignment.centerLeft : Alignment.center,
             margin: md
                 ? const EdgeInsets.symmetric(horizontal: 16)
                 : EdgeInsets.zero,
           ),
           _marginCase(
-            "ml={{ base: 'auto', md: 0 }} — asymmetric",
-            'base: ml=auto · md: ml=0',
-            description: 'Only left margin responds; right stays at 0.',
+            'Switch sides at 768 dp',
+            'width >= 768 ? centerLeft : centerRight',
             align: md ? Alignment.centerLeft : Alignment.centerRight,
           ),
           _marginCase(
-            "mx={{ base: 0, sm: '8px', md: 'auto', lg: '16px' }}",
-            'base:0 · sm:8 · md:auto · lg:16',
-            description:
-                'Four values across four breakpoints, auto in the middle.',
+            'Four width ranges',
+            '0 dp · 8 dp · centered · 16 dp',
+            description: 'The thresholds are 480, 768 and 1280 dp.',
             align: md && !lg ? Alignment.center : Alignment.centerLeft,
             margin: EdgeInsets.symmetric(
               horizontal: lg
@@ -1344,21 +1318,18 @@ class _MarginPlaygroundPage extends StatelessWidget {
             ),
           ),
         ]),
-        _marginSection('Baseline', [
+        _marginSection('Default and paint offset', [
+          _marginCase('Default spacing', 'SeedBox with no margin argument'),
           _marginCase(
-            'No margin/bleed (default)',
-            'default',
-            description: 'Regression check.',
-          ),
-          _marginCase(
-            'bleed only (existing behavior)',
-            'bleedX="x4"',
-            description: 'bleedX still works unchanged.',
+            'Paint offset',
+            'Transform.translate(offset: Offset(-16, 0))',
+            description:
+                'Translate draws the blue box 16 dp to the left and keeps its '
+                'layout position. This illustrates a separate Flutter layout effect.',
             bleedX: true,
           ),
         ]),
-      ];
-      return _scrollPage(cases, padding: const EdgeInsets.all(16));
+      ], padding: const EdgeInsets.all(16));
     },
   );
 }
@@ -1393,119 +1364,106 @@ Widget _marginSection(String title, List<Widget> children) => Builder(
   ),
 );
 
-/// The official Case asks for palette.gray50, which the palette does not have,
-/// so its panel paints nothing.
 Widget _marginCase(
   String label,
   String boxLabel, {
   String? description,
-  EdgeInsetsGeometry margin = EdgeInsets.zero,
+  EdgeInsetsGeometry? margin,
   Alignment align = Alignment.centerLeft,
   double minHeight = 0,
   double offsetY = 0,
   bool bleedX = false,
 }) => Builder(
-  builder: (context) => Container(
-    padding: const EdgeInsets.all(16),
-    margin: const EdgeInsets.only(bottom: 12),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            color: _palette(
-              context,
-              SeedPalette.gray800Light,
-              SeedPalette.gray800Dark,
-            ),
+  builder: (context) {
+    Widget demo = SeedBox(
+      margin: margin,
+      padding: const EdgeInsets.all(12),
+      color: _palette(
+        context,
+        SeedPalette.blue600Light,
+        SeedPalette.blue600Dark,
+      ),
+      borderRadius: BorderRadius.circular(4),
+      child: SizedBox(
+        width: 200,
+        child: Text(
+          boxLabel,
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 12,
+            fontFamily: 'monospace',
           ),
         ),
-        const SizedBox(height: 4),
-        if (description != null) ...[
+      ),
+    );
+    if (offsetY != 0) demo = _VerticalMargin(top: offsetY, child: demo);
+    if (bleedX) {
+      demo = Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: Transform.translate(offset: const Offset(-16, 0), child: demo),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
           Text(
-            description,
+            label,
             style: TextStyle(
-              fontSize: 12,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
               color: _palette(
                 context,
-                SeedPalette.gray600Light,
-                SeedPalette.gray600Dark,
+                SeedPalette.gray800Light,
+                SeedPalette.gray800Dark,
               ),
             ),
           ),
-          const SizedBox(height: 12),
-        ],
-        Container(
-          constraints: BoxConstraints(minHeight: minHeight),
-          decoration: BoxDecoration(
-            color: _palette(
-              context,
-              SeedPalette.yellow100Light,
-              SeedPalette.yellow100Dark,
-            ),
-            border: Border.all(
-              color: _palette(
-                context,
-                SeedPalette.yellow700Light,
-                SeedPalette.yellow700Dark,
-              ),
-            ),
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Padding(
-              padding: margin,
-              child: Align(
-                alignment: align,
-                heightFactor: minHeight > 0 ? null : 1,
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: bleedX ? 20 : 0),
-                  child: _VerticalMargin(
-                    top: offsetY,
-                    child: Transform.translate(
-                      offset: Offset(bleedX ? -16 : 0, 0),
-                      child: Container(
-                        // React DemoBox has width:200px on its *content box*;
-                        // p=x3 is outside that width (no border-box sizing).
-                        // Let the blue background wrap the 200px content
-                        // plus 12px padding on each side, rather than forcing
-                        // the entire painted box to only 200px.
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: _palette(
-                            context,
-                            SeedPalette.blue600Light,
-                            SeedPalette.blue600Dark,
-                          ),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: SizedBox(
-                          width: 200,
-                          child: Text(
-                            boxLabel,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontFamily: 'monospace',
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+          const SizedBox(height: 4),
+          if (description != null) ...[
+            Text(
+              description,
+              style: TextStyle(
+                fontSize: 12,
+                color: _palette(
+                  context,
+                  SeedPalette.gray600Light,
+                  SeedPalette.gray600Dark,
                 ),
               ),
             ),
+            const SizedBox(height: 12),
+          ],
+          Container(
+            constraints: BoxConstraints(minHeight: minHeight),
+            decoration: BoxDecoration(
+              color: _palette(
+                context,
+                SeedPalette.yellow100Light,
+                SeedPalette.yellow100Dark,
+              ),
+              border: Border.all(
+                color: _palette(
+                  context,
+                  SeedPalette.yellow700Light,
+                  SeedPalette.yellow700Dark,
+                ),
+              ),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            padding: const EdgeInsets.all(12),
+            child: Align(
+              alignment: align,
+              heightFactor: minHeight > 0 ? null : 1,
+              child: demo,
+            ),
           ),
-        ),
-      ],
-    ),
-  ),
+        ],
+      ),
+    );
+  },
 );
 
 class _FontMultiplierLayoutPage extends StatefulWidget {
@@ -1805,43 +1763,52 @@ class _ResultSectionCtaProgressCirclePageState
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      Expanded(
-        child: SeedResultSection(
-          asset: Padding(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: inProgress
-                ? const SeedProgressCircle(size: 40)
-                : Icon(
-                    Icons.error,
-                    size: 40,
-                    color: context.seedColor.fg.critical,
+  Widget build(BuildContext context) => SafeArea(
+    top: false,
+    child: CustomScrollView(
+      slivers: [
+        // Keep the CTA at the bottom when it fits. Otherwise the result and
+        // CTA can take their natural height and scroll together.
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Column(
+            children: [
+              Expanded(
+                child: SeedResultSection(
+                  asset: Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: inProgress
+                        ? const SeedProgressCircle(size: 40)
+                        : Icon(
+                            Icons.error,
+                            size: 40,
+                            color: context.seedColor.fg.critical,
+                          ),
                   ),
+                  title: inProgress ? '환불을 요청하고 있어요' : '다시 시도해주세요',
+                  description: inProgress ? '잠시만 기다려주세요' : '환불 요청에 실패했어요',
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(_gutter, 12, _gutter, 8),
+                child: SeedButton(
+                  label: '다시 시도',
+                  size: SeedButtonSize.large,
+                  variant: SeedButtonVariant.neutralSolid,
+                  isFullWidth: true,
+                  loading: inProgress,
+                  enabled: !inProgress,
+                  onPressed: () {
+                    setState(() => inProgress = true);
+                    _startRefund();
+                  },
+                ),
+              ),
+            ],
           ),
-          title: inProgress ? '환불을 요청하고 있어요' : '다시 시도해주세요',
-          description: inProgress ? '잠시만 기다려주세요' : '환불 요청에 실패했어요',
         ),
-      ),
-      SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(_gutter, 12, _gutter, 8),
-          child: SeedButton(
-            label: '다시 시도',
-            size: SeedButtonSize.large,
-            variant: SeedButtonVariant.neutralSolid,
-            isFullWidth: true,
-            loading: inProgress,
-            enabled: !inProgress,
-            onPressed: () {
-              setState(() => inProgress = true);
-              _startRefund();
-            },
-          ),
-        ),
-      ),
-    ],
+      ],
+    ),
   );
 }
 

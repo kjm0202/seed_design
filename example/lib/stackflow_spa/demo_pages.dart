@@ -448,14 +448,40 @@ class _SpaArticleDetailPageState extends State<SpaArticleDetailPage> {
     final article = spaArticles
         .where((a) => a.id == widget.articleId)
         .firstOrNull;
-    // The React activity renders no article when the required ID is missing.
-    if (article == null) return const SizedBox.shrink();
-    final typography = context.seedTypography;
     final colors = context.seedColor;
+    final isRootActivity = spaIsRootRoute(context);
+    if (article == null) {
+      return Scaffold(
+        backgroundColor: colors.bg.layerDefault,
+        appBar: SeedTopNavigation(
+          titleText: '게시글 상세',
+          leading: isRootActivity
+              ? null
+              : SeedTopNavigationIconButton(
+                  icon: const Icon(Icons.chevron_left_rounded),
+                  semanticsLabel: '뒤로',
+                  onPressed: widget.goBack,
+                ),
+        ),
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              child: SeedResultSection(
+                title: '게시글을 찾을 수 없어요',
+                description: '링크를 확인하거나 데모 홈에서 글을 다시 찾아보세요.',
+                primaryActionLabel: '데모 홈으로',
+                onPrimaryAction: () =>
+                    Navigator.of(context).pushReplacementNamed('/demo/home'),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    final typography = context.seedTypography;
     // AppBarBackButton is shown only for stacked React activities, whereas
     // AppBarCloseButton is shown only for a root activity. The React close
     // button has no default navigation action.
-    final isRootActivity = spaIsRootRoute(context);
     return Scaffold(
       backgroundColor: colors.bg.layerDefault,
       extendBodyBehindAppBar: true,

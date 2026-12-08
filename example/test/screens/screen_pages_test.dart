@@ -1,7 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' show Tristate;
 
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, PointerScrollEvent;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -335,6 +339,34 @@ String _semanticsText(SemanticsNode node) {
   return buffer.toString();
 }
 
+Future<void> _openAppBarSlot(WidgetTester tester, Brightness brightness) async {
+  tester.view
+    ..physicalSize = const Size(951, 669)
+    ..devicePixelRatio = 1
+    ..padding = const FakeViewPadding()
+    ..viewPadding = const FakeViewPadding();
+  addTearDown(tester.view.reset);
+  tester.platformDispatcher
+    ..platformBrightnessTestValue = brightness
+    ..textScaleFactorTestValue = 1;
+  addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+  await tester.pumpWidget(const StackflowSpaApp());
+  await tester.pump();
+  tester
+      .state<NavigatorState>(find.byType(Navigator))
+      .pushNamed('/app-bar-slot');
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+}
+
+double _contrast(Color foreground, Color background) {
+  final fg = Color.alphaBlend(foreground, background).computeLuminance();
+  final bg = background.computeLuminance();
+  return (math.max(fg, bg) + 0.05) / (math.min(fg, bg) + 0.05);
+}
+
 void main() {
   for (final width in [390.0, 800.0]) {
     testWidgets(
@@ -547,12 +579,12 @@ void main() {
       expect(find.text('scale: large'), findsOneWidget);
       final action = find.widgetWithText(SeedButton, '새로고침');
       await tester.scrollUntilVisible(
-        action,
+        action.hitTestable(),
         280,
         scrollable: find.byType(Scrollable).last,
       );
-      await tester.ensureVisible(action);
-      await tester.tap(action);
+      await tester.pumpAndSettle();
+      await tester.tap(action.hitTestable());
       await tester.pumpAndSettle();
       expect(find.text('scale: large'), findsOneWidget);
       expect(find.text('앱에서는 글꼴 배율 변경이 자동으로 반영됩니다.'), findsOneWidget);
@@ -621,6 +653,95 @@ void main() {
     expect(tester.getRect(page).right, 762);
     expect(tester.takeException(), isNull);
   });
+
+  for (final (width, insets, kind) in [
+    (390.0, EdgeInsets.zero, PointerDeviceKind.mouse),
+    (800.0, EdgeInsets.zero, PointerDeviceKind.mouse),
+    (
+      390.0,
+      const EdgeInsets.only(left: 38, right: 24),
+      PointerDeviceKind.trackpad,
+    ),
+  ]) {
+    testWidgets('safe area number strip scrolls once at $width with $kind', (
+      tester,
+    ) async {
+      tester.view.padding = FakeViewPadding(
+        left: insets.left,
+        right: insets.right,
+      );
+      tester.view.viewPadding = tester.view.padding;
+      await _open(tester, '/safe-area-bleed', width);
+
+      final vertical = find.byType(Scrollable).first;
+      final outerPosition = tester.state<ScrollableState>(vertical).position;
+      final heading = find.text('가로 스크롤');
+      await tester.scrollUntilVisible(heading, 220, scrollable: vertical);
+      await tester.pumpAndSettle();
+
+      final card = find.text('5');
+      final strip = find.ancestor(
+        of: card,
+        matching: find.byType(SingleChildScrollView),
+      );
+      final scrollable = find.descendant(
+        of: strip,
+        matching: find.byType(Scrollable),
+      );
+      final position = tester.state<ScrollableState>(scrollable).position;
+      final viewport = tester.getRect(strip);
+      final before = tester.getTopLeft(card).dx;
+      final outerBefore = outerPosition.pixels;
+      // Ten 120px cards, nine 8px gaps, and a 16px gutter on each side.
+      final expectedMax = 1304 + insets.horizontal - width;
+      final expectedOffset = expectedMax.clamp(0.0, 600.0);
+      expect(viewport.size, Size(width, 80));
+      final firstCard = find.descendant(of: strip, matching: find.text('1'));
+      expect(tester.getCenter(firstCard).dx, insets.left + 16 + 60);
+      expect(position.maxScrollExtent, expectedMax);
+      expect(position.pixels, 0);
+
+      final offsets = <double>[];
+      void recordOffset() => offsets.add(position.pixels);
+      position.addListener(recordOffset);
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          kind: kind,
+          position: viewport.centerLeft + Offset(width * 0.46, 0),
+          scrollDelta: const Offset(600, 0),
+        ),
+      );
+      await tester.pumpAndSettle();
+      position.removeListener(recordOffset);
+      expect(offsets, [expectedOffset]);
+      expect(before - tester.getTopLeft(card).dx, expectedOffset);
+      expect(outerPosition.pixels, outerBefore);
+
+      final chips = find.byWidgetPredicate(
+        (widget) =>
+            widget is SeedTabs && widget.variant == SeedTabsVariant.chipSolid,
+      );
+      await tester.scrollUntilVisible(chips, -200, scrollable: vertical);
+      for (final (index, label) in [(1, '디지털기기'), (3, '가구/인테리어'), (0, '전체')]) {
+        final chip = find.descendant(of: chips, matching: find.text(label));
+        await tester.ensureVisible(chip);
+        await tester.pumpAndSettle();
+        expect(chip.hitTestable(), findsOneWidget);
+        await tester.tap(chip);
+        await tester.pumpAndSettle();
+        expect(tester.widget<SeedTabs>(chips).selectedIndex, index);
+        expect(
+          tester
+              .getSemantics(chip)
+              .getSemanticsData()
+              .flagsCollection
+              .isSelected,
+          Tristate.isTrue,
+        );
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   for (final direction in TextDirection.values) {
     final ltr = direction == TextDirection.ltr;
@@ -692,15 +813,26 @@ void main() {
               find.descendant(of: viewport, matching: find.byType(Scrollable)),
             )
             .position;
+        Future<void> scrollStrip({required bool towardEnd}) {
+          // Traverse the strip through its scroll input without picking up
+          // a tile. This scenario checks the inset geometry at both ends.
+          return tester.sendEventToBinding(
+            PointerScrollEvent(
+              position: tester.getCenter(viewport),
+              scrollDelta: Offset(ltr == towardEnd ? 2000 : -2000, 0),
+            ),
+          );
+        }
+
         var position = listPosition();
-        // A lazy list refines its extent as items build, so drag again
+        // A lazy list refines its extent as items build, so scroll again
         // until the end is reached.
         for (
           var i = 0;
           i < 4 && position.pixels < position.maxScrollExtent;
           i++
         ) {
-          await tester.drag(viewport, Offset(ltr ? -2000 : 2000, 0));
+          await scrollStrip(towardEnd: true);
           await tester.pumpAndSettle();
         }
         expect(position.pixels, position.maxScrollExtent);
@@ -712,7 +844,7 @@ void main() {
         // side; the end edge is the item's.
         final last = tester.getRect(lastItem);
         expect(ltr ? last.right : last.left, ltr ? 350 : 54);
-        await tester.drag(viewport, Offset(ltr ? 2000 : -2000, 0));
+        await scrollStrip(towardEnd: false);
         await tester.pumpAndSettle();
 
         await _toggleExtend(tester, scroll, current);
@@ -724,7 +856,7 @@ void main() {
           i < 4 && position.pixels < position.maxScrollExtent;
           i++
         ) {
-          await tester.drag(viewport, Offset(ltr ? -2000 : 2000, 0));
+          await scrollStrip(towardEnd: true);
           await tester.pumpAndSettle();
         }
         expect(position.pixels, position.maxScrollExtent);
@@ -956,10 +1088,17 @@ void main() {
     final frame = find.byType(SeedImageFrame);
     await tester.scrollUntilVisible(frame, 200, scrollable: scroll);
     await tester.pumpAndSettle();
-    final rect = tester.getRect(frame);
+    expect(
+      tester.widget<SeedImageFrame>(frame).bleed,
+      const EdgeInsets.only(left: 38, right: 24),
+    );
+    final rect = tester.getRect(
+      find.descendant(of: frame, matching: find.byType(AspectRatio)),
+    );
     expect(rect.left, 0);
     expect(rect.right, 390);
     expect(rect.width / rect.height, closeTo(2, 0.01));
+    expect(tester.getCenter(find.text('center')).dx, (38 + 366) / 2);
     expect(find.byType(SeedImageFrameReactionButton), findsOneWidget);
     expect(find.byType(SeedReactionButton), findsNothing);
     final like = find.descendant(
@@ -971,19 +1110,19 @@ void main() {
     final semantics = tester.ensureSemantics();
     expect(
       tester.getSemantics(like),
-      isSemantics(label: '좋아요', isSelected: false),
+      isSemantics(label: '좋아요', hasToggledState: true, isToggled: false),
     );
     await tester.tap(like);
     await tester.pumpAndSettle();
     expect(
       tester.getSemantics(like),
-      isSemantics(label: '좋아요', isSelected: true),
+      isSemantics(label: '좋아요', hasToggledState: true, isToggled: true),
     );
     await tester.tap(like);
     await tester.pumpAndSettle();
     expect(
       tester.getSemantics(like),
-      isSemantics(label: '좋아요', isSelected: false),
+      isSemantics(label: '좋아요', hasToggledState: true, isToggled: false),
     );
     semantics.dispose();
     expect(tester.takeException(), isNull);
@@ -1201,7 +1340,6 @@ void main() {
     ) async {
       tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
       await _openHome(tester, width: 390, height: 844);
       await _replaceRootRoute(tester, '/plugin-basic-ui');
       final title = tester.widget<Text>(
@@ -1213,8 +1351,7 @@ void main() {
             tester.element(find.text('Random Long Title Hello World')),
           ).style.color;
       expect(color, SeedThemeData.light().colorScheme.fg.neutral);
-      debugDefaultTargetPlatformOverride = null;
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
     testWidgets('transparent preview text follows its semantic foreground', (
       tester,
@@ -1285,6 +1422,40 @@ void main() {
           },
         );
       }
+    }
+  });
+
+  group('App Bar Slot contrast', () {
+    setUpAll(() async {
+      await (FontLoader('WantedSans')
+            ..addFont(rootBundle.load('assets/fonts/WantedSansVariable.ttf')))
+          .load();
+    });
+
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        'AppBar Slot search text has readable contrast in $brightness',
+        (tester) async {
+          await _openAppBarSlot(tester, brightness);
+          expect(tester.takeException(), isNull);
+          final placeholder = find.text('검색어를 입력하세요');
+          final render = tester.renderObject<RenderParagraph>(placeholder);
+          final field = find.ancestor(
+            of: placeholder,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is DecoratedBox &&
+                  widget.decoration is BoxDecoration &&
+                  (widget.decoration as BoxDecoration).color != null,
+            ),
+          );
+          final decoration =
+              tester.widget<DecoratedBox>(field.first).decoration
+                  as BoxDecoration;
+          final ratio = _contrast(render.text.style!.color!, decoration.color!);
+          expect(ratio, greaterThanOrEqualTo(4.5));
+        },
+      );
     }
   });
 }
