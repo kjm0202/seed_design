@@ -313,6 +313,7 @@ const _avatarSizes = [
 // Scope this Flutter preference to the owning Navigator, not to a global
 // process singleton, so a newly created SPA starts with grid disabled.
 final _sharedDisplayGrid = Expando<bool>('stackflow-show-grid');
+const _gridLabel = '그리드 표시';
 
 typedef _VariantSpec = ({
   String variant,
@@ -457,34 +458,23 @@ class _VariantPageState extends State<_VariantPage> {
     List<String> options,
     ValueChanged<String> onChanged,
   ) {
-    return _controlRow(
+    return _analyzerControlRow(
+      context,
       title,
-      DropdownButton<String>(
+      _analyzerSelect(
         value: value,
-        isExpanded: true,
-        isDense: true,
-        underline: const SizedBox.shrink(),
-        items: [
-          for (final option in options)
-            DropdownMenuItem(
-              value: option,
-              child: Text(option, maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-          const DropdownMenuItem(value: 'ALL', child: Text('All')),
-        ],
+        options: {for (final option in options) option: option, 'ALL': 'All'},
         onChanged: (next) {
-          if (next != null) {
-            setState(() {
-              onChanged(next);
-              // React's ComponentAnalyzer keys each uncontrolled ToggleButton /
-              // ReactionButton by the full variant tuple. A key that leaves
-              // the showcase unmounts and loses its local pressed state.
-              // Keep only keys still rendered (including when switching to
-              // or from ALL, where some keyed children remain mounted).
-              final active = _combinations().toSet();
-              _pressed.removeWhere((spec, _) => !active.contains(spec));
-            });
-          }
+          setState(() {
+            onChanged(next);
+            // React's ComponentAnalyzer keys each preview by the full
+            // variant tuple. A key that leaves
+            // the showcase unmounts and loses its local pressed state.
+            // Keep only keys still rendered (including when switching to
+            // or from ALL, where some keyed children remain mounted).
+            final active = _combinations().toSet();
+            _pressed.removeWhere((spec, _) => !active.contains(spec));
+          });
         },
       ),
     );
@@ -546,6 +536,7 @@ class _VariantPageState extends State<_VariantPage> {
       case 'ActivityChipToggle':
         final chipSize = SeedChipSize.values.byName(spec.size);
         final chipVariant = SeedChipVariant.values.byName(spec.variant);
+        final isToggle = widget.activity == 'ActivityChipToggle';
         if (spec.layout == 'iconOnly') {
           return SeedChip.iconOnly(
             icon: const Icon(Icons.add),
@@ -553,9 +544,9 @@ class _VariantPageState extends State<_VariantPage> {
             size: chipSize,
             variant: chipVariant,
             enabled: enabled,
-            checked: null,
-            onCheckedChange: null,
-            onPressed: () {},
+            checked: isToggle ? isPressed : null,
+            onCheckedChange: isToggle ? changePressed : null,
+            onPressed: isToggle ? null : () {},
           );
         }
         return SeedChip(
@@ -563,9 +554,9 @@ class _VariantPageState extends State<_VariantPage> {
           size: chipSize,
           variant: chipVariant,
           enabled: enabled,
-          checked: null,
-          onCheckedChange: null,
-          onPressed: () {},
+          checked: isToggle ? isPressed : null,
+          onCheckedChange: isToggle ? changePressed : null,
+          onPressed: isToggle ? null : () {},
         );
       case 'ActivityAvatar':
         return SeedAvatar(
@@ -591,8 +582,12 @@ class _VariantPageState extends State<_VariantPage> {
         return SeedAvatarStack(
           size: currentSize,
           children: [
-            for (final url in _avatarUrls)
-              SeedAvatar(image: NetworkImage(url), size: currentSize),
+            SeedAvatar.inheritSize(image: NetworkImage(_avatarUrls[0])),
+            SeedAvatar.inheritSize(image: NetworkImage(_avatarUrls[1])),
+            SeedAvatar(
+              image: NetworkImage(_avatarUrls[2]),
+              size: SeedAvatarSize.size36,
+            ),
           ],
         );
       default:
@@ -606,9 +601,72 @@ class _VariantPageState extends State<_VariantPage> {
     child: Align(alignment: Alignment.topLeft, child: _preview(spec)),
   );
 
-  Widget _controlRow(String title, Widget control) => Container(
-    constraints: const BoxConstraints(minHeight: 52),
-    padding: const EdgeInsets.symmetric(horizontal: 16),
+  @override
+  Widget build(BuildContext context) {
+    final combinations = _combinations();
+    final columns = _reactColumns;
+    return _DisplayAnalyzer(
+      showGrid: showGrid,
+      preview: combinations.length == 1
+          ? _previewTile(combinations.single)
+          : IntrinsicWidth(
+              child: Table(
+                defaultColumnWidth: const IntrinsicColumnWidth(flex: 1),
+                defaultVerticalAlignment: TableCellVerticalAlignment.top,
+                children: [
+                  for (var row = 0; row < combinations.length; row += columns)
+                    TableRow(
+                      children: [
+                        for (var col = 0; col < columns; col++)
+                          Padding(
+                            padding: EdgeInsetsDirectional.only(
+                              end: col == columns - 1 ? 0 : SeedDimension.x4,
+                              bottom: row + columns < combinations.length
+                                  ? SeedDimension.x4
+                                  : 0,
+                            ),
+                            child: row + col < combinations.length
+                                ? _previewTile(combinations[row + col])
+                                : const SizedBox.shrink(),
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+      controls: [
+        _analyzerControlRow(
+          context,
+          _gridLabel,
+          SeedSwitch(
+            size: SeedSwitchSize.size24,
+            checked: showGrid,
+            onCheckedChange: _setShowGrid,
+            semanticsLabel: _gridLabel,
+          ),
+        ),
+        if (_variants.isNotEmpty)
+          _choose('variant', variant, _variants, (v) => variant = v),
+        if (_sizes.isNotEmpty) _choose('size', size, _sizes, (v) => size = v),
+        if (_isAction || _isChip)
+          _choose('layout', layout, _layouts, (v) => layout = v),
+        if (_isAvatar)
+          _choose(
+            'size',
+            avatarSize,
+            _avatarSizeOptions,
+            (v) => avatarSize = v,
+          ),
+      ],
+    );
+  }
+}
+
+Widget _analyzerControlRow(BuildContext context, String title, Widget control) {
+  final label = Text(title, style: context.seedTypography.t5Bold);
+  return Container(
+    constraints: const BoxConstraints(minHeight: SeedDimension.x13),
+    padding: const EdgeInsets.symmetric(horizontal: SeedDimension.x4),
     decoration: BoxDecoration(
       border: Border(
         bottom: BorderSide(color: context.seedColor.stroke.neutralMuted),
@@ -616,144 +674,147 @@ class _VariantPageState extends State<_VariantPage> {
     ),
     child: Row(
       children: [
-        Expanded(child: Text(title, style: context.seedTypography.t5Bold)),
-        if (control is DropdownButton<String>)
-          // The React control panel can shrink its select next to its label.
-          // Keep both flex children bounded instead of overflowing 320px
-          // at larger system text scales.
+        Expanded(
+          child: control is SeedSwitch && control.semanticsLabel == title
+              ? ExcludeSemantics(child: label)
+              : label,
+        ),
+        if (control is DropdownButton<Object>)
           Expanded(child: control)
         else
           control,
       ],
     ),
   );
+}
+
+Widget _analyzerSelect<T>({
+  required T value,
+  required Map<T, String> options,
+  required ValueChanged<T> onChanged,
+}) => DropdownButton<T>(
+  value: value,
+  isExpanded: true,
+  isDense: true,
+  alignment: AlignmentDirectional.centerEnd,
+  underline: const SizedBox.shrink(),
+  selectedItemBuilder: (context) => [
+    for (final label in options.values)
+      Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+  ],
+  items: [
+    for (final entry in options.entries)
+      DropdownMenuItem(
+        value: entry.key,
+        child: Text(entry.value, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+  ],
+  onChanged: (next) {
+    if (next != null) onChanged(next);
+  },
+);
+
+class _DisplayAnalyzer extends StatelessWidget {
+  const _DisplayAnalyzer({
+    required this.showGrid,
+    required this.preview,
+    required this.controls,
+  });
+
+  final bool showGrid;
+  final Widget preview;
+  final List<Widget> controls;
 
   @override
-  Widget build(BuildContext context) {
-    final combinations = _combinations();
-    final columns = _reactColumns;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final controls = Material(
-          color: context.seedColor.bg.layerDefault,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border(
-                top: BorderSide(color: context.seedColor.stroke.neutralMuted),
-              ),
-            ),
-            child: SingleChildScrollView(
-              key: const ValueKey('analyzer-controls'),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _controlRow(
-                    '그리드 표시',
-                    SeedSwitch(
-                      size: SeedSwitchSize.size24,
-                      checked: showGrid,
-                      onCheckedChange: _setShowGrid,
-                    ),
-                  ),
-                  if (_variants.isNotEmpty)
-                    _choose('variant', variant, _variants, (v) => variant = v),
-                  if (_sizes.isNotEmpty)
-                    _choose('size', size, _sizes, (v) => size = v),
-                  if (_isAction || _isChip)
-                    _choose('layout', layout, _layouts, (v) => layout = v),
-                  if (_isAvatar)
-                    _choose(
-                      'size',
-                      avatarSize,
-                      _avatarSizeOptions,
-                      (v) => avatarSize = v,
-                    ),
-                ],
-              ),
-            ),
-          ),
-        );
+  Widget build(BuildContext context) => SafeArea(
+    top: false,
+    minimum: EdgeInsets.only(
+      bottom: MediaQuery.systemGestureInsetsOf(context).bottom,
+    ),
+    child: LayoutBuilder(
+      builder: (context, bounds) {
+        final gap = math.min(SeedDimension.x2, bounds.maxHeight);
+        final availableHeight = bounds.maxHeight - gap;
+        const previewRowHeight = SeedDimension.x12 + 2 * SeedDimension.x4;
         return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
               child: Stack(
+                fit: StackFit.expand,
                 children: [
                   if (showGrid)
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: CustomPaint(
-                          painter: const _ShowcaseGridPainter(),
-                        ),
-                      ),
+                    const IgnorePointer(
+                      child: CustomPaint(painter: _ShowcaseGridPainter()),
                     ),
-                  SingleChildScrollView(
-                    key: const ValueKey('analyzer-preview'),
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          minWidth: constraints.maxWidth,
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: IntrinsicWidth(
-                            child: Table(
-                              defaultColumnWidth: const IntrinsicColumnWidth(
-                                flex: 1,
+                  LayoutBuilder(
+                    builder: (context, viewport) {
+                      final wide =
+                          viewport.maxWidth >= SeedBreakpoint.sm.minWidth;
+                      return SingleChildScrollView(
+                        key: const ValueKey('analyzer-preview'),
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              minWidth: viewport.maxWidth,
+                              minHeight: wide ? viewport.maxHeight : 0,
+                            ),
+                            child: Align(
+                              alignment: wide
+                                  ? Alignment.center
+                                  : AlignmentDirectional.topStart,
+                              child: Padding(
+                                padding: const EdgeInsets.all(SeedDimension.x4),
+                                child: preview,
                               ),
-                              defaultVerticalAlignment:
-                                  TableCellVerticalAlignment.top,
-                              children: [
-                                for (
-                                  var row = 0;
-                                  row < combinations.length;
-                                  row += columns
-                                )
-                                  TableRow(
-                                    children: [
-                                      for (var col = 0; col < columns; col++)
-                                        Padding(
-                                          padding: EdgeInsets.only(
-                                            right: col == columns - 1 ? 0 : 16,
-                                            bottom: 16,
-                                          ),
-                                          child: row + col < combinations.length
-                                              ? _previewTile(
-                                                  combinations[row + col],
-                                                )
-                                              : const SizedBox.shrink(),
-                                        ),
-                                    ],
-                                  ),
-                              ],
                             ),
                           ),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                   ),
                 ],
               ),
             ),
-            // ComponentAnalyzer.tsx:33 sets gap="x2" between the flexible
-            // showcase and the intrinsically sized control panel.
-            const SizedBox(height: SeedDimension.x2),
+            SizedBox(height: gap),
             ConstrainedBox(
               constraints: BoxConstraints(
-                // Keep controls at natural height unless the entire viewport
-                // is shorter than the controls; then allow panel scrolling.
+                // Reserve room for a specimen in short windows. If the
+                // entire window is tiny, share the space with the controls.
                 maxHeight: math.max(
-                  0,
-                  constraints.maxHeight - SeedDimension.x2,
+                  availableHeight - previewRowHeight,
+                  availableHeight / 2,
                 ),
               ),
-              child: controls,
+              child: Material(
+                color: context.seedColor.bg.layerDefault,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: Border(
+                      top: BorderSide(
+                        color: context.seedColor.stroke.neutralMuted,
+                      ),
+                    ),
+                  ),
+                  child: SingleChildScrollView(
+                    key: const ValueKey('analyzer-controls'),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: controls,
+                    ),
+                  ),
+                ),
+              ),
             ),
           ],
         );
       },
-    );
-  }
+    ),
+  );
 }
 
 class _ShowcaseGridPainter extends CustomPainter {
@@ -1111,105 +1172,42 @@ class _MannerTempPageState extends State<_MannerTempPage> {
     setState(() => showGrid = next);
   }
 
-  Widget controlRow(String label, Widget control) => Container(
-    constraints: const BoxConstraints(minHeight: SeedDimension.x13),
-    padding: const EdgeInsets.symmetric(horizontal: 16),
-    decoration: BoxDecoration(
-      border: Border(
-        bottom: BorderSide(color: context.seedColor.stroke.neutralMuted),
-      ),
-    ),
-    child: Row(
-      children: [
-        Expanded(child: Text(label, style: context.seedTypography.t5Bold)),
-        if (control is DropdownButton<int>)
-          Expanded(child: control)
-        else
-          control,
-      ],
-    ),
-  );
-
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, bounds) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget build(BuildContext context) => _DisplayAnalyzer(
+    showGrid: showGrid,
+    preview: Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: SeedDimension.x4,
       children: [
-        Expanded(
-          child: Stack(
-            children: [
-              if (showGrid)
-                Positioned.fill(
-                  child: CustomPaint(painter: const _ShowcaseGridPainter()),
-                ),
-              SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (final current
-                          in level == null
-                              ? List.generate(10, (i) => i + 1)
-                              : [level!]) ...[
-                        if (current != (level ?? 1)) const SizedBox(width: 16),
-                        SeedMannerTempBadge(temperature: 36.5, level: current),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: SeedDimension.x2),
-        ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: math.max(0, bounds.maxHeight - SeedDimension.x2),
-          ),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border(
-                top: BorderSide(color: context.seedColor.stroke.neutralMuted),
-              ),
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  controlRow(
-                    '그리드 표시',
-                    SeedSwitch(
-                      checked: showGrid,
-                      onCheckedChange: _setShowGrid,
-                    ),
-                  ),
-                  controlRow(
-                    'level',
-                    DropdownButton<int>(
-                      value: level ?? 0,
-                      isExpanded: true,
-                      isDense: true,
-                      underline: const SizedBox.shrink(),
-                      items: [
-                        for (var value = 1; value <= 10; value++)
-                          DropdownMenuItem(
-                            value: value,
-                            child: Text('l$value'),
-                          ),
-                        const DropdownMenuItem(value: 0, child: Text('All')),
-                      ],
-                      onChanged: (value) =>
-                          setState(() => level = value == 0 ? null : value),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+        for (final current
+            in level == null ? List.generate(10, (i) => i + 1) : [level!])
+          SeedMannerTempBadge(temperature: 36.5, level: current),
       ],
     ),
+    controls: [
+      _analyzerControlRow(
+        context,
+        '그리드 표시',
+        SeedSwitch(
+          size: SeedSwitchSize.size24,
+          checked: showGrid,
+          onCheckedChange: _setShowGrid,
+        ),
+      ),
+      _analyzerControlRow(
+        context,
+        'level',
+        _analyzerSelect(
+          value: level ?? 0,
+          options: {
+            for (var value = 1; value <= 10; value++) value: 'l$value',
+            0: 'All',
+          },
+          onChanged: (value) =>
+              setState(() => level = value == 0 ? null : value),
+        ),
+      ),
+    ],
   );
 }
 
@@ -1299,10 +1297,7 @@ class _AccordionPage extends StatelessWidget {
                   title: faq.$2,
                   description: faq.$3,
                   content: Padding(
-                    // SeedAccordionContent already contributes the 16px
-                    // horizontal inset. React's Box p=x4 results in one inset,
-                    // not two; preserve only the vertical demo spacing here.
-                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                     child: Text(
                       faq.$4,
                       style: context.seedTypography.t4Regular.copyWith(
@@ -1362,8 +1357,8 @@ class _ResultPageState extends State<_ResultPage> {
       builder: (context, constraints) => ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
-          SizedBox(
-            height: constraints.maxHeight > 0 ? constraints.maxHeight : 440,
+          ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
             child: SeedResultSection(
               size: size,
               asset: showAsset
@@ -1546,9 +1541,11 @@ class _ScaleFeedbackPageState extends State<_ScaleFeedbackPage> {
     bool enableScale = true,
     FocusNode? focusNode,
     VoidCallback? onTap,
+    String? semanticsLabel,
   }) {
     return SeedPressable(
       focusNode: focusNode,
+      semanticsLabel: semanticsLabel,
       // ScaleFeedbackPressables.tsx:19-59 has no click feedback for the
       // specimens; keep the press gesture active for visual scale alone.
       onTap: onTap ?? () {},
@@ -1766,7 +1763,12 @@ class _ScaleFeedbackPageState extends State<_ScaleFeedbackPage> {
               spacing: 12,
               runSpacing: 12,
               children: [
-                _pressable('', width: 24, height: 24),
+                _pressable(
+                  '',
+                  width: 24,
+                  height: 24,
+                  semanticsLabel: '24px 정사각',
+                ),
                 _pressable('300px 바', width: 300, height: 44),
               ],
             ),
@@ -1807,36 +1809,67 @@ class _ScaleFeedbackPageState extends State<_ScaleFeedbackPage> {
             null,
             separateStages: [
               for (final optOut in [false, true])
-                SeedPressable(
-                  onTap: () {},
-                  builder: (ctx, pressed) => _ScaleSurface(
-                    color: pressed
-                        ? ctx.seedColor.bg.layerDefaultPressed
-                        : ctx.seedColor.bg.layerDefault,
-                    child: Padding(
-                      padding: const EdgeInsets.all(SeedDimension.x3),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: SeedContentScale(
-                              pressed: !optOut && pressed,
-                              child: SeedCheckbox(
-                                label: optOut ? '마크 축소 끔' : '이중 축소',
-                                checked: nestedCheck,
-                                onCheckedChange: (value) =>
-                                    setState(() => nestedCheck = value),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                _NestedScaleSurface(
+                  child: Builder(
+                    builder: (context) {
+                      final checkbox = SeedCheckbox(
+                        label: optOut ? '마크 축소 끔' : '이중 축소',
+                        checked: nestedCheck,
+                        onCheckedChange: (value) =>
+                            setState(() => nestedCheck = value),
+                      );
+                      // The React opt-out suppresses the inner mark's scale.
+                      // Scope reduced motion to this checkbox so the wrapper
+                      // still demonstrates its own visual feedback.
+                      return optOut
+                          ? MediaQuery(
+                              data: MediaQuery.of(context)
+                                  .copyWith(disableAnimations: true),
+                              child: checkbox,
+                            )
+                          : checkbox;
+                    },
                   ),
                 ),
             ],
           ),
         ]),
       ],
+    ),
+  );
+}
+
+// React's NestedPressable is a passive surface. Observe pointer events
+// without adding a gesture recognizer, a focus node, or a semantics action.
+class _NestedScaleSurface extends StatefulWidget {
+  const _NestedScaleSurface({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_NestedScaleSurface> createState() => _NestedScaleSurfaceState();
+}
+
+class _NestedScaleSurfaceState extends State<_NestedScaleSurface> {
+  final _pointers = <int>{};
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.opaque,
+    onPointerDown: (event) => setState(() => _pointers.add(event.pointer)),
+    onPointerUp: (event) => setState(() => _pointers.remove(event.pointer)),
+    onPointerCancel: (event) => setState(() => _pointers.remove(event.pointer)),
+    child: SeedContentScale(
+      pressed: _pointers.isNotEmpty,
+      child: _ScaleSurface(
+        color: _pointers.isNotEmpty
+            ? context.seedColor.bg.layerDefaultPressed
+            : context.seedColor.bg.layerDefault,
+        child: Padding(
+          padding: const EdgeInsets.all(SeedDimension.x3),
+          child: SizedBox(width: double.infinity, child: widget.child),
+        ),
+      ),
     ),
   );
 }

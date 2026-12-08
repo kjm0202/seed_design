@@ -1,3 +1,6 @@
+import 'dart:ui' show Tristate;
+
+import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seed_design/seed_design.dart';
@@ -82,7 +85,52 @@ Future<void> _openHome(
   await tester.pumpAndSettle();
 }
 
+Future<void> _tapText(WidgetTester tester, String label) async {
+  await tester.tap(find.text(label));
+  await tester.pumpAndSettle();
+}
+
+Iterable<SemanticsNode> _nodes(SemanticsNode node) sync* {
+  yield node;
+  final children = <SemanticsNode>[];
+  node.visitChildren((child) {
+    children.add(child);
+    return true;
+  });
+  for (final child in children) {
+    yield* _nodes(child);
+  }
+}
+
 void main() {
+  testWidgets('Avatar Stack demo mixes inherited and explicit sizes', (
+    tester,
+  ) async {
+    await open(tester, '/avatar-stack');
+    final stack = find.byType(SeedAvatarStack);
+    final avatars = find.descendant(
+      of: stack,
+      matching: find.byType(SeedAvatar),
+    );
+
+    expect(tester.widget<SeedAvatarStack>(stack).size, SeedAvatarSize.size64);
+    expect(avatars, findsNWidgets(3));
+    expect(tester.getSize(avatars.at(0)), const Size.square(64));
+    expect(tester.getSize(avatars.at(1)), const Size.square(64));
+    expect(tester.getSize(avatars.at(2)), const Size.square(36));
+
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('24').last);
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<SeedAvatarStack>(stack).size, SeedAvatarSize.size24);
+    expect(tester.getSize(avatars.at(0)), const Size.square(24));
+    expect(tester.getSize(avatars.at(1)), const Size.square(24));
+    expect(tester.getSize(avatars.at(2)), const Size.square(36));
+    expect(tester.takeException(), isNull);
+  });
+
   group('ScaleFeedback and Typography', () {
     testWidgets('ScaleFeedback list toggle remains functional after split', (
       tester,
@@ -198,5 +246,129 @@ void main() {
       expect(find.byType(CustomScrollView), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+  });
+
+  testWidgets('text width, loading layout, and static text scale', (
+    tester,
+  ) async {
+    await _open(tester, '/text-and-loading', width: 440, height: 960);
+    final width = tester.getSize(find.byType(SeedConsistentWidth)).width;
+    await _tapText(tester, '굵기 전환');
+    expect(tester.getSize(find.byType(SeedConsistentWidth)).width, width);
+
+    final indicator = find.byType(SeedLoadingIndicator);
+    final size = tester.getSize(indicator);
+    await tester.tap(find.text('로딩 시작'));
+    await tester.pump();
+    expect(find.byType(SeedProgressCircle), findsOneWidget);
+    expect(tester.getSize(indicator), size);
+    await _tapText(tester, '로딩 종료');
+    expect(find.byType(SeedProgressCircle), findsNothing);
+
+    await _tapText(tester, '글자 배율 전환');
+    double fontSize(String label) =>
+        MediaQuery.textScalerOf(tester.element(find.text(label))).scale(20);
+    expect(fontSize('시스템 배율 적용'), 36);
+    expect(fontSize('고정 타이포그래피'), 20);
+  });
+
+  testWidgets('Image Behavior switches among held, failed and decoded images', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(840, 660);
+    tester.platformDispatcher.defaultRouteNameTestValue = '/e2e/image-behavior';
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
+    await tester.pumpWidget(const StackflowSpaApp());
+    await tester.pumpAndSettle();
+    final frame = find.byType(SeedImageFrame);
+    expect(find.text('이미지 로딩 중'), findsOneWidget);
+    final size = tester.getSize(frame);
+    expect(size.width / size.height, closeTo(4 / 3, .01));
+    await tester.tap(find.text('불러오기 실패'));
+    await tester.pumpAndSettle();
+    expect(find.text('이미지 로딩 중'), findsNothing);
+    final fallback = find.widgetWithText(SeedButton, '대체 이미지');
+    await tester.tap(fallback);
+    await tester.pumpAndSettle();
+    expect(find.text('대체 이미지 선택됨'), findsOneWidget);
+    expect(tester.getSize(frame), size);
+    await tester.runAsync(
+      () => precacheImage(
+        const AssetImage('assets/peng.jpeg'),
+        tester.element(frame),
+      ),
+    );
+    await tester.tap(find.text('정상 이미지'));
+    await tester.pumpAndSettle();
+    final image = find.descendant(
+      of: frame,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is RawImage && widget.image != null,
+      ),
+    );
+    expect(image, findsOneWidget);
+    expect(find.text('대체 이미지 선택됨'), findsNothing);
+    expect(find.text('샘플'), findsOneWidget);
+    await tester.tap(find.widgetWithText(SeedSwitch, '프레임 테두리'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<SeedImageFrame>(frame).stroke, isFalse);
+    await tester.tap(find.text('로딩 유지'));
+    await tester.pumpAndSettle();
+    expect(find.text('이미지 로딩 중'), findsOneWidget);
+    expect(tester.getSize(frame), size);
+    await tester.tap(find.text('불러오기 실패'));
+    await tester.pumpAndSettle();
+    expect(find.text('대체 이미지 선택됨'), findsOneWidget);
+    await tester.tap(find.text('로딩 유지'));
+    await tester.pumpAndSettle();
+    expect(find.text('이미지 로딩 중'), findsOneWidget);
+    expect(find.text('대체 이미지 선택됨'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  group('Grid toggle semantics', () {
+    for (final route in ['/avatar', '/checkbox']) {
+      testWidgets('$route announces the grid name and toggle state once', (
+        tester,
+      ) async {
+        await _open(tester, route, width: 440, height: 960);
+        const label = '그리드 표시';
+        final control = find.byType(SeedSwitch);
+        expect(find.text(label), findsOneWidget);
+
+        SemanticsNode expectGridState(bool checked) {
+          var root = tester.getSemantics(control);
+          while (root.parent != null) {
+            root = root.parent!;
+          }
+          final nodes = _nodes(root).toList();
+          final toggles = nodes.where(
+            (node) => node.flagsCollection.isToggled != Tristate.none,
+          );
+          expect(toggles, hasLength(1));
+          final node = toggles.single;
+          final data = node.getSemanticsData();
+          expect(data.label, label);
+          expect(data.hasAction(SemanticsAction.tap), isTrue);
+          expect(
+            data.flagsCollection.isToggled,
+            checked ? Tristate.isTrue : Tristate.isFalse,
+          );
+          expect(nodes.where((node) => node.label.contains(label)), [node]);
+          return node;
+        }
+
+        expectGridState(false);
+        await tester.tap(control);
+        await tester.pumpAndSettle();
+        final on = expectGridState(true);
+        on.owner!.performAction(on.id, SemanticsAction.tap);
+        await tester.pumpAndSettle();
+        expectGridState(false);
+        expect(tester.takeException(), isNull);
+      }, semanticsEnabled: true);
+    }
   });
 }
