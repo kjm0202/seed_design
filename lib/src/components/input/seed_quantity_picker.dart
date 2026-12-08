@@ -71,7 +71,10 @@ class SeedQuantityPicker extends StatelessWidget {
 
   /// Called with the next value after an increment or decrement.
   ///
-  /// The next value is clamped to [min] and [max].
+  /// The next value is clamped to [min] and [max]. In uncontrolled mode,
+  /// consecutive actions use the latest internal value even before a rebuild.
+  /// Updating the bounds alone preserves the current quantity and emits no
+  /// callback. The next action toward the allowed range applies the new bounds.
   ValueChanged<int>? get onValueChange => onChanged;
 
   /// Minimum quantity, inclusive (default 1).
@@ -121,6 +124,14 @@ class SeedQuantityPicker extends StatelessWidget {
   /// Accessibility label of the remove control (default `상품 삭제`).
   String get removeSemanticsLabel => _removeSemanticsLabel ?? '상품 삭제';
 
+  /// Accessibility name of the increment button. Defaults to localized text.
+  final String? incrementSemanticsLabel;
+
+  /// Accessibility name of the decrement button. Defaults to localized text.
+  ///
+  /// A remove button uses [removeSemanticsLabel] or its own localized default.
+  final String? decrementSemanticsLabel;
+
   /// Creates a quantity picker with inclusive bounds [min] and [max].
   ///
   /// [value] has priority over [defaultValue]; when both are absent the
@@ -129,8 +140,9 @@ class SeedQuantityPicker extends StatelessWidget {
   /// Use [invalid] instead of the deprecated [hasError].
   ///
   /// [min] must not exceed [max], [step] must be positive, and a supplied
-  /// [value] must lie within the bounds. [removeSemanticsLabel] configures
-  /// the removal button when [removable] and [onRemove] are set.
+  /// [value] must lie within the bounds. An inverted range throws
+  /// [ArgumentError] when built with asserts off. [removeSemanticsLabel]
+  /// configures the removal button when [removable] and [onRemove] are set.
   const SeedQuantityPicker({
     super.key,
     this.value,
@@ -153,6 +165,8 @@ class SeedQuantityPicker extends StatelessWidget {
     this.layout = SeedQuantityPickerLayout.hug,
     this.valueFormatter,
     this.valueChild,
+    this.incrementSemanticsLabel,
+    this.decrementSemanticsLabel,
     String? removeSemanticsLabel,
     // Preserve the public named parameter and getter.
     // ignore: prefer_initializing_formals
@@ -165,58 +179,29 @@ class SeedQuantityPicker extends StatelessWidget {
        assert(step > 0),
        assert(value == null || (value >= min && value <= max));
 
-  int get _currentValue => value ?? defaultValue ?? min;
-  bool get _canDecrement =>
-      enabled &&
-      !readOnly &&
-      !loading &&
-      !decrementLoading &&
-      ((removable && _currentValue <= min && onRemove != null) ||
-          (onChanged != null && step > 0 && _currentValue > min));
-  bool get _canIncrement =>
-      enabled &&
-      !readOnly &&
-      !loading &&
-      !incrementLoading &&
-      onChanged != null &&
-      step > 0 &&
-      _currentValue < max;
-
   @override
   Widget build(BuildContext context) {
-    if (this.value == null) {
-      return _QuantityValue(
-        min: min,
-        max: max,
-        initialValue: (defaultValue ?? min).clamp(min, max),
-        builder: (context, value, setValue) => SeedQuantityPicker(
-          value: value,
-          onChanged: (next) {
-            setValue(next);
-            onChanged?.call(next);
-          },
-          min: min,
-          max: max,
-          step: step,
-          size: size,
-          enabled: enabled,
-          readOnly: readOnly,
-          hasError: hasError,
-          removable: removable,
-          onRemove: onRemove,
-          loading: loading,
-          decrementLoading: decrementLoading,
-          incrementLoading: incrementLoading,
-          layout: layout,
-          valueFormatter: valueFormatter,
-          valueChild: valueChild,
-          removeSemanticsLabel: _removeSemanticsLabel,
-        ),
-      );
+    if (min > max) {
+      throw ArgumentError.value(min, 'min', 'Must not exceed max ($max)');
     }
-    final value = this.value!;
+    final value = this.value;
+    if (value == null) {
+      return _QuantityValue(this);
+    }
+    return _buildPicker(context, value, onValueChange: onChanged);
+  }
+
+  Widget _buildPicker(
+    BuildContext context,
+    int value, {
+    required ValueChanged<int>? onValueChange,
+    int Function()? readValue,
+  }) {
     final colors = context.seedColor;
     final typography = context.seedTypography;
+    final isRemoveButton = removable && value == min;
+    final canAct = enabled && !readOnly && !loading;
+    final canStep = onValueChange != null && step > 0;
 
     final Color strokeColor = hasError
         ? colors.stroke.criticalSolid
@@ -284,30 +269,32 @@ class SeedQuantityPicker extends StatelessWidget {
         children: [
           // Decrement Button
           _buildButton(
-            icon: removable && value <= min
-                ? Icons.delete_outline
-                : Icons.remove_rounded,
-            label: removable && value <= min
+            icon: isRemoveButton ? Icons.delete_outline : Icons.remove_rounded,
+            label: isRemoveButton
                 ? (_removeSemanticsLabel ??
                       SeedLocalizations.label(context, SeedLabel.removeItem))
-                : SeedLocalizations.label(context, SeedLabel.decreaseQuantity),
+                : (decrementSemanticsLabel ??
+                      SeedLocalizations.label(
+                        context,
+                        SeedLabel.decreaseQuantity,
+                      )),
             loading: loading || decrementLoading,
-            canAction: _canDecrement,
+            canAction:
+                canAct &&
+                !decrementLoading &&
+                (isRemoveButton ? onRemove != null : canStep && value > min),
             onPressed: () {
-              if (removable && value <= min) {
-                onRemove?.call();
-              } else {
-                onChanged?.call((value - step).clamp(min, max));
+              final current = readValue?.call() ?? value;
+              // Run the action shown by the button only if it still applies.
+              if (isRemoveButton) {
+                if (current == min) onRemove?.call();
+              } else if (current > min) {
+                onValueChange?.call(
+                  _stepWithinBounds(current, increment: false),
+                );
               }
             },
             colors: colors,
-            borderRadius: BorderRadiusDirectional.horizontal(
-              start: Radius.circular(
-                size == SeedQuantityPickerSize.large
-                    ? SeedRadius.r3
-                    : SeedRadius.r2,
-              ),
-            ).resolve(Directionality.of(context)),
           ),
 
           // Divider
@@ -322,22 +309,33 @@ class SeedQuantityPicker extends StatelessWidget {
           // Increment Button
           _buildButton(
             icon: Icons.add_rounded,
-            label: SeedLocalizations.label(context, SeedLabel.increaseQuantity),
+            label:
+                incrementSemanticsLabel ??
+                SeedLocalizations.label(context, SeedLabel.increaseQuantity),
             loading: loading || incrementLoading,
-            canAction: _canIncrement,
-            onPressed: () => onChanged?.call((value + step).clamp(min, max)),
+            canAction: canAct && !incrementLoading && canStep && value < max,
+            onPressed: () {
+              final current = readValue?.call() ?? value;
+              if (current < max) {
+                onValueChange?.call(
+                  _stepWithinBounds(current, increment: true),
+                );
+              }
+            },
             colors: colors,
-            borderRadius: BorderRadiusDirectional.horizontal(
-              end: Radius.circular(
-                size == SeedQuantityPickerSize.large
-                    ? SeedRadius.r3
-                    : SeedRadius.r2,
-              ),
-            ).resolve(Directionality.of(context)),
           ),
         ],
       ),
     );
+  }
+
+  int _stepWithinBounds(int value, {required bool increment}) {
+    final next = increment ? value + step : value - step;
+    // A positive step that reverses direction wrapped a native int.
+    if (increment ? next < value : next > value) {
+      return increment ? max : min;
+    }
+    return next.clamp(min, max);
   }
 
   Widget _buildDivider(SeedColorScheme colors) {
@@ -355,7 +353,6 @@ class SeedQuantityPicker extends StatelessWidget {
     required bool canAction,
     required VoidCallback onPressed,
     required SeedColorScheme colors,
-    required BorderRadius borderRadius,
   }) {
     return SeedPressable(
       enabled: canAction,
@@ -369,7 +366,9 @@ class SeedQuantityPicker extends StatelessWidget {
             color: isPressed || loading
                 ? colors.bg.transparentPressed
                 : colors.bg.transparent,
-            borderRadius: borderRadius,
+            borderRadius: size == SeedQuantityPickerSize.large
+                ? SeedBorderRadius.r3
+                : SeedBorderRadius.r2,
           ),
           child: Center(
             child: loading
@@ -393,34 +392,31 @@ class SeedQuantityPicker extends StatelessWidget {
   }
 }
 
-// Reconcile locally held values when bounds change without notifying the parent.
 class _QuantityValue extends StatefulWidget {
-  const _QuantityValue({
-    required this.min,
-    required this.max,
-    required this.initialValue,
-    required this.builder,
-  });
+  const _QuantityValue(this.picker);
 
-  final int min, max, initialValue;
-  final Widget Function(BuildContext, int, ValueChanged<int>) builder;
+  final SeedQuantityPicker picker;
 
   @override
   State<_QuantityValue> createState() => _QuantityValueState();
 }
 
 class _QuantityValueState extends State<_QuantityValue> {
-  late int _value = widget.initialValue;
+  late int _value = (widget.picker.defaultValue ?? widget.picker.min).clamp(
+    widget.picker.min,
+    widget.picker.max,
+  );
 
-  @override
-  void didUpdateWidget(_QuantityValue oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _value = _value.clamp(widget.min, widget.max);
+  void _setValue(int value) {
+    setState(() => _value = value);
+    widget.picker.onChanged?.call(value);
   }
 
   @override
-  Widget build(BuildContext context) =>
-      widget.builder(context, _value, (value) {
-        setState(() => _value = value);
-      });
+  Widget build(BuildContext context) => widget.picker._buildPicker(
+    context,
+    _value,
+    onValueChange: _setValue,
+    readValue: () => _value,
+  );
 }
