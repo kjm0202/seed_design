@@ -9,26 +9,37 @@ part 'seed_content_placeholder_presets.dart';
 enum SeedContentPlaceholderType {
   /// Generic illustration when no domain-specific asset applies.
   defaultType,
+
   /// Buy-and-sell marketplace illustration.
   buySell,
+
   /// Vehicle listing illustration.
   car,
+
   /// Online commerce illustration.
   commerce,
+
   /// Discount coupon illustration.
   coupon,
+
   /// Food listing illustration.
   food,
+
   /// Group or community illustration.
   group,
+
   /// Generic image/media illustration.
   image,
+
   /// Job listing illustration.
   jobs,
+
   /// Business or storefront illustration.
   business,
+
   /// General post illustration.
   post,
+
   /// Real estate illustration.
   realty,
 }

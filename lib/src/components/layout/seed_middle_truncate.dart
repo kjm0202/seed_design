@@ -57,8 +57,44 @@ class SeedMiddleTruncate extends StatefulWidget {
   State<SeedMiddleTruncate> createState() => _SeedMiddleTruncateState();
 }
 
+typedef _FitInputs = ({
+  String text,
+  int end,
+  String ellipsis,
+  int maxLines,
+  double minWidth,
+  double maxWidth,
+  bool softWrap,
+  TextStyle style,
+  TextAlign textAlign,
+  TextDirection textDirection,
+  TextScaler textScaler,
+  Locale? locale,
+  TextWidthBasis textWidthBasis,
+  TextHeightBehavior? textHeightBehavior,
+});
+
+typedef _FitResult = ({String text, bool truncated});
+
 class _SeedMiddleTruncateState extends State<SeedMiddleTruncate> {
+  ({_FitInputs inputs, _FitResult result})? _lastFit;
   bool? _reported;
+
+  @override
+  void initState() {
+    super.initState();
+    PaintingBinding.instance.systemFonts.addListener(_invalidateFit);
+  }
+
+  @override
+  void dispose() {
+    PaintingBinding.instance.systemFonts.removeListener(_invalidateFit);
+    super.dispose();
+  }
+
+  void _invalidateFit() {
+    setState(() => _lastFit = null);
+  }
 
   void _report(bool truncated) {
     if (widget.onTruncate == null || truncated == _reported) return;
@@ -68,39 +104,40 @@ class _SeedMiddleTruncateState extends State<SeedMiddleTruncate> {
     });
   }
 
-  String _fit(BuildContext context, double maxWidth) {
-    final text = widget.text;
-    if (text.isEmpty || !maxWidth.isFinite || maxWidth <= 0) {
-      _report(false);
-      return text;
+  _FitResult _fit(_FitInputs inputs) {
+    final text = inputs.text;
+    if (text.isEmpty || inputs.maxWidth <= 0) {
+      return (text: text, truncated: false);
     }
     final painter = TextPainter(
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-      locale: Localizations.maybeLocaleOf(context),
-      maxLines: widget.maxLines,
-      textAlign: widget.textAlign ?? TextAlign.start,
+      textDirection: inputs.textDirection,
+      textScaler: inputs.textScaler,
+      locale: inputs.locale,
+      maxLines: inputs.maxLines,
+      textAlign: inputs.textAlign,
+      textWidthBasis: inputs.textWidthBasis,
+      textHeightBehavior: inputs.textHeightBehavior,
     );
-    final style = DefaultTextStyle.of(context).style.merge(widget.style);
+    // RenderParagraph lays out unwrapped text at its natural width, then clips
+    // any excess at the box boundary. Hard line breaks still count in both modes.
+    final layoutWidth = inputs.softWrap ? inputs.maxWidth : double.infinity;
     bool fits(String candidate) {
-      painter.text = TextSpan(text: candidate, style: style);
-      painter.layout(maxWidth: maxWidth);
-      return !painter.didExceedMaxLines;
+      painter.text = TextSpan(text: candidate, style: inputs.style);
+      painter.layout(minWidth: inputs.minWidth, maxWidth: layoutWidth);
+      return !painter.didExceedMaxLines && painter.width <= inputs.maxWidth;
     }
 
     try {
       if (fits(text)) {
-        _report(false);
-        return text;
+        return (text: text, truncated: false);
       }
       final characters = text.characters.toList();
-      final keep = widget.end.abs().clamp(0, characters.length);
+      final keep = inputs.end.abs().clamp(0, characters.length);
       final endPart = characters.sublist(characters.length - keep);
       final startPart = characters.sublist(0, characters.length - keep);
       String join(List<String> start, List<String> end) =>
-          '${start.join()}${widget.ellipsis}${end.join()}';
+          '${start.join()}${inputs.ellipsis}${end.join()}';
 
-      _report(true);
       // As in the official hook: when the ellipsis and the kept end alone
       // overflow, keep as much of the end as fits and drop the start.
       if (!fits(join(const [], endPart))) {
@@ -113,7 +150,10 @@ class _SeedMiddleTruncateState extends State<SeedMiddleTruncate> {
             high = mid - 1;
           }
         }
-        return join(const [], endPart.sublist(endPart.length - low));
+        return (
+          text: join(const [], endPart.sublist(endPart.length - low)),
+          truncated: true,
+        );
       }
       var low = 0, high = startPart.length;
       while (low < high) {
@@ -124,7 +164,7 @@ class _SeedMiddleTruncateState extends State<SeedMiddleTruncate> {
           high = mid - 1;
         }
       }
-      return join(startPart.sublist(0, low), endPart);
+      return (text: join(startPart.sublist(0, low), endPart), truncated: true);
     } finally {
       painter.dispose();
     }
@@ -132,13 +172,59 @@ class _SeedMiddleTruncateState extends State<SeedMiddleTruncate> {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) => Text(
-      _fit(context, constraints.maxWidth),
-      style: widget.style,
-      textAlign: widget.textAlign,
-      maxLines: widget.maxLines,
-      overflow: TextOverflow.clip,
-      semanticsLabel: widget.semanticsLabel ?? widget.text,
-    ),
+    builder: (context, constraints) {
+      final defaults = DefaultTextStyle.of(context);
+      var style = defaults.style.merge(widget.style);
+      if (MediaQuery.boldTextOf(context)) {
+        style = style.merge(const TextStyle(fontWeight: FontWeight.bold));
+      }
+      final lineHeight = MediaQuery.maybeLineHeightScaleFactorOverrideOf(
+        context,
+      );
+      final letterSpacing = MediaQuery.maybeLetterSpacingOverrideOf(context);
+      final wordSpacing = MediaQuery.maybeWordSpacingOverrideOf(context);
+      if (lineHeight != null || letterSpacing != null || wordSpacing != null) {
+        style = style.merge(
+          TextStyle(
+            height: lineHeight,
+            letterSpacing: letterSpacing,
+            wordSpacing: wordSpacing,
+          ),
+        );
+      }
+      final inputs = (
+        text: widget.text,
+        end: widget.end,
+        ellipsis: widget.ellipsis,
+        maxLines: widget.maxLines,
+        minWidth: constraints.minWidth,
+        maxWidth: constraints.maxWidth,
+        softWrap: defaults.softWrap,
+        style: style,
+        textAlign: widget.textAlign ?? defaults.textAlign ?? TextAlign.start,
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        locale: Localizations.maybeLocaleOf(context),
+        textWidthBasis: defaults.textWidthBasis,
+        textHeightBehavior:
+            defaults.textHeightBehavior ??
+            DefaultTextHeightBehavior.maybeOf(context),
+      );
+      if (_lastFit?.inputs != inputs) {
+        _lastFit = (inputs: inputs, result: _fit(inputs));
+      }
+      final result = _lastFit!.result;
+      _report(result.truncated);
+
+      return Text(
+        result.text,
+        style: widget.style,
+        textAlign: widget.textAlign,
+        softWrap: inputs.softWrap,
+        maxLines: widget.maxLines,
+        overflow: TextOverflow.clip,
+        semanticsLabel: widget.semanticsLabel ?? widget.text,
+      );
+    },
   );
 }

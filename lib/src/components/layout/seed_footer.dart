@@ -11,6 +11,7 @@ import '../../foundations/motion/seed_motion.dart';
 enum SeedFooterLinkTextSize {
   /// Smaller t4 link text.
   medium,
+
   /// Larger t5 link text.
   large,
 }
@@ -28,14 +29,19 @@ class SeedFooterLinkText extends StatelessWidget {
     this.suffixIcon,
     this.size = SeedFooterLinkTextSize.medium,
   });
+
   /// Visible link text and its accessible label.
   final String label;
+
   /// Application-provided navigation callback; omitted when noninteractive.
   final VoidCallback? onTap;
+
   /// Destination exposed in link semantics; no navigation occurs automatically.
   final Uri? uri;
+
   /// Optional icon after the link text.
   final Widget? suffixIcon;
+
   /// Link typography variant, defaulting to [SeedFooterLinkTextSize.medium].
   final SeedFooterLinkTextSize size;
 
@@ -43,15 +49,17 @@ class SeedFooterLinkText extends StatelessWidget {
   Widget build(BuildContext context) {
     final large = size == SeedFooterLinkTextSize.large;
     final colors = context.seedColor;
-    return Semantics(
-      link: true,
-      linkUrl: uri,
-      child: SeedPressable(
-        semanticButton: false,
-        enableScale: false,
-        semanticsLabel: label,
-        onTap: onTap,
-        builder: (context, engaged) => AnimatedDefaultTextStyle(
+    return SeedPressable(
+      semanticButton: false,
+      enableScale: false,
+      onTap: onTap,
+      // Contribute the link properties to the pressable's action node.
+      builder: (context, engaged) => Semantics(
+        label: label,
+        link: true,
+        linkUrl: uri,
+        excludeSemantics: true,
+        child: AnimatedDefaultTextStyle(
           duration: MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
               : SeedDuration.colorTransition,
@@ -94,6 +102,7 @@ class SeedFooterLink {
 
   /// Text shown for the link.
   final String label;
+
   /// Called when the link is activated; navigation is the caller's responsibility.
   final VoidCallback? onTap;
 
@@ -108,6 +117,7 @@ class SeedFooterColumn {
 
   /// Section heading.
   final String title;
+
   /// Ordered links belonging to this section.
   final List<SeedFooterLink> links;
 }
@@ -150,8 +160,10 @@ class SeedFooter extends StatelessWidget {
 
   /// Copyright statement text.
   final String? copyright;
+
   /// Custom selector shown alongside brand information when provided.
   final Widget? countrySelector;
+
   /// Contact navigation links in the footer bottom area.
   final List<SeedFooterLink>? contactLinks;
 
@@ -172,6 +184,7 @@ class SeedFooter extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final stacked =
+            !constraints.hasBoundedWidth ||
             constraints.maxWidth < 600 ||
             MediaQuery.textScalerOf(context).scale(14) > 21;
         final hasBrand = brandLogo != null || brandName != null;

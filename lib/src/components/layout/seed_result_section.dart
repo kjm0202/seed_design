@@ -10,6 +10,7 @@ import '../button/seed_button.dart';
 enum SeedResultSectionSize {
   /// Compact type and spacing.
   medium,
+
   /// Larger type and spacing.
   large,
 }
@@ -21,20 +22,28 @@ enum SeedResultSectionSize {
 class SeedResultSection extends StatelessWidget {
   /// Optional illustration or icon shown above the result message.
   final Widget? asset;
+
   /// Main result message; omitted when null.
   final String? title;
+
   /// Custom action region, taking precedence over built-in action labels.
   final Widget? actions;
+
   /// Supporting result explanation.
   final String? description;
+
   /// Label for the built-in primary button when [actions] is null.
   final String? primaryActionLabel;
+
   /// Invoked by the primary action button.
   final VoidCallback? onPrimaryAction;
+
   /// Label for the built-in secondary button when [actions] is null.
   final String? secondaryActionLabel;
+
   /// Invoked by the secondary action button.
   final VoidCallback? onSecondaryAction;
+
   /// Typography and spacing scale; defaults to [SeedResultSectionSize.large].
   final SeedResultSectionSize size;
 

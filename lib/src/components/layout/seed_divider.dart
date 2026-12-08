@@ -12,10 +12,10 @@ class SeedDivider extends StatelessWidget {
   /// Explicit line color; null uses the themed muted stroke.
   final Color? color;
 
-  /// Empty space before the line along its cross-axis edge.
+  /// Empty space at the reading start of a horizontal line or above a vertical line.
   final double? indent;
 
-  /// Empty space after the line along its cross-axis edge.
+  /// Empty space at the reading end of a horizontal line or below a vertical line.
   final double? endIndent;
 
   /// Horizontal by default, or vertical when created with [SeedDivider.vertical].
@@ -60,7 +60,10 @@ class SeedDivider extends StatelessWidget {
     } else {
       line = Container(
         height: thickness,
-        margin: EdgeInsets.only(left: indent ?? 0.0, right: endIndent ?? 0.0),
+        margin: EdgeInsetsDirectional.only(
+          start: indent ?? 0.0,
+          end: endIndent ?? 0.0,
+        ).resolve(Directionality.maybeOf(context) ?? TextDirection.ltr),
         color: effectiveColor,
       );
     }

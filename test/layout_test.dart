@@ -1,3 +1,5 @@
+import 'package:flutter/rendering.dart' show ShaderMaskLayer;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
@@ -6,6 +8,68 @@ import 'support/seed_test_fonts.dart';
 import 'support/seed_test_host.dart';
 
 void main() {
+  group('Directional layout', () {
+    for (final direction in TextDirection.values) {
+      final rtl = direction == TextDirection.rtl;
+      Widget host(Widget child) => seedAppSized(
+        Directionality(textDirection: direction, child: child),
+        width: 320,
+      );
+
+      testWidgets('divider indent follows the axis in ${direction.name}', (
+        tester,
+      ) async {
+        const horizontal = Key('Horizontal divider');
+        const vertical = Key('Vertical divider');
+        await tester.pumpWidget(
+          host(
+            const Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SeedDivider(
+                  key: horizontal,
+                  color: Colors.red,
+                  indent: 32,
+                  endIndent: 7,
+                ),
+                SizedBox(
+                  height: 100,
+                  child: Center(
+                    child: SeedDivider.vertical(
+                      key: vertical,
+                      color: Colors.red,
+                      indent: 32,
+                      endIndent: 7,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
+        Rect line(Key key) => tester.getRect(
+          find.descendant(
+            of: find.byKey(key),
+            matching: find.byType(ColoredBox),
+          ),
+        );
+        final bounds = tester.getRect(find.byKey(horizontal));
+        final horizontalLine = line(horizontal);
+        expect(horizontalLine.width, 281);
+        expect(horizontalLine.left - bounds.left, rtl ? 7 : 32);
+        expect(bounds.right - horizontalLine.right, rtl ? 32 : 7);
+
+        final verticalBounds = tester.getRect(find.byKey(vertical));
+        final verticalLine = line(vertical);
+        expect(verticalLine.height, 61);
+        expect(verticalLine.top - verticalBounds.top, 32);
+        expect(verticalBounds.bottom - verticalLine.bottom, 7);
+      });
+    }
+  });
+
   group('layout API', () {
     setUpAll(loadSeedTestFonts);
 
@@ -100,10 +164,9 @@ void main() {
           ),
         ),
       );
-      expect(
-        tester.widget<ShaderMask>(find.byType(ShaderMask)).blendMode,
-        BlendMode.dstIn,
-      );
+      final masks = tester.layers.whereType<ShaderMaskLayer>();
+      expect(masks, hasLength(1));
+      expect(masks.single.blendMode, BlendMode.dstIn);
     });
   });
 
@@ -360,6 +423,100 @@ void main() {
   });
 
   group('scroll focus and grid lines', () {
+    testWidgets('default ScrollArea leaves child arrow keys to ancestors', (
+      tester,
+    ) async {
+      final controller = ScrollController();
+      final childFocus = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(childFocus.dispose);
+      var shortcutCalls = 0;
+      const down = LogicalKeyboardKey.arrowDown;
+
+      await tester.pumpWidget(
+        seedAppCentered(
+          CallbackShortcuts(
+            bindings: {const SingleActivator(down): () => shortcutCalls++},
+            child: SizedBox(
+              height: 100,
+              child: SeedScrollArea(
+                controller: controller,
+                child: Focus(
+                  focusNode: childFocus,
+                  autofocus: true,
+                  child: const SizedBox(height: 200),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(childFocus.hasPrimaryFocus, isTrue);
+      expect(controller.position.maxScrollExtent, greaterThan(0));
+
+      await tester.sendKeyEvent(down);
+
+      expect(controller.offset, 0);
+      expect(shortcutCalls, 1);
+    });
+
+    testWidgets('focused ScrollArea passes no-op scroll keys to ancestors', (
+      tester,
+    ) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      const up = LogicalKeyboardKey.arrowUp;
+      const down = LogicalKeyboardKey.arrowDown;
+      const pageDown = LogicalKeyboardKey.pageDown;
+      const home = LogicalKeyboardKey.home;
+      final shortcuts = <LogicalKeyboardKey>[];
+
+      await tester.pumpWidget(
+        seedAppCentered(
+          CallbackShortcuts(
+            bindings: {
+              for (final key in [up, down, pageDown, home])
+                SingleActivator(key): () => shortcuts.add(key),
+            },
+            child: SizedBox(
+              height: 100,
+              child: SeedScrollArea(
+                controller: controller,
+                showFog: false,
+                focusableWhenScrollable: true,
+                child: const SizedBox(height: 160),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyDownEvent(down);
+      expect(controller.offset, 40);
+      await tester.sendKeyRepeatEvent(down);
+      expect(controller.offset, 60);
+      expect(shortcuts, isEmpty);
+
+      await tester.sendKeyRepeatEvent(down);
+      await tester.sendKeyUpEvent(down);
+      await tester.sendKeyEvent(pageDown);
+      expect(controller.offset, 60);
+
+      await tester.sendKeyEvent(up);
+      expect(controller.offset, 20);
+      await tester.sendKeyEvent(up);
+      expect(controller.offset, 0);
+
+      await tester.sendKeyEvent(up);
+      await tester.sendKeyEvent(home);
+      expect(controller.offset, 0);
+      expect(shortcuts, [down, pageDown, up, home]);
+    });
+
     testWidgets('scroll focus responds when the viewport grows', (
       tester,
     ) async {

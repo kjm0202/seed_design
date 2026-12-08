@@ -1,7 +1,3 @@
-// Phase4 continuation: public SeedTagGroup without the Flutter example shell.
-// NEW axes not in earlier 240: width96/320/600, text scale3 and explicit
-// SeedTagItem.semanticsLabel override, including its zero-width rescue path.
-// Default observational mode GREEN; opt-in strict React-style policy RED.
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show debugPrintSynchronously;
@@ -10,9 +6,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
+// Phase4 continuation: public SeedTagGroup without the Flutter example shell.
+// NEW axes not in earlier 240: width96/320/600, text scale3 and explicit
+// SeedTagItem.semanticsLabel override, including its zero-width rescue path.
+// Default observational mode GREEN; opt-in strict React-style policy RED.
 
 const _labels = ['광고', '끌올 3시간 전', '서초4동'];
 
@@ -284,6 +284,73 @@ void main() {
     });
   });
 
+  group('separator layout', () {
+    testWidgets('separator wraps with the following multiline tag', (
+      tester,
+    ) async {
+      const label = 'Long label that wraps';
+      await tester.pumpWidget(
+        seedAppSized(
+          const SeedTagGroup(
+            separatorWidget: SizedBox(
+              width: 10,
+              height: 10,
+              key: Key('marker'),
+            ),
+            items: [
+              SeedTagItem(
+                label: 'first',
+                labelWidget: SizedBox(width: 64, height: 16),
+              ),
+              SeedTagItem(label: label),
+            ],
+          ),
+          width: 80,
+        ),
+      );
+      final marker = tester.getRect(find.byKey(const Key('marker')));
+      final next = tester.getRect(find.text(label));
+      expect(marker.center.dy, next.center.dy);
+      expect(marker.right, next.left);
+      expect(next.width, lessThanOrEqualTo(70));
+      expect(next.height, greaterThan(20));
+    });
+
+    for (final truncate in [false, true]) {
+      testWidgets(
+        'separator spacing follows the rendered string or widget (truncate=$truncate)',
+        (tester) async {
+          const items = [SeedTagItem(label: 'A'), SeedTagItem(label: 'B')];
+          Future<double> gap([String? separator, Widget? custom]) async {
+            await tester.pumpWidget(
+              seedAppSized(
+                separator == null
+                    ? SeedTagGroup(items: items, truncate: truncate)
+                    : SeedTagGroup(
+                        items: items,
+                        truncate: truncate,
+                        separator: separator,
+                        separatorWidget: custom,
+                      ),
+              ),
+            );
+            return tester.getTopLeft(find.text('B')).dx -
+                tester.getTopRight(find.text('A')).dx;
+          }
+
+          final defaultGap = await gap();
+          expect(find.text(' · '), findsOneWidget);
+          expect(defaultGap, tester.getSize(find.text(' · ')).width);
+          final slash = await gap('/');
+          expect(slash, tester.getSize(find.text('/')).width);
+          expect(await gap(' / '), greaterThan(slash));
+          expect(await gap(''), 0);
+          expect(await gap('/', const SizedBox(width: 7)), 7);
+        },
+      );
+    }
+  });
+
   group('truncation', () {
     testWidgets(
       'tag truncation remeasures resized separators and preserves fixed tags',
@@ -412,4 +479,59 @@ void main() {
       semantics.dispose();
     });
   });
+
+  group('Suffix constraints', () {
+    testWidgets('narrow custom tag suffixes share a row with a long label', (
+      tester,
+    ) async {
+      const label = 'Long neighboring tag Long neighboring tag';
+      const suffixKey = ValueKey('tag suffix');
+      const separatorKey = ValueKey('tag separator');
+
+      for (final suffixWidth in [0.0, 4.0, 12.0]) {
+        await tester.pumpWidget(
+          _tagGroupSuffixLayoutHost(
+            SizedBox(
+              width: 100,
+              child: SeedTagGroup(
+                truncate: true,
+                separatorWidget: const SizedBox(width: 6, key: separatorKey),
+                items: [
+                  SeedTagItem(
+                    label: '',
+                    suffix: SizedBox(width: suffixWidth, key: suffixKey),
+                  ),
+                  const SeedTagItem(label: label),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        expect(tester.takeException(), isNull);
+        final group = tester.getRect(find.byType(SeedTagGroup));
+        final suffix = tester.getRect(find.byKey(suffixKey));
+        final separator = tester.getRect(find.byKey(separatorKey));
+        final neighbor = tester.getRect(find.text(label));
+        expect(suffix.width, suffixWidth);
+        expect(suffix.left, group.left + 2);
+        expect(separator.left, closeTo(suffix.right, 0.01));
+        expect(neighbor.left, closeTo(separator.right, 0.01));
+        expect(neighbor.right, closeTo(group.right, 0.01));
+        expect(
+          tester.widget<Text>(find.text(label)).overflow,
+          TextOverflow.ellipsis,
+        );
+      }
+    });
+  });
 }
+
+Widget _tagGroupSuffixLayoutHost(Widget child) => MaterialApp(
+  theme: SeedThemeData.light().toThemeData(),
+  home: Scaffold(
+    body: Center(
+      child: Directionality(textDirection: TextDirection.ltr, child: child),
+    ),
+  ),
+);

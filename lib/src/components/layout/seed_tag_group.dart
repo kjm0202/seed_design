@@ -3,7 +3,6 @@ import 'package:flutter/rendering.dart';
 
 import 'dart:math' as math;
 
-import '../../foundations/dimensions/seed_dimension.dart';
 import '../../theme/seed_theme.dart';
 import '../../foundations/colors/seed_palette.dart';
 
@@ -108,7 +107,7 @@ class SeedTagGroup extends StatelessWidget {
     this.size = SeedTagGroupSize.t2,
     this.tone = SeedTagTone.neutralSubtle,
     this.bold = false,
-    this.separator = '·',
+    this.separator = ' · ',
     this.separatorWidget,
     this.truncate = false,
   });
@@ -201,15 +200,12 @@ class SeedTagGroup extends StatelessWidget {
     Widget buildSeparator() => ExcludeSemantics(
       child:
           separatorWidget ??
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: SeedDimension.x1),
-            child: Text(
-              separator,
-              style: groupBaseStyle.copyWith(
-                color: colors.isDark
-                    ? SeedPalette.gray600Dark
-                    : SeedPalette.gray600Light,
-              ),
+          Text(
+            separator,
+            style: groupBaseStyle.copyWith(
+              color: colors.isDark
+                  ? SeedPalette.gray600Dark
+                  : SeedPalette.gray600Light,
             ),
           ),
     );
@@ -217,10 +213,15 @@ class SeedTagGroup extends StatelessWidget {
       return Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          for (var i = 0; i < items.length; i++) ...[
-            if (i > 0) buildSeparator(),
-            tag(items[i]),
-          ],
+          if (items.isNotEmpty) tag(items.first),
+          for (final item in items.skip(1))
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                buildSeparator(),
+                Flexible(child: tag(item)),
+              ],
+            ),
         ],
       );
     }
@@ -327,40 +328,41 @@ class _SeedTruncatedTagsRender extends RenderBox
     // Measure the actual rendered children (including inherited text style,
     // rounded paragraph widths and custom label widgets), rather than forcing
     // TextPainter's fractional glyph width back onto a RenderParagraph.
+    final naturalConstraints = BoxConstraints(maxHeight: constraints.maxHeight);
     final widths = <double>[];
+    var naturalWidth = 0.0;
     for (var i = 0; i < children.length; i += 2) {
-      children[i].layout(
-        BoxConstraints(maxHeight: constraints.maxHeight),
-        parentUsesSize: true,
-      );
-      widths.add(children[i].size.width);
+      final child = children[i];
+      child.layout(naturalConstraints, parentUsesSize: true);
+      final width = child.size.width;
+      widths.add(width);
+      naturalWidth += width;
     }
+    final separatorConstraints = BoxConstraints(
+      maxWidth: availableWidth,
+      maxHeight: constraints.maxHeight,
+    );
     var separatorsWidth = 0.0;
     for (var i = 1; i < children.length; i += 2) {
-      children[i].layout(
-        BoxConstraints(
-          maxWidth: availableWidth,
-          maxHeight: constraints.maxHeight,
-        ),
-        parentUsesSize: true,
-      );
+      children[i].layout(separatorConstraints, parentUsesSize: true);
       separatorsWidth += children[i].size.width;
     }
-    var deficit =
-        widths.fold(0.0, (a, b) => a + b) + separatorsWidth - availableWidth;
+    var deficit = naturalWidth + separatorsWidth - availableWidth;
     for (var pass = 0; pass < widths.length && deficit > .01; pass++) {
-      final weights = [
-        for (var i = 0; i < widths.length; i++)
-          widths[i] > minimumWidths[i] ? shrinkFactors[i] * widths[i] : 0.0,
-      ];
-      final sum = weights.fold(0.0, (a, b) => a + b);
+      var sum = 0.0;
+      for (var i = 0; i < widths.length; i++) {
+        if (widths[i] > minimumWidths[i]) {
+          sum += shrinkFactors[i] * widths[i];
+        }
+      }
       if (sum <= 0) break;
       var removed = 0.0;
       for (var i = 0; i < widths.length; i++) {
-        final reduction = (deficit * weights[i] / sum).clamp(
-          0.0,
-          widths[i] - minimumWidths[i],
-        );
+        // A custom affix can be narrower than its icon token reservation.
+        final capacity = widths[i] - minimumWidths[i];
+        if (capacity <= 0) continue;
+        final weight = shrinkFactors[i] * widths[i];
+        final reduction = (deficit * weight / sum).clamp(0.0, capacity);
         widths[i] -= reduction;
         removed += reduction;
       }

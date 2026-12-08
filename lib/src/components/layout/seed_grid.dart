@@ -24,17 +24,27 @@ class SeedGrid extends MultiChildRenderObjectWidget {
 
   /// [columns] fixes the column count; [rows] can fix the row count. Omitted
   /// columns default to one for row flow, or are inferred from rows in column
-  /// flow. Both values, when supplied, must be positive.
+  /// flow. Both values, when supplied, must be positive. Mounting or updating
+  /// a grid with a nonpositive count throws [ArgumentError] with asserts off.
   final int? columns, rows;
 
   /// Auto-placement direction; [Axis.horizontal] means CSS row flow (default).
   final Axis autoFlow;
-  int get _columnCount =>
-      columns ??
-      // Row flow without columns is a single implicit column, as in CSS Grid.
-      (rows == null || autoFlow == Axis.horizontal
-          ? 1
-          : (children.length / rows!).ceil().clamp(1, 1000000));
+  int get _columnCount {
+    final columns = this.columns;
+    final rows = this.rows;
+    if (columns != null && columns <= 0) {
+      throw ArgumentError.value(columns, 'columns', 'Must be positive');
+    }
+    if (rows != null && rows <= 0) {
+      throw ArgumentError.value(rows, 'rows', 'Must be positive');
+    }
+    // Row flow without columns is a single implicit column, as in CSS Grid.
+    return columns ??
+        (rows == null || autoFlow == Axis.horizontal
+            ? 1
+            : (children.length / rows).ceil().clamp(1, 1000000));
+  }
 
   /// Default spacing in logical pixels, used on both axes unless overridden.
   final double gap;
@@ -53,12 +63,17 @@ class SeedGrid extends MultiChildRenderObjectWidget {
     Directionality.of(context),
     rows,
     autoFlow,
-  );
+  ).._hasExplicitColumns = columns != null;
   @override
   void updateRenderObject(
     BuildContext context,
     covariant RenderSeedGrid renderObject,
   ) {
+    final hasExplicitColumns = columns != null;
+    if (renderObject._hasExplicitColumns != hasExplicitColumns) {
+      renderObject._hasExplicitColumns = hasExplicitColumns;
+      renderObject.markNeedsLayout();
+    }
     renderObject.configure(
       _columnCount,
       rowGap ?? gap,
@@ -77,9 +92,11 @@ class SeedGridItem extends ParentDataWidget<SeedGridParentData> {
   /// Span value for the whole grid, as React's `colSpan="full"`.
   static const int full = -1;
 
-  /// `colSpan`, `rowSpan`, `colStart`, `colEnd`, `rowStart` and `rowEnd` follow
-  /// React and CSS, with one-based grid lines. `column`, `row`, `columnSpan` and
-  /// `rowSpan` are the zero-based Flutter equivalents.
+  /// Grid lines `colStart`, `colEnd`, `rowStart` and `rowEnd` are one-based.
+  /// Negative end lines count back from the last explicit line (`-1`).
+  /// Reversed row lines are swapped and equal row lines occupy one row.
+  /// An explicit `rowSpan: SeedGridItem.full` takes precedence over row lines.
+  /// The Flutter `column` and `row` indices are zero-based.
   const SeedGridItem({
     super.key,
     required super.child,
@@ -97,47 +114,66 @@ class SeedGridItem extends ParentDataWidget<SeedGridParentData> {
            : colStart != null
            ? colStart - 1
            : colEnd != null
-           ? colEnd - 2
+           ? (colEnd < 0 ? null : colEnd - 2)
            : column,
        row = rowSpan == full
            ? 0
            : rowStart != null
-           ? rowStart - 1
+           ? (rowEnd != null && rowEnd >= 0 && rowEnd < rowStart
+                     ? rowEnd
+                     : rowStart) -
+                 1
            : rowEnd != null
-           ? rowEnd - 2
+           ? (rowEnd < 0 ? null : rowEnd - 2)
            : row,
        columnSpan = (colSpan ?? columnSpan) == full
            ? full
-           : colStart != null && colEnd != null
+           : colStart != null && colEnd != null && colEnd >= 0
            ? colEnd - colStart
            : colStart != null || colEnd != null
            ? 1
            : colSpan ?? columnSpan ?? 1,
        rowSpan = rowSpan == full
            ? full
-           : rowStart != null && rowEnd != null
-           ? rowEnd - rowStart
+           : rowStart != null &&
+                 rowEnd != null &&
+                 rowEnd >= 0 &&
+                 rowStart != rowEnd
+           ? (rowStart < rowEnd ? rowEnd - rowStart : rowStart - rowEnd)
            : rowStart != null || rowEnd != null
            ? 1
-           : rowSpan ?? 1;
+           : rowSpan ?? 1,
+       _negativeColumnEnd =
+           (colSpan ?? columnSpan) != full && colEnd != null && colEnd < 0
+           ? colEnd
+           : null,
+       _negativeRowEnd = rowSpan != full && rowEnd != null && rowEnd < 0
+           ? rowEnd
+           : null;
 
   /// Zero-based [column] and [row] placement. Null leaves the axis to
-  /// automatic placement; the constructor translates CSS grid lines.
+  /// automatic placement unless an end line is resolved during layout.
   final int? column, row;
 
   /// Number of columns and rows occupied; [full] can indicate full span.
+  /// An axis with a negative end line has its span resolved during layout.
   final int columnSpan, rowSpan;
+  final int? _negativeColumnEnd, _negativeRowEnd;
   @override
   void applyParentData(RenderObject renderObject) {
     final data = renderObject.parentData! as SeedGridParentData;
     if (data.column != column ||
         data.row != row ||
         data.columnSpan != columnSpan ||
-        data.rowSpan != rowSpan) {
+        data.rowSpan != rowSpan ||
+        data._negativeColumnEnd != _negativeColumnEnd ||
+        data._negativeRowEnd != _negativeRowEnd) {
       data.column = column;
       data.row = row;
       data.columnSpan = columnSpan;
       data.rowSpan = rowSpan;
+      data._negativeColumnEnd = _negativeColumnEnd;
+      data._negativeRowEnd = _negativeRowEnd;
       renderObject.parent?.markNeedsLayout();
     }
   }
@@ -153,7 +189,17 @@ class SeedGridParentData extends ContainerBoxParentData<RenderBox> {
 
   /// Column and row spans; each defaults to one.
   int columnSpan = 1, rowSpan = 1;
+
+  int? _negativeColumnEnd, _negativeRowEnd;
 }
+
+typedef _SeedGridCandidate = ({
+  RenderBox child,
+  int? row,
+  int? column,
+  int rowSpan,
+  int columnSpan,
+});
 
 class _SeedPlacement {
   const _SeedPlacement(
@@ -183,6 +229,7 @@ class RenderSeedGrid extends RenderBox
     this._flow,
   );
   int _columns;
+  bool _hasExplicitColumns = true;
   int? _rows;
   Axis _flow;
   double _rowGap, _columnGap;
@@ -225,18 +272,17 @@ class RenderSeedGrid extends RenderBox
     }
   }
 
+  (int, int) _resolveNegativeEnd(int? start, int end, int trackCount) {
+    final endIndex = math.max(0, trackCount + 1 + end);
+    if (start == null) return (math.max(0, endIndex - 1), 1);
+    return (math.min(start, endIndex), math.max(1, (endIndex - start).abs()));
+  }
+
   // CSS Grid auto-placement: definite items first, then the rest in order with a
   // sparse cursor that never goes back to fill earlier holes.
   List<_SeedPlacement> _placements() {
     final occupied = <(int, int)>{};
     final placed = <_SeedPlacement>[];
-    int spanOf(SeedGridParentData data) => data.columnSpan == SeedGridItem.full
-        ? _columns
-        : data.columnSpan.clamp(1, _columns);
-    int rowSpanOf(SeedGridParentData data) =>
-        data.rowSpan == SeedGridItem.full ? (_rows ?? 1) : data.rowSpan;
-    int columnOf(SeedGridParentData data) =>
-        data.column!.clamp(0, _columns - spanOf(data));
     bool free(int row, int column, int rowSpan, int span) {
       for (var y = row; y < row + rowSpan; y++) {
         for (var x = column; x < column + span; x++) {
@@ -246,48 +292,74 @@ class RenderSeedGrid extends RenderBox
       return true;
     }
 
-    void place(RenderBox child, int row, int column) {
-      final data = child.parentData! as SeedGridParentData;
-      final span = spanOf(data);
-      for (var y = row; y < row + rowSpanOf(data); y++) {
-        for (var x = column; x < column + span; x++) {
+    void place(_SeedGridCandidate item, int row, int column) {
+      for (var y = row; y < row + item.rowSpan; y++) {
+        for (var x = column; x < column + item.columnSpan; x++) {
           occupied.add((y, x));
         }
       }
-      placed.add(_SeedPlacement(child, row, column, rowSpanOf(data), span));
+      placed.add(
+        _SeedPlacement(item.child, row, column, item.rowSpan, item.columnSpan),
+      );
     }
 
-    final locked = <RenderBox>[], automatic = <RenderBox>[];
+    final locked = <_SeedGridCandidate>[], automatic = <_SeedGridCandidate>[];
     final columnFlow = _flow == Axis.vertical && _rows != null;
     for (var child = firstChild; child != null; child = childAfter(child)) {
       final data = child.parentData! as SeedGridParentData;
-      if (data.row != null && data.column != null) {
-        place(child, math.max(0, data.row!), columnOf(data));
-      } else if (columnFlow ? data.column != null : data.row != null) {
-        locked.add(child);
+      var column = data.column, row = data.row;
+      var columnSpan = data.columnSpan == SeedGridItem.full
+          ? _columns
+          : data.columnSpan;
+      var rowSpan = data.rowSpan == SeedGridItem.full
+          ? (_rows ?? 1)
+          : data.rowSpan;
+      if (data._negativeColumnEnd case final int end) {
+        (column, columnSpan) = _resolveNegativeEnd(
+          column,
+          end,
+          _hasExplicitColumns ? _columns : 0,
+        );
+      }
+      if (data._negativeRowEnd case final int end) {
+        (row, rowSpan) = _resolveNegativeEnd(row, end, _rows ?? 0);
+      }
+      columnSpan = columnSpan.clamp(1, _columns);
+      column = column?.clamp(0, _columns - columnSpan);
+      row = row == null ? null : math.max(0, row);
+      final item = (
+        child: child,
+        row: row,
+        column: column,
+        rowSpan: rowSpan,
+        columnSpan: columnSpan,
+      );
+      if (row != null && column != null) {
+        place(item, row, column);
+      } else if (columnFlow ? column != null : row != null) {
+        locked.add(item);
       } else {
-        automatic.add(child);
+        automatic.add(item);
       }
     }
 
     // Items locked to the flow's major line keep a separate cursor per line.
     final lineCursors = <int, int>{};
-    for (final child in locked) {
-      final data = child.parentData! as SeedGridParentData;
-      final span = spanOf(data);
+    for (final item in locked) {
+      final span = item.columnSpan;
       if (columnFlow) {
-        final column = columnOf(data);
+        final column = item.column!;
         var row = lineCursors[column] ?? 0;
-        while (!free(row, column, rowSpanOf(data), span)) {
+        while (!free(row, column, item.rowSpan, span)) {
           row++;
         }
-        place(child, row, column);
-        lineCursors[column] = row + rowSpanOf(data);
+        place(item, row, column);
+        lineCursors[column] = row + item.rowSpan;
       } else {
-        var row = math.max(0, data.row!);
+        var row = item.row!;
         var column = lineCursors[row] ?? 0;
         while (column + span > _columns ||
-            !free(row, column, rowSpanOf(data), span)) {
+            !free(row, column, item.rowSpan, span)) {
           if (column + span >= _columns) {
             row++;
             column = lineCursors[row] ?? 0;
@@ -295,7 +367,7 @@ class RenderSeedGrid extends RenderBox
             column++;
           }
         }
-        place(child, row, column);
+        place(item, row, column);
         lineCursors[row] = column + span;
       }
     }
@@ -303,21 +375,20 @@ class RenderSeedGrid extends RenderBox
     var cursorRow = 0, cursorColumn = 0;
     // Column flow continues in implicit rows once the fixed columns are full.
     var implicitRows = false;
-    for (final child in automatic) {
-      final data = child.parentData! as SeedGridParentData;
-      final span = spanOf(data);
-      if (columnFlow && !implicitRows && data.row != null) {
+    for (final item in automatic) {
+      final span = item.columnSpan;
+      if (columnFlow && !implicitRows && item.row != null) {
         // CSS column flow with a definite row: the cursor moves to that row,
         // advancing a column if the row is above the cursor.
-        final row = math.max(0, data.row!);
+        final row = item.row!;
         if (row < cursorRow) cursorColumn++;
         while (cursorColumn + span <= _columns &&
-            !free(row, cursorColumn, rowSpanOf(data), span)) {
+            !free(row, cursorColumn, item.rowSpan, span)) {
           cursorColumn++;
         }
         if (cursorColumn + span <= _columns) {
-          place(child, row, cursorColumn);
-          cursorRow = row + rowSpanOf(data);
+          place(item, row, cursorColumn);
+          cursorRow = row + item.rowSpan;
           continue;
         }
         implicitRows = true;
@@ -326,7 +397,7 @@ class RenderSeedGrid extends RenderBox
       }
       if (columnFlow && !implicitRows) {
         while (!implicitRows) {
-          if (cursorRow + rowSpanOf(data) > _rows!) {
+          if (cursorRow + item.rowSpan > _rows!) {
             cursorRow = 0;
             cursorColumn++;
           }
@@ -334,30 +405,30 @@ class RenderSeedGrid extends RenderBox
             implicitRows = true;
             cursorRow = _rows!;
             cursorColumn = 0;
-          } else if (free(cursorRow, cursorColumn, rowSpanOf(data), span)) {
+          } else if (free(cursorRow, cursorColumn, item.rowSpan, span)) {
             break;
           } else {
             cursorRow++;
           }
         }
         if (!implicitRows) {
-          place(child, cursorRow, cursorColumn);
-          cursorRow += rowSpanOf(data);
+          place(item, cursorRow, cursorColumn);
+          cursorRow += item.rowSpan;
           continue;
         }
       }
-      if (data.column != null) {
+      if (item.column != null) {
         // Row flow with a definite column: the cursor moves to that column,
         // advancing a row if the column is behind the cursor.
-        final column = columnOf(data);
+        final column = item.column!;
         if (column < cursorColumn) cursorRow++;
         cursorColumn = column;
-        while (!free(cursorRow, cursorColumn, rowSpanOf(data), span)) {
+        while (!free(cursorRow, cursorColumn, item.rowSpan, span)) {
           cursorRow++;
         }
       } else {
         while (cursorColumn + span > _columns ||
-            !free(cursorRow, cursorColumn, rowSpanOf(data), span)) {
+            !free(cursorRow, cursorColumn, item.rowSpan, span)) {
           if (cursorColumn + span >= _columns) {
             cursorRow++;
             cursorColumn = 0;
@@ -366,7 +437,7 @@ class RenderSeedGrid extends RenderBox
           }
         }
       }
-      place(child, cursorRow, cursorColumn);
+      place(item, cursorRow, cursorColumn);
       cursorColumn += span;
     }
     return placed;
@@ -395,6 +466,14 @@ class RenderSeedGrid extends RenderBox
     final heights = List<double>.filled(rows, 0);
     double itemWidth(_SeedPlacement item) =>
         cellWidth * item.columnSpan + _columnGap * (item.columnSpan - 1);
+    double itemHeight(_SeedPlacement item) {
+      var height = 0.0;
+      for (var row = item.row; row < item.row + item.rowSpan; row++) {
+        height += heights[row];
+      }
+      return height + _rowGap * (item.rowSpan - 1);
+    }
+
     for (final item in placed) {
       final childConstraints = BoxConstraints.tightFor(width: itemWidth(item));
       final Size childSize;
@@ -404,11 +483,7 @@ class RenderSeedGrid extends RenderBox
         item.child.layout(childConstraints, parentUsesSize: true);
         childSize = item.child.size;
       }
-      final current =
-          heights
-              .sublist(item.row, item.row + item.rowSpan)
-              .fold(0.0, (a, b) => a + b) +
-          _rowGap * (item.rowSpan - 1);
+      final current = itemHeight(item);
       final deficit = math.max(0.0, childSize.height - current) / item.rowSpan;
       for (var row = item.row; row < item.row + item.rowSpan; row++) {
         heights[row] += deficit;
@@ -427,20 +502,19 @@ class RenderSeedGrid extends RenderBox
         heights[row] += extra;
       }
     }
-    if (!dry) {
+    if (!dry && placed.isNotEmpty) {
+      // Share the sum of preceding track heights across all items in a row.
+      final rowOffsets = List<double>.filled(rows, 0);
+      for (var row = 1; row < rows; row++) {
+        rowOffsets[row] = rowOffsets[row - 1] + heights[row - 1];
+      }
       for (final item in placed) {
         final w = itemWidth(item);
-        final h =
-            heights
-                .sublist(item.row, item.row + item.rowSpan)
-                .fold(0.0, (a, b) => a + b) +
-            _rowGap * (item.rowSpan - 1);
+        final h = itemHeight(item);
         item.child.layout(BoxConstraints.tight(Size(w, h)));
         final data = item.child.parentData! as SeedGridParentData;
         final x = item.column * (cellWidth + _columnGap);
-        final y =
-            heights.take(item.row).fold(0.0, (a, b) => a + b) +
-            item.row * _rowGap;
+        final y = rowOffsets[item.row] + item.row * _rowGap;
         data.offset = Offset(
           _direction == TextDirection.rtl ? width - x - w : x,
           y,
