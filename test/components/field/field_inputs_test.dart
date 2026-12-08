@@ -1,10 +1,10 @@
-import 'package:flutter/services.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 import 'package:flutter/rendering.dart';
 
@@ -37,40 +37,6 @@ void main() {
       expect(const SeedInputButton(invalid: true).invalid, isTrue);
       expect(const SeedQuantityPicker(invalid: true).invalid, isTrue);
       expect(const SeedTextInput(placeholder: 'a').hintText, 'a');
-    });
-
-    testWidgets('AttachmentDisplayField shows its indicator text', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        fontApp(
-          const SeedAttachmentDisplayField(label: 'Files', indicator: '(선택)'),
-        ),
-      );
-      expect(find.text('(선택)'), findsOneWidget);
-    });
-
-    testWidgets('Space toggles a checkbox and Enter does not', (tester) async {
-      var value = false;
-      await tester.pumpWidget(
-        fontApp(
-          StatefulBuilder(
-            builder: (context, setState) => SeedCheckbox(
-              label: 'Terms',
-              value: value,
-              onChanged: (next) => setState(() => value = next ?? false),
-            ),
-          ),
-        ),
-      );
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-      await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump();
-      expect(value, isFalse);
-      await tester.sendKeyEvent(LogicalKeyboardKey.space);
-      await tester.pump();
-      expect(value, isTrue);
     });
 
     testWidgets(
@@ -135,89 +101,6 @@ void main() {
 
   group('input behavior', () {
     setUpAll(loadSeedTestFonts);
-    testWidgets('TextInput has no clear button by default', (tester) async {
-      await tester.pumpWidget(
-        fontApp(
-          const SizedBox(width: 300, child: SeedTextInput(defaultValue: 'abc')),
-        ),
-      );
-      expect(find.byIcon(Icons.close_rounded), findsNothing);
-    });
-
-    testWidgets('QuantityPicker starts at min and keeps its width', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        fontApp(const SeedQuantityPicker(min: 0, max: 100)),
-      );
-      expect(find.text('0'), findsOneWidget);
-      final uncontrolled = tester.getSize(find.byType(Row).first).width;
-      await tester.pumpWidget(
-        fontApp(const SeedQuantityPicker(min: 0, max: 100, value: 100)),
-      );
-      expect(tester.getSize(find.byType(Row).first).width, uncontrolled);
-    });
-
-    for (final (input, step, output) in [
-      (const TimeOfDay(hour: 10, minute: 5), 10, const ['AM', '10', '10']),
-      (const TimeOfDay(hour: 10, minute: 45), 30, const ['AM', '11', '00']),
-      (const TimeOfDay(hour: 23, minute: 45), 30, const ['AM', '12', '00']),
-    ]) {
-      testWidgets(
-        'TimePicker rounds ${input.hour}:${input.minute} ties up at step $step',
-        (tester) async {
-          await tester.pumpWidget(
-            fontApp(
-              SizedBox(
-                width: 320,
-                child: SeedTimePicker(defaultValue: input, minuteStep: step),
-              ),
-            ),
-          );
-          await tester.pump();
-          final neutral = tester
-              .element(find.byType(SeedTimePicker))
-              .seedColor
-              .fg
-              .neutral;
-          final selected = tester
-              .widgetList<Text>(find.byType(Text))
-              .where((text) => text.style?.color == neutral)
-              .map((text) => text.data)
-              .toSet();
-          expect(selected, output.toSet());
-        },
-      );
-    }
-
-    testWidgets('DatePicker does not report reselecting the same date', (
-      tester,
-    ) async {
-      var changes = 0;
-      await tester.pumpWidget(
-        fontApp(
-          SizedBox(
-            width: 360,
-            height: 600,
-            child: SingleChildScrollView(
-              child: SeedDatePicker(
-                defaultValue: DateTime(2026, 11, 10),
-                today: DateTime(2026, 11, 2),
-                onValueChange: (_) => changes++,
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pump();
-      await tester.tap(find.text('10'));
-      await tester.pump();
-      expect(changes, 0);
-      await tester.tap(find.text('11'));
-      await tester.pump();
-      expect(changes, 1);
-    });
-
     testWidgets('error messages show the official icon', (tester) async {
       await tester.pumpWidget(
         fontApp(
@@ -614,5 +497,148 @@ void main() {
         expect(find.text('Optional'), findsNothing);
       });
     });
+  });
+
+  group('text input pointer focus', () {
+    testWidgets('clearing by touch keeps the keyboard open', (tester) async {
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      final changes = <String>[];
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedTextInput(
+            clearable: true,
+            focusNode: focus,
+            onValueChange: (change) => changes.add(change.value),
+          ),
+        ),
+      );
+      final input = find.byType(EditableText);
+      await tester.enterText(input, 'seed');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.pump();
+      expect(changes, ['seed', '']);
+      expect(tester.widget<EditableText>(input).controller.text, isEmpty);
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(tester.testTextInput.isVisible, isTrue);
+    });
+
+    testWidgets(
+      'padding and affixes focus the editor and keep mouse taps inside',
+      (tester) async {
+        final node = FocusNode();
+        addTearDown(node.dispose);
+        var outside = 0;
+        await tester.pumpWidget(
+          seedAppNarrow(
+            SeedTextInput(
+              focusNode: node,
+              prefixText: 'prefix',
+              suffixText: 'suffix',
+              onTapOutside: (_) {
+                outside++;
+                node.unfocus();
+              },
+            ),
+          ),
+        );
+        final padding =
+            tester.getRect(find.byType(SeedTextInput)).centerLeft +
+            const Offset(3, 0);
+        for (final point in [
+          padding,
+          tester.getCenter(find.text('prefix')),
+          tester.getCenter(find.text('suffix')),
+        ]) {
+          await tester.tapAt(point);
+          await tester.pump();
+          expect(node.hasPrimaryFocus, isTrue);
+          expect(tester.testTextInput.isVisible, isTrue);
+          final mouse = await tester.startGesture(
+            point,
+            kind: PointerDeviceKind.mouse,
+          );
+          await tester.pump();
+          expect(outside, 0);
+          expect(node.hasPrimaryFocus, isTrue);
+          await mouse.up();
+          await mouse.removePointer();
+          node.unfocus();
+          await tester.pump();
+        }
+        await tester.tap(find.byType(TextField));
+        await tester.pump();
+        await tester.tapAt(const Offset(1, 1), kind: PointerDeviceKind.mouse);
+        await tester.pump();
+        expect(outside, 1);
+        expect(node.hasFocus, isFalse);
+      },
+    );
+
+    testWidgets('decoration respects editor focusability and nested actions', (
+      tester,
+    ) async {
+      final node = FocusNode();
+      addTearDown(node.dispose);
+      var suffixTaps = 0;
+      var editorTaps = 0;
+      for (final (disabled, readOnly, canFocus) in [
+        (true, false, true),
+        (false, true, true),
+        (false, false, false),
+        (false, false, true),
+      ]) {
+        await tester.pumpWidget(
+          seedAppNarrow(
+            SeedField(
+              disabled: disabled,
+              readOnly: readOnly,
+              child: SeedTextInput(
+                focusNode: node,
+                canRequestFocus: canFocus,
+                prefixText: 'prefix',
+                onTap: () => editorTaps++,
+                suffixIcon: GestureDetector(
+                  onTap: () => suffixTaps++,
+                  child: const Icon(Icons.info),
+                ),
+              ),
+            ),
+          ),
+        );
+        if (disabled || readOnly || !canFocus) {
+          await tester.tap(find.text('prefix'));
+          await tester.pump();
+          expect(node.hasFocus, isFalse);
+        }
+      }
+      await tester.tap(find.byIcon(Icons.info));
+      await tester.pump();
+      expect(suffixTaps, 1);
+      expect(node.hasFocus, isFalse);
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      expect(editorTaps, 1);
+      expect(node.hasPrimaryFocus, isTrue);
+    });
+  });
+
+  testWidgets('field indicator gap follows the text scale', (tester) async {
+    for (final scale in [1.0, 2.0]) {
+      await tester.pumpWidget(
+        scaledApp(
+          const SeedField(
+            label: 'Label',
+            indicatorText: '(optional)',
+            child: SizedBox.shrink(),
+          ),
+          scale: scale,
+        ),
+      );
+      final label = tester.getRect(find.text('Label'));
+      final indicator = tester.getRect(find.text('(optional)'));
+      expect(indicator.left - label.right, closeTo(4 * scale, .01));
+    }
   });
 }

@@ -395,7 +395,8 @@ void main() {
           tester.widget<ListWheelScrollView>(wheel).controller!
               as FixedExtentScrollController;
       expect(controller.selectedItem, 1);
-      await tester.tap(wheel);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pumpAndSettle();
       expect(values, ['c']);
@@ -463,7 +464,8 @@ void main() {
       ),
     );
     final wheel = find.byType(ListWheelScrollView);
-    await tester.tap(wheel);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
     for (var i = 0; i < 2; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pumpAndSettle();

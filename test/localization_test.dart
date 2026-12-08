@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart' show Intl;
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
@@ -12,6 +13,14 @@ Widget _localizedHost(Widget child, Locale locale) => MaterialApp(
   localizationsDelegates: GlobalMaterialLocalizations.delegates,
   home: Scaffold(body: child),
 );
+
+Widget _localizedCenteredHost(Widget child, {required Locale locale}) =>
+    MaterialApp(
+      locale: locale,
+      supportedLocales: [locale],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      home: Scaffold(body: Center(child: child)),
+    );
 
 void main() {
   for (final locale in [const Locale('en'), const Locale('ko')]) {
@@ -91,6 +100,73 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(columnLabels(), ['Hour', 'Minute', 'AM/PM']);
+  });
+
+  testWidgets('locale controls the TimePicker day period position', (
+    tester,
+  ) async {
+    const before = ['period', 'hour', 'minute'];
+    const after = ['hour', 'minute', 'period'];
+    for (final (locale, expected) in [
+      (const Locale('hu'), before),
+      (const Locale('tr'), before),
+      (const Locale('my'), before),
+      (const Locale('si'), before),
+      (const Locale('as'), before),
+      (const Locale('ja'), before),
+      (const Locale('ko'), before),
+      (const Locale('zh', 'TW'), before),
+      (const Locale('en'), after),
+      (const Locale('en', 'GB'), after),
+      (const Locale('fr'), after),
+      (const Locale('am'), after),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en', 'US'),
+          supportedLocales: const [Locale('en', 'US')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: SeedThemeData.light().toThemeData(),
+          themeAnimationDuration: Duration.zero,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: TextScaler.noScaling),
+                child: Center(
+                  child: SeedTimePicker(
+                    locale: locale,
+                    value: const TimeOfDay(hour: 13, minute: 5),
+                    hourSemanticsLabel: 'hour',
+                    minuteSemanticsLabel: 'minute',
+                    periodSemanticsLabel: 'period',
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final positions = <String, double>{
+        for (final label in expected)
+          label: tester
+              .getCenter(
+                find.byWidgetPredicate(
+                  (widget) =>
+                      widget is Semantics && widget.properties.label == label,
+                ),
+              )
+              .dx,
+      };
+      final paintedOrder = positions.keys.toList()
+        ..sort((a, b) => positions[a]!.compareTo(positions[b]!));
+      expect(paintedOrder, expected, reason: '$locale');
+      final columns = tester
+          .widget<SeedWheelPicker>(find.byType(SeedWheelPicker))
+          .columns;
+      expect(columns.map((column) => column.semanticsLabel), expected);
+    }
   });
 
   testWidgets('pickers fall back to English for an unsupported locale', (
@@ -206,6 +282,140 @@ void main() {
     expect(value('Chat'), '1 new message');
     expect(value('Inbox'), '2 new messages');
   });
+
+  testWidgets(
+    'Bengali digit shapes reach counts, capped badges and spoken values',
+    (tester) async {
+      await tester.pumpWidget(
+        _localizedCenteredHost(
+          SeedLocalizations(
+            labels: const {
+              SeedLabel.unreadNotifications: '{count}টি অপঠিত বার্তা',
+            },
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SeedReactionButton(label: 'পছন্দ', count: 12),
+                const SeedNotificationBadge(count: 12),
+                const SeedNotificationBadge(count: 120),
+                const SeedNotificationBadge(count: 120, label: '12'),
+                SeedBottomNavigation(
+                  currentIndex: 0,
+                  onTap: (_) {},
+                  items: const [
+                    SeedBottomNavigationItem(
+                      icon: Icon(Icons.inbox),
+                      label: 'Inbox',
+                      notificationCount: 120,
+                    ),
+                    SeedBottomNavigationItem(
+                      icon: Icon(Icons.home),
+                      label: 'Home',
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          locale: const Locale('bn'),
+        ),
+      );
+
+      expect(find.text('১২'), findsNWidgets(2));
+      expect(find.text('৯৯+'), findsNWidgets(2));
+      expect(find.text('12'), findsOneWidget);
+      expect(find.bySemanticsLabel('১২'), findsOneWidget);
+      expect(tester.getSemantics(find.bySemanticsLabel('পছন্দ')).value, '১২');
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Inbox')).value,
+        '১২০টি অপঠিত বার্তা',
+      );
+    },
+  );
+
+  testWidgets(
+    'a scoped Russian plural formatter survives nesting and a dialog',
+    (tester) async {
+      String russian(BuildContext context, int count, String formattedCount) =>
+          Intl.plural(
+            count,
+            locale: Localizations.localeOf(context).toString(),
+            one: '$formattedCount уведомление',
+            few: '$formattedCount уведомления',
+            many: '$formattedCount уведомлений',
+            other: '$formattedCount уведомления',
+          );
+
+      SeedBottomNavigation navigation(String name) => SeedBottomNavigation(
+        currentIndex: 0,
+        onTap: (_) {},
+        items: [
+          for (final count in [1, 2, 5, 21])
+            SeedBottomNavigationItem(
+              icon: const Icon(Icons.inbox),
+              label: '$name $count',
+              notificationCount: count,
+            ),
+          SeedBottomNavigationItem(
+            icon: const Icon(Icons.home),
+            label: '$name override',
+            notificationCount: 5,
+            notificationSemanticsLabel: 'Важно',
+          ),
+        ],
+      );
+
+      Future<void> show({bool overrideInner = false}) => tester.pumpWidget(
+        _localizedCenteredHost(
+          SeedLocalizations(
+            labels: const {SeedLabel.unreadNotifications: 'Fallback {count}'},
+            unreadNotificationsFormatter: russian,
+            child: SeedLocalizations(
+              labels: const {},
+              unreadNotificationsFormatter: overrideInner
+                  ? (_, _, formattedCount) => 'Новое: $formattedCount'
+                  : null,
+              child: Builder(
+                builder: (context) => Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    navigation('Inbox'),
+                    TextButton(
+                      onPressed: () => showDialog<void>(
+                        context: context,
+                        builder: (_) => Dialog(child: navigation('Dialog')),
+                      ),
+                      child: const Text('Open'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          locale: const Locale('ru'),
+        ),
+      );
+
+      String value(String label) =>
+          tester.getSemantics(find.bySemanticsLabel(label)).value;
+      await show();
+      expect(value('Inbox 1'), '1 уведомление');
+      expect(value('Inbox 2'), '2 уведомления');
+      expect(value('Inbox 5'), '5 уведомлений');
+      expect(value('Inbox 21'), '21 уведомление');
+      expect(value('Inbox override'), 'Важно');
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(value('Dialog 5'), '5 уведомлений');
+      Navigator.of(tester.element(find.byType(Dialog))).pop();
+      await tester.pumpAndSettle();
+
+      await show(overrideInner: true);
+      expect(value('Inbox 5'), 'Новое: 5');
+      expect(value('Inbox override'), 'Важно');
+    },
+  );
 
   testWidgets('nested label overrides survive in place and in a dialog', (
     tester,
