@@ -600,10 +600,9 @@ void main() {
             await tester.tap(find.widgetWithText(SeedButton, '닫기').last);
           }
           await tester.pumpAndSettle();
-          // React Alert Dialog footer closes its controlled overlay with
-          // setOpen(false) only; unlike backdrop/BottomSheet dismissal it does
-          // not call popStep and therefore retains ?alert-dialog=open.
-          if (overlay == 'SeedAlertDialog') {
+          // The AlertDialog and BottomSheet footer actions call setOpen(false)
+          // and preserve their URL. A MenuSheet backdrop dismisses its Step.
+          if (overlay != 'SeedMenuSheet') {
             expect(
               Uri.parse(updates.last['uri'] as String).queryParameters[key],
               'open',
@@ -674,16 +673,11 @@ void main() {
           }
           await tester.pumpAndSettle();
           expect(Uri.parse(updates.last['uri'] as String).path, route);
-          if (overlay == 'SeedAlertDialog' || overlay == 'SeedMenuSheet') {
-            // Menu Sheet's "수정" action and Alert footer both invoke React
-            // setOpen(false) without emitting onOpenChange(false)/popStep.
-            expect(
-              Uri.parse(updates.last['uri'] as String).queryParameters[key],
-              'open',
-            );
-          } else {
-            expect(Uri.parse(updates.last['uri'] as String).query, isEmpty);
-          }
+          // The explicit actions call setOpen(false) and keep the Step URL.
+          expect(
+            Uri.parse(updates.last['uri'] as String).queryParameters[key],
+            'open',
+          );
           expect(tester.takeException(), isNull);
         });
 
@@ -737,16 +731,11 @@ void main() {
             expect(find.byType(SeedBottomSheet), findsNothing);
             expect(find.byType(SeedMenuSheet), findsNothing);
             expect(Uri.parse(updates.last['uri'] as String).path, route);
-            if (overlay == 'SeedAlertDialog' || overlay == 'SeedMenuSheet') {
-              // React Push closes either controlled overlay locally, but does not
-              // call popStep on its previous Activity's query.
-              expect(
-                Uri.parse(updates.last['uri'] as String).queryParameters[key],
-                'open',
-              );
-            } else {
-              expect(Uri.parse(updates.last['uri'] as String).query, isEmpty);
-            }
+            // React Push closes the overlay and leaves the source Step in place.
+            expect(
+              Uri.parse(updates.last['uri'] as String).queryParameters[key],
+              'open',
+            );
             expect(tester.takeException(), isNull);
           },
         );

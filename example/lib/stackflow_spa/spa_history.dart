@@ -189,8 +189,7 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
   final ValueNotifier<int> _stepRevision = ValueNotifier<int>(0);
   late final _HistoryObserver _observer;
   SpaHistory _initial = const SpaHistory([RouteSettings(name: '/')]);
-  Route<dynamic>? _stepRoute;
-  Map<String, String>? _stepValues;
+  final Map<Route<dynamic>, Map<String, String>> _stepValues = {};
   // Only a Step explicitly pushed since this SPA started is known to have a
   // previous base entry in *this browser tab's* history. Never navigate off-
   // app merely because a direct URL initially contains ?key=open.
@@ -278,7 +277,7 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
     _localActivityStacks[id] = _activityStackSignature(
       _observer.routes
           .where((candidate) => candidate.settings.name != null)
-          .map((candidate) => candidate.settings),
+          .map(_settingsWithSteps),
     );
     // Flutter's default Router report *replaces* browser history when the
     // pathname is unchanged. An actual same-Activity PUSH must append a new
@@ -301,9 +300,8 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
         identical(_lastPublishedRoute, route) &&
         route.settings.name != null &&
         previous?.settings.name != null &&
-        !(identical(_stepRoute, route) &&
-            _stepValues != null &&
-            _stepValues!.isNotEmpty);
+        (_stepValues[route]?.isEmpty ?? true);
+    _stepValues.remove(route);
     _locallyPushedSteps.remove(route);
     if (canBrowserBack) {
       // A session-local, foreground Activity PUSH has a proven predecessor.
@@ -337,11 +335,23 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
     return null;
   }
 
-  Map<String, String> _valuesFor(Route<dynamic> route) {
-    if (identical(_stepRoute, route) && _stepValues != null) {
-      return _stepValues!;
-    }
-    return Uri.tryParse(route.settings.name ?? '/')?.queryParameters ?? {};
+  /// Unnamed overlays belong to the named Activity beneath them.
+  bool isActiveActivity(BuildContext context) =>
+      identical(ModalRoute.of(context), _activeNamedRoute);
+
+  Map<String, String> _valuesFor(Route<dynamic> route) =>
+      _stepValues[route] ??
+      Uri.tryParse(route.settings.name ?? '/')?.queryParameters ??
+      {};
+
+  RouteSettings _settingsWithSteps(Route<dynamic> route) {
+    final settings = route.settings;
+    final values = _stepValues[route];
+    if (values == null) return settings;
+    return RouteSettings(
+      name: _stepRouteName(settings.name!, values),
+      arguments: settings.arguments,
+    );
   }
 
   bool isStepOpen(String key) {
@@ -376,8 +386,7 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
     if (mapEquals(next, _valuesFor(route))) return;
     final slot = _localStepSlot(key);
     if (slot != null) _knownLocallyPushedStepSlots.add(slot);
-    _stepRoute = route;
-    _stepValues = next;
+    _stepValues[route] = next;
     _locallyPushedSteps.add(route);
     _stepRevision.value++;
     _changed();
@@ -397,8 +406,7 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
     // predecessor exists; replacing the current URL is safer than leaving
     // the SPA. This is a documented deviation from the React browser plugin.
     final next = {..._valuesFor(route)}..remove(key);
-    _stepRoute = route;
-    _stepValues = next;
+    _stepValues[route] = next;
     _stepRevision.value++;
     _changed(replace: true);
   }
@@ -409,18 +417,8 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
         .where((route) => route.settings.name != null)
         .toList();
     _activityStateIds.removeWhere((route, _) => !routes.contains(route));
-    final activities = [
-      for (final route in routes)
-        if (identical(route, routes.last) &&
-            identical(route, _stepRoute) &&
-            _stepValues != null)
-          RouteSettings(
-            name: _stepRouteName(route.settings.name!, _stepValues!),
-            arguments: route.settings.arguments,
-          )
-        else
-          route.settings,
-    ];
+    _stepValues.removeWhere((route, _) => !routes.contains(route));
+    final activities = routes.map(_settingsWithSteps).toList();
     return activities.isEmpty
         ? _initial
         : SpaHistory(
@@ -474,6 +472,7 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
     if (configuration.fromExternalUrl) {
       _locallyClosedStepSlots.clear();
       _knownLocallyPushedStepSlots.clear();
+      _stepValues.clear();
       _activityStateIds.clear();
       _knownActivityStateStacks.clear();
       // React's full-document /form/ → / → /form/ address navigation
@@ -488,21 +487,11 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
     // direct URLs and foreign or altered browser states remain untrusted.
     // Steps follow their own rule until the restored Activity loses its Step.
     final restoredActivity = configuration.activities.last;
-    final restoredPath = _normalizedActivityPath(
-      Uri.tryParse(restoredActivity.name ?? '/'),
-    );
     final restoredHasStep =
         Uri.tryParse(restoredActivity.name ?? '/')
             ?.queryParameters
             .isNotEmpty ==
         true;
-    _locallyPushedSteps.removeWhere(
-      (route) =>
-          configuration.fromExternalUrl ||
-          !restoredHasStep ||
-          _normalizedActivityPath(Uri.tryParse(route.settings.name ?? '/')) !=
-              restoredPath,
-    );
     _sameUriActivityPushPending = false;
     _lastPublishedRoute = null;
     final named = _observer.routes
@@ -535,10 +524,7 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
           jsonEncode(before.arguments) == jsonEncode(after.arguments);
       final beforeUri = Uri.tryParse(before.name ?? '/');
       final afterUri = Uri.tryParse(after.name ?? '/');
-      final effectiveName =
-          identical(named[common], _stepRoute) && _stepValues != null
-          ? _stepRouteName(before.name!, _stepValues!)
-          : before.name;
+      final effectiveName = _settingsWithSteps(named[common]).name;
       if (sameArgs &&
           _normalizedActivityPath(beforeUri) ==
               _normalizedActivityPath(afterUri) &&
@@ -546,15 +532,22 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
           effectiveName != after.name) {
         // A changed query with the same Activity/params is a Step transition.
         // Keep its StatefulWidget alive across browser Back and Forward.
-        _stepRoute = named[common];
-        _stepValues = Map<String, String>.of(afterUri!.queryParameters);
+        _stepValues[named[common]] = Map<String, String>.of(
+          afterUri!.queryParameters,
+        );
         stepChanged = true;
-      } else if (before.name != after.name || !sameArgs) {
+      } else if (effectiveName != after.name || !sameArgs) {
         break;
       }
       common++;
     }
     final retained = named.take(common).toSet();
+    _locallyPushedSteps.removeWhere(
+      (route) =>
+          configuration.fromExternalUrl ||
+          !retained.contains(route) ||
+          _valuesFor(route).isEmpty,
+    );
     _locallyPushedActivities.removeWhere(
       (route) => configuration.fromExternalUrl || !retained.contains(route),
     );
@@ -622,9 +615,12 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
       final modalRoutes = <Route<dynamic>>[];
       for (final route in removed) {
         _locallyPushedSteps.remove(route);
+        _stepValues.remove(route);
         if (route.settings.name == null) {
           modalRoutes.add(route);
-        } else if (animateTop && identical(route, removed.last)) {
+        } else if (animateTop &&
+            identical(route, removed.last) &&
+            route.isCurrent) {
           navigator.pop();
         } else {
           navigator.removeRoute(route);
@@ -704,6 +700,7 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
   @override
   void dispose() {
     _disposed = true;
+    _stepValues.clear();
     _locallyPushedSteps.clear();
     _knownLocallyPushedStepSlots.clear();
     _locallyClosedStepSlots.clear();

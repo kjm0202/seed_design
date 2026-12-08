@@ -93,7 +93,66 @@ Future<void> browserVisit(
   await tester.pumpAndSettle();
 }
 
+Future<NavigatorState> _startAtRoute(
+  WidgetTester tester,
+  String path, {
+  String? userAgent,
+}) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(840, 660);
+  tester.platformDispatcher.defaultRouteNameTestValue = path;
+  addTearDown(tester.view.reset);
+  addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
+  await tester.pumpWidget(
+    StackflowSpaApp(debugBrowserUserAgentOverride: userAgent),
+  );
+  await tester.pumpAndSettle();
+  return tester.state<NavigatorState>(find.byType(Navigator));
+}
+
 void main() {
+  testWidgets('browser history restores different single-root Activities', (
+    tester,
+  ) async {
+    tester.platformDispatcher.defaultRouteNameTestValue = '/accordion';
+    addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
+    final browser = await _start(tester, 390);
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    final accordionIndex = browser.cursor;
+    final accordionEntry = browser.entries[accordionIndex];
+    final accordionState = accordionEntry['state'] as Map;
+    expect(accordionEntry['uri'], '/accordion');
+    expect(accordionState['seedActivities'], hasLength(1));
+    expect(accordionState['seedActivityStateIds'], [isA<int>()]);
+    expect(find.text('Accordion'), findsOneWidget);
+    expect(navigator.canPop(), isFalse);
+
+    // An address visit has no SPA metadata and replaces the Activity root.
+    final tabsIndex = accordionIndex + 1;
+    browser.entries.add({'uri': '/animated-tabs', 'state': null});
+    await browser.visit(tester, tabsIndex);
+    final tabsEntry = browser.entries[tabsIndex];
+    final tabsState = tabsEntry['state'] as Map;
+    expect(find.text('Animated Tabs'), findsOneWidget);
+    expect(navigator.canPop(), isFalse);
+    expect(tabsState['seedSessionId'], accordionState['seedSessionId']);
+    expect(tabsState['seedActivities'], hasLength(1));
+    expect(tabsState['seedActivityStateIds'], [isA<int>()]);
+
+    await browser.visit(tester, accordionIndex);
+    expect(find.text('Accordion'), findsOneWidget);
+    expect(browser.entries[browser.cursor]['uri'], '/accordion');
+    expect(navigator.canPop(), isFalse);
+
+    await browser.visit(tester, tabsIndex);
+    expect(find.text('Animated Tabs'), findsOneWidget);
+    expect(browser.entries[browser.cursor]['uri'], '/animated-tabs');
+    expect(navigator.canPop(), isFalse);
+    expect(browser.entries, hasLength(2));
+    expect(browser.browserBackCalls, 0);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('browser Back plays the top route exit transition', (
     tester,
   ) async {
@@ -512,5 +571,66 @@ void main() {
         expect(updates.last['uri'], '/tabs');
       },
     );
+  });
+
+  group('Activity transitions and pop requests', () {
+    testWidgets(
+      'animate false demo skips each selected transition independently',
+      (tester) async {
+        await _startAtRoute(tester, '/animate-false-test');
+        ModalRoute<dynamic> routeAt(int depth) =>
+            ModalRoute.of(tester.element(find.text('깊이 $depth')))!;
+        final rootPosition = tester.getTopLeft(find.text('깊이 1'));
+        await tester.tap(find.text('Push (애니메이션)'));
+        await tester.pumpAndSettle();
+        expect(routeAt(2).transitionDuration, greaterThan(Duration.zero));
+        final exiting = routeAt(2);
+        await tester.tap(find.text('Pop (애니메이션 없음)'));
+        await tester.pump();
+        expect(exiting.animation!.isDismissed, isTrue);
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(find.text('깊이 1')), rootPosition);
+        await tester.tap(find.text('Push (애니메이션 없음)'));
+        await tester.pump();
+        final instantEntrance = routeAt(2);
+        expect(instantEntrance.animation!.isCompleted, isTrue);
+        expect(instantEntrance.transitionDuration, Duration.zero);
+        expect(
+          instantEntrance.reverseTransitionDuration,
+          greaterThan(Duration.zero),
+        );
+        await tester.tap(find.text('Pop (애니메이션)'));
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(instantEntrance.animation!.isDismissed, isFalse);
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(find.text('깊이 1')), rootPosition);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('Pop Test handles two requests from the same route once', (
+      tester,
+    ) async {
+      final navigator = await _startAtRoute(
+        tester,
+        '/pop-test',
+        userAgent: 'iPhone',
+      );
+      final rootPosition = tester.getTopLeft(find.text('깊이 1'));
+      for (var depth = 2; depth <= 3; depth++) {
+        await tester.tap(find.text('Push (애니메이션)'));
+        await tester.pumpAndSettle();
+        expect(find.text('깊이 $depth'), findsOneWidget);
+      }
+      await tester.tap(find.text('같은 화면에서 Pop 두 번 요청'));
+      await tester.pumpAndSettle();
+      expect(find.text('깊이 2'), findsOneWidget);
+      expect(tester.getTopLeft(find.text('깊이 2')), rootPosition);
+      await tester.tap(find.text('같은 화면에서 Pop 두 번 요청'));
+      await tester.pumpAndSettle();
+      expect(find.text('깊이 1'), findsOneWidget);
+      expect(navigator.canPop(), isFalse);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
