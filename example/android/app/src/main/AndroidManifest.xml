@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The showcase loads remote avatars and attachment thumbnails. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="seed_design_example"
         android:name="${applicationName}"
