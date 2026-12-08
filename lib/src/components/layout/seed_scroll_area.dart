@@ -1,3 +1,4 @@
+import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -66,32 +67,71 @@ class SeedScrollArea extends StatefulWidget {
 
 class _SeedScrollAreaState extends State<SeedScrollArea> {
   late ScrollController _controller = widget.controller ?? ScrollController();
+  ScrollPosition? _position;
+  bool _positionSyncScheduled = false;
   bool _scrolled = false;
   bool _overflow = false;
   bool _focused = false;
+  double _reservedFogExtent = 0;
+
+  bool get _tracksOverflow =>
+      widget.fogOnlyWhenScrollable || widget.focusableWhenScrollable;
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
-    if (event is KeyUpEvent) return KeyEventResult.ignored;
-    final delta = switch (event.logicalKey) {
-      LogicalKeyboardKey.arrowDown => 40.0,
-      LogicalKeyboardKey.arrowUp => -40.0,
+    final position = _position;
+    if (!node.hasPrimaryFocus ||
+        event is KeyUpEvent ||
+        position == null ||
+        !position.haveDimensions) {
+      return KeyEventResult.ignored;
+    }
+    final (forward, backward) = switch (position.axisDirection) {
+      AxisDirection.down => (
+        LogicalKeyboardKey.arrowDown,
+        LogicalKeyboardKey.arrowUp,
+      ),
+      AxisDirection.up => (
+        LogicalKeyboardKey.arrowUp,
+        LogicalKeyboardKey.arrowDown,
+      ),
+      AxisDirection.right => (
+        LogicalKeyboardKey.arrowRight,
+        LogicalKeyboardKey.arrowLeft,
+      ),
+      AxisDirection.left => (
+        LogicalKeyboardKey.arrowLeft,
+        LogicalKeyboardKey.arrowRight,
+      ),
+    };
+    final offset = position.pixels;
+    final page = position.viewportDimension;
+    final target = switch (event.logicalKey) {
+      final key when key == forward => offset + 40,
+      final key when key == backward => offset - 40,
+      LogicalKeyboardKey.home => position.minScrollExtent,
+      LogicalKeyboardKey.end => position.maxScrollExtent,
+      LogicalKeyboardKey.pageDown => offset + page,
+      LogicalKeyboardKey.pageUp => offset - page,
+      LogicalKeyboardKey.space =>
+        HardwareKeyboard.instance.isShiftPressed
+            ? offset - page
+            : offset + page,
       _ => null,
     };
-    if (delta == null || !_controller.hasClients) return KeyEventResult.ignored;
-    final position = _controller.position;
-    _controller.jumpTo(
-      (position.pixels + delta).clamp(
-        position.minScrollExtent,
-        position.maxScrollExtent,
-      ),
+    if (target == null) return KeyEventResult.ignored;
+    final clampedTarget = target.clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
     );
+    if (clampedTarget == offset) return KeyEventResult.ignored;
+    position.jumpTo(clampedTarget);
     return KeyEventResult.handled;
   }
 
   Set<SeedScrollFogPlacement> get _fog =>
       widget.showFog && (!widget.fogOnlyWhenScrollable || _overflow)
       ? widget.placements
-      : <SeedScrollFogPlacement>{};
+      : const <SeedScrollFogPlacement>{};
 
   double _sizeFor(SeedScrollFogPlacement placement) =>
       widget.fogSizes?[placement] ?? widget.fogSize;
@@ -100,36 +140,63 @@ class _SeedScrollAreaState extends State<SeedScrollArea> {
     if (notification.depth == 0 &&
         notification.metrics.axis == widget.direction) {
       _updateOverflow(notification.metrics);
+      _updateDivider();
     }
     return false;
   }
 
   void _updateOverflow(ScrollMetrics metrics) {
-    if (!widget.fogOnlyWhenScrollable && !widget.focusableWhenScrollable) {
-      return;
-    }
-    final axisPlacements = widget.direction == Axis.vertical
-        ? {SeedScrollFogPlacement.top, SeedScrollFogPlacement.bottom}
-        : {SeedScrollFogPlacement.left, SeedScrollFogPlacement.right};
-    // Exclude the reserved fade band so adding padding cannot create overflow.
-    final reserved = _fog
-        .intersection(axisPlacements)
-        .fold<double>(0.0, (sum, p) => sum + _sizeFor(p));
+    if (!_tracksOverflow) return;
     final overflow =
         metrics.maxScrollExtent - metrics.minScrollExtent >
-        (widget.fogOnlyWhenScrollable ? reserved + .01 : 0);
+        (widget.fogOnlyWhenScrollable ? _reservedFogExtent + .01 : 0);
     if (_overflow != overflow) setState(() => _overflow = overflow);
   }
 
-  void _update() {
-    final next = _controller.hasClients && _controller.offset > 0;
-    if (_scrolled != next && mounted) setState(() => _scrolled = next);
+  void _updateDivider() {
+    final position = _position;
+    if (!widget.showScrolledDivider ||
+        position == null ||
+        !position.hasPixels) {
+      return;
+    }
+    final scrolled = position.pixels > 0;
+    if (_scrolled == scrolled) return;
+    // An external onAttach callback can scroll while Scrollable is building.
+    if (WidgetsBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      _schedulePositionSync();
+      return;
+    }
+    setState(() => _scrolled = scrolled);
   }
 
-  @override
-  void initState() {
-    super.initState();
-    _controller.addListener(_update);
+  Widget _observePosition(BuildContext context) {
+    final position = Scrollable.of(context).position;
+    if (_position != position) {
+      if (widget.showScrolledDivider) {
+        _position?.removeListener(_updateDivider);
+        position.addListener(_updateDivider);
+      }
+      _position = position;
+      _schedulePositionSync();
+    }
+    return widget.child;
+  }
+
+  void _schedulePositionSync() {
+    if (_positionSyncScheduled ||
+        (!_tracksOverflow && !widget.showScrolledDivider)) {
+      return;
+    }
+    _positionSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _positionSyncScheduled = false;
+      final position = _position;
+      if (!mounted || position == null) return;
+      if (position.haveDimensions) _updateOverflow(position);
+      _updateDivider();
+    });
   }
 
   @override
@@ -137,51 +204,60 @@ class _SeedScrollAreaState extends State<SeedScrollArea> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       final old = _controller;
-      old.removeListener(_update);
       _controller = widget.controller ?? ScrollController();
-      _controller.addListener(_update);
       if (oldWidget.controller == null) {
         WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
       }
+    }
+    if (oldWidget.showScrolledDivider != widget.showScrolledDivider) {
+      if (widget.showScrolledDivider) {
+        _position?.addListener(_updateDivider);
+      } else {
+        _position?.removeListener(_updateDivider);
+        _scrolled = false;
+      }
+    }
+    // Reattaching an existing position can change pixels without a notification.
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.showScrolledDivider != widget.showScrolledDivider ||
+        oldWidget.focusableWhenScrollable != widget.focusableWhenScrollable ||
+        oldWidget.fogOnlyWhenScrollable != widget.fogOnlyWhenScrollable) {
+      _schedulePositionSync();
     }
   }
 
   @override
   void dispose() {
-    _controller.removeListener(_update);
+    if (widget.showScrolledDivider) _position?.removeListener(_updateDivider);
     if (widget.controller == null) _controller.dispose();
     super.dispose();
   }
 
-  // The first layout may report no metrics change, which would leave the area
-  // out of the Tab order until it next resizes.
-  void _syncOverflow() {
-    if (!mounted || !_controller.hasClients) return;
-    _updateOverflow(_controller.position);
-  }
-
   @override
   Widget build(BuildContext context) {
-    if (widget.focusableWhenScrollable || widget.fogOnlyWhenScrollable) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _syncOverflow());
-    }
     final fog = _fog;
-    final pad =
-        widget.padding.resolve(Directionality.of(context)) +
-        EdgeInsets.fromLTRB(
-          fog.contains(SeedScrollFogPlacement.left)
-              ? _sizeFor(SeedScrollFogPlacement.left)
-              : 0,
-          fog.contains(SeedScrollFogPlacement.top)
-              ? _sizeFor(SeedScrollFogPlacement.top)
-              : 0,
-          fog.contains(SeedScrollFogPlacement.right)
-              ? _sizeFor(SeedScrollFogPlacement.right)
-              : 0,
-          fog.contains(SeedScrollFogPlacement.bottom)
-              ? _sizeFor(SeedScrollFogPlacement.bottom)
-              : 0,
-        );
+    final fogPadding = EdgeInsets.fromLTRB(
+      fog.contains(SeedScrollFogPlacement.left)
+          ? _sizeFor(SeedScrollFogPlacement.left)
+          : 0,
+      fog.contains(SeedScrollFogPlacement.top)
+          ? _sizeFor(SeedScrollFogPlacement.top)
+          : 0,
+      fog.contains(SeedScrollFogPlacement.right)
+          ? _sizeFor(SeedScrollFogPlacement.right)
+          : 0,
+      fog.contains(SeedScrollFogPlacement.bottom)
+          ? _sizeFor(SeedScrollFogPlacement.bottom)
+          : 0,
+    );
+    // Use the band in this layout even if overflow has scheduled another build.
+    final reservedFogExtent = widget.direction == Axis.vertical
+        ? fogPadding.vertical
+        : fogPadding.horizontal;
+    if (_reservedFogExtent != reservedFogExtent) {
+      _reservedFogExtent = reservedFogExtent;
+      if (widget.fogOnlyWhenScrollable) _schedulePositionSync();
+    }
     return NotificationListener<ScrollMetricsNotification>(
       onNotification: _metricsChanged,
       child: Stack(
@@ -198,8 +274,10 @@ class _SeedScrollAreaState extends State<SeedScrollArea> {
                 controller: _controller,
                 primary: false,
                 scrollDirection: widget.direction,
-                padding: pad,
-                child: widget.child,
+                padding:
+                    widget.padding.resolve(Directionality.of(context)) +
+                    fogPadding,
+                child: Builder(builder: _observePosition),
               ),
             ),
           ),

@@ -171,6 +171,7 @@ export 'src/components/avatar/seed_avatar_stack.dart';
 export 'src/components/layout/seed_result_section.dart';
 export 'src/components/layout/seed_scroll_fog.dart';
 export 'src/components/layout/seed_scroll_area.dart';
+export 'src/components/layout/seed_keyboard_avoiding_scroll_view.dart';
 export 'src/components/layout/seed_tag_group.dart';
 export 'src/components/layout/seed_image_frame.dart';
 export 'src/components/layout/seed_content_placeholder.dart';
