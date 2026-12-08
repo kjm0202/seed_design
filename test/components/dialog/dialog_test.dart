@@ -4,8 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 Future<void> mount(
   WidgetTester tester,
@@ -183,7 +183,7 @@ void main() {
       await tester.pumpAndSettle();
       final scroll = tester.state<ScrollableState>(
         find.descendant(
-          of: find.byType(SeedDialog),
+          of: find.byType(SeedScrollArea),
           matching: find.byType(Scrollable),
         ),
       );
@@ -204,6 +204,42 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
       expect(scroll.position.pixels, greaterThan(0));
+    });
+
+    testWidgets('backdrop uses d2 enter and exit easing', (tester) async {
+      await tester.pumpWidget(
+        seedApp(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showSeedDialog<void>(
+                context: context,
+                barrierColor: Colors.black,
+                child: const SeedDialog(content: Text('dialog')),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pump();
+      double alpha() => tester
+          .widget<AnimatedModalBarrier>(find.byType(AnimatedModalBarrier).last)
+          .color
+          .value!
+          .a;
+      const half = Duration(milliseconds: 50);
+      await tester.pump(half);
+      expect(alpha(), closeTo(SeedCurves.enter.transform(.5), .01));
+      await tester.pump(half);
+      expect(alpha(), 1);
+      await tester.pumpAndSettle();
+      Navigator.pop(tester.element(find.text('dialog')));
+      await tester.pump();
+      await tester.pump(half);
+      expect(alpha(), closeTo(1 - SeedCurves.exit.transform(.5), .01));
+      await tester.pumpAndSettle();
+      expect(find.text('dialog'), findsNothing);
     });
   });
   group('alert title', () {

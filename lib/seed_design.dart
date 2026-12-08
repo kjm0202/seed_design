@@ -190,7 +190,7 @@ export 'src/components/overlay/seed_anchored_overlay.dart'
         SeedSelectAnchoredOverlay,
         SeedTooltipAnchoredOverlay;
 export 'src/components/overlay/seed_modal_trigger.dart';
-export 'src/components/overlay/seed_dialog.dart';
+export 'src/components/overlay/seed_dialog.dart' hide seedDialogWithBody;
 export 'src/components/overlay/seed_bottom_sheet.dart';
 export 'src/components/overlay/seed_menu.dart';
 export 'src/components/overlay/seed_menu_sheet.dart';

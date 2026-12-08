@@ -1,5 +1,3 @@
-import 'dart:ui' show SemanticsRole;
-
 import 'seed_sheet_drag.dart';
 import 'seed_side_panel.dart';
 
@@ -11,6 +9,9 @@ import '../../foundations/motion/seed_motion.dart';
 import 'seed_anchored_overlay.dart';
 import 'seed_bottom_sheet.dart';
 import 'seed_dialog.dart';
+import 'seed_dialog_barrier_animation.dart';
+import 'seed_dialog_safe_area.dart';
+import 'seed_overlay_escape_layer.dart';
 
 /// Route surface selected by [SeedModalTrigger]: `dialog` is centered,
 /// `bottomSheet` opens from below, and `sidePanel` slides horizontally.
@@ -105,6 +106,7 @@ class SeedModalTrigger extends StatefulWidget {
     this.closeOnEscape,
     this.responsive = false,
     this.modal = true,
+    this.useRootNavigator = true,
     this.fromRight = true,
     this.skipAnimation = false,
     this.snapPoints,
@@ -120,6 +122,8 @@ class SeedModalTrigger extends StatefulWidget {
   final Widget Function(BuildContext, bool, VoidCallback) triggerBuilder;
 
   /// Builds the dialog, sheet or panel contents in the overlay context.
+  ///
+  /// Updating this trigger refreshes the builder in the open overlay.
   final WidgetBuilder builder;
 
   /// Requested modal presentation type.
@@ -158,6 +162,12 @@ class SeedModalTrigger extends StatefulWidget {
   /// [dismissible].
   final bool? closeOnInteractOutside, closeOnEscape;
 
+  /// Whether the next modal route covers the root Navigator (default true).
+  ///
+  /// Set to false to keep the modal within the nearest Navigator. Persistent
+  /// side panels use their nearest overlay instead.
+  final bool useRootNavigator;
+
   /// Optional fractional or pixel snap stops for a bottom sheet.
   final List<SeedSheetSnapPoint>? snapPoints;
 
@@ -193,6 +203,7 @@ class SeedDialogTrigger extends SeedModalTrigger {
     super.closeOnInteractOutside,
     super.closeOnEscape,
     super.responsive = true,
+    super.useRootNavigator,
     super.skipAnimation,
   }) : super(type: SeedModalType.dialog);
 }
@@ -213,6 +224,7 @@ class SeedAlertDialogTrigger extends SeedModalTrigger {
     super.dismissible = false,
     super.closeOnInteractOutside,
     super.closeOnEscape = true,
+    super.useRootNavigator,
     super.skipAnimation,
   }) : super(type: SeedModalType.dialog);
 }
@@ -233,6 +245,7 @@ class SeedBottomSheetTrigger extends SeedModalTrigger {
     super.dismissible,
     super.closeOnInteractOutside,
     super.closeOnEscape,
+    super.useRootNavigator,
     super.skipAnimation,
     super.snapPoints,
     super.initialSnapIndex,
@@ -248,6 +261,9 @@ class SeedSidePanelTrigger extends SeedModalTrigger {
   /// Creates a panel trigger with `responsive: true` by default.
   ///
   /// Set `modal: false` to use a persistent panel without a backdrop.
+  /// Changes to `modal` take effect the next time the panel opens.
+  /// `closeOnEscape` also applies to unhandled Escape in the current route's
+  /// background while the persistent panel is the topmost overlay.
   const SeedSidePanelTrigger({
     super.key,
     required super.triggerBuilder,
@@ -263,6 +279,7 @@ class SeedSidePanelTrigger extends SeedModalTrigger {
     super.closeOnEscape,
     super.responsive = true,
     super.modal,
+    super.useRootNavigator,
     super.fromRight,
     super.skipAnimation,
   }) : super(type: SeedModalType.sidePanel);
@@ -282,6 +299,7 @@ class SeedMenuSheetTrigger extends SeedModalTrigger {
     @Deprecated('Use onOpenChange instead.') super.onOpenChanged,
     super.canClose,
     super.dismissible,
+    super.useRootNavigator,
     super.skipAnimation,
   }) : super(type: SeedModalType.bottomSheet);
 }
@@ -296,14 +314,16 @@ class _SeedModalTriggerState extends State<SeedModalTrigger>
       : widget.type;
 
   _SeedManagedRoute? _route;
-  FocusNode? _returnFocus;
   final OverlayPortalController _persistent = OverlayPortalController();
+  final _persistentEscapeLayer = SeedOverlayEscapeLayer();
   late final AnimationController _persistentAnimation = AnimationController(
     vsync: this,
     duration: SeedDuration.d6,
     reverseDuration: SeedDuration.d4,
   );
-  SeedOverlayDismissReason _reason = SeedOverlayDismissReason.programmatic;
+  late final Animation<double> _persistentProgress = _persistentAnimation.drive(
+    CurveTween(curve: SeedCurves.easing),
+  );
   @override
   void initState() {
     super.initState();
@@ -324,9 +344,19 @@ class _SeedModalTriggerState extends State<SeedModalTrigger>
       widget.controller?.addListener(_controllerChanged);
     }
     final desired = widget.open ?? widget.controller?.isOpen ?? _open;
+    final route = _route;
     if (desired != _open) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) desired ? _show() : _hide();
+      });
+    } else if (desired && route != null) {
+      // The Navigator overlay is outside the trigger's build subtree.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _open && identical(_route, route) && route.isActive) {
+          route.update(
+            dismissible: widget.closeOnInteractOutside ?? widget.dismissible,
+          );
+        }
       });
     }
   }
@@ -350,7 +380,6 @@ class _SeedModalTriggerState extends State<SeedModalTrigger>
       _route?.restore();
       return;
     }
-    _reason = reason;
     widget.onOpenChanged?.call(open, reason);
     if (widget.open != null) {
       if (!open) _route?.restore();
@@ -369,11 +398,13 @@ class _SeedModalTriggerState extends State<SeedModalTrigger>
     BuildContext context,
     SeedModalType type, {
     GlobalKey? bodyKey,
+    bool persistent = false,
   }) => SeedModalScope(
     type: type,
     requestedType: widget.type,
     child: Builder(
-      builder: (context) => _contentBody(context, type, bodyKey: bodyKey),
+      builder: (context) =>
+          _contentBody(context, type, bodyKey: bodyKey, persistent: persistent),
     ),
   );
 
@@ -381,6 +412,7 @@ class _SeedModalTriggerState extends State<SeedModalTrigger>
     BuildContext context,
     SeedModalType type, {
     GlobalKey? bodyKey,
+    required bool persistent,
   }) {
     Widget responsiveBody(Widget body) =>
         bodyKey == null ? body : KeyedSubtree(key: bodyKey, child: body);
@@ -390,48 +422,48 @@ class _SeedModalTriggerState extends State<SeedModalTrigger>
         widget.type == SeedModalType.dialog &&
         child is SeedDialog) {
       final source = child;
+      final description = source.description;
+      final actions = [
+        ?source.subAction,
+        ?source.secondaryAction,
+        ?source.primaryAction,
+      ];
       child = SeedBottomSheet(
         title: source.title,
-        description: source.description,
-        header: source.header,
+        description: description,
+        header:
+            source.header ??
+            (source.title == null && description != null
+                ? Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      16,
+                      24,
+                      source.showCloseButton ? 56 : 16,
+                      16,
+                    ),
+                    child: Text(
+                      description,
+                      style: context.seedTypography.t5Regular.copyWith(
+                        color: context.seedColor.fg.neutralMuted,
+                      ),
+                    ),
+                  )
+                : null),
         content: responsiveBody(source.content),
         showCloseButton: source.showCloseButton,
         maxHeight: source.maxHeight,
         contentPadding: source.bodyPadding,
         footer:
             source.footer ??
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                ?source.subAction,
-                ?source.secondaryAction,
-                ?source.primaryAction,
-              ],
-            ),
+            (actions.isEmpty
+                ? null
+                : Wrap(spacing: 8, runSpacing: 8, children: actions)),
       );
     } else if (widget.responsive &&
         widget.modal &&
         type == SeedModalType.dialog &&
         child is SeedDialog) {
-      child = SeedDialog(
-        key: child.key,
-        title: child.title,
-        description: child.description,
-        header: child.header,
-        content: responsiveBody(child.content),
-        footer: child.footer,
-        subAction: child.subAction,
-        secondaryAction: child.secondaryAction,
-        primaryAction: child.primaryAction,
-        showCloseButton: child.showCloseButton,
-        maxWidth: child.maxWidth,
-        size: child.size,
-        maxHeight: child.maxHeight,
-        scrollBody: child.scrollBody,
-        showScrollFog: child.showScrollFog,
-        bodyPadding: child.bodyPadding,
-      );
+      child = seedDialogWithBody(child, responsiveBody(child.content));
     }
     if (type == SeedModalType.bottomSheet && child is SeedSidePanel) {
       final source = child;
@@ -479,8 +511,7 @@ class _SeedModalTriggerState extends State<SeedModalTrigger>
         contentPadding:
             source.bodyPadding ?? const EdgeInsets.symmetric(horizontal: 16),
       );
-    } else if (widget.responsive &&
-        widget.modal &&
+    } else if (bodyKey != null &&
         type == SeedModalType.sidePanel &&
         child is SeedSidePanel) {
       child = SeedSidePanel(
@@ -522,7 +553,6 @@ class _SeedModalTriggerState extends State<SeedModalTrigger>
         explicitChildNodes: true,
         scopesRoute: true,
         namesRoute: true,
-        role: SemanticsRole.dialog,
         label: responsiveSemanticsLabel,
         child: child,
       );
@@ -530,13 +560,17 @@ class _SeedModalTriggerState extends State<SeedModalTrigger>
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (widget.closeOnEscape ?? widget.dismissible) {
+          if (SeedOverlayEscapeLayer.handleInRoute(context)) return;
+          if (!persistent) {
             _request(false, SeedOverlayDismissReason.escapeKey);
           }
         },
       },
       child: Focus(
-        autofocus: widget.modal,
+        skipTraversal: true,
+        autofocus:
+            !persistent &&
+            (widget.type == SeedModalType.sidePanel || widget.modal),
         child: SeedOverlayScope(
           side: widget.fromRight ? SeedOverlaySide.right : SeedOverlaySide.left,
           close: (reason) => _request(false, reason),
@@ -548,10 +582,15 @@ class _SeedModalTriggerState extends State<SeedModalTrigger>
 
   void _show() {
     if (_open) return;
-    _returnFocus = FocusManager.instance.primaryFocus;
     setState(() => _open = true);
     if (!widget.modal && widget.type == SeedModalType.sidePanel) {
+      // A route that was just popped may still be completing asynchronously.
+      _route = null;
       _persistent.show();
+      _persistentEscapeLayer.show(
+        context,
+        dismissPanel: () => _request(false, SeedOverlayDismissReason.escapeKey),
+      );
       _persistentAnimation.duration =
           widget.skipAnimation || MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
@@ -561,12 +600,17 @@ class _SeedModalTriggerState extends State<SeedModalTrigger>
     }
     final type = _typeFor(context);
     final bodyKey = widget.responsive ? GlobalKey() : null;
-    final navigator = Navigator.of(context);
-    _route = _SeedManagedRoute(
+    final navigator = Navigator.of(
+      context,
+      rootNavigator: widget.useRootNavigator,
+    );
+    final themes = InheritedTheme.capture(from: context, to: navigator.context);
+    final returnFocus = FocusManager.instance.primaryFocus;
+    final route = _SeedManagedRoute(
       type: type,
       resolveType: _typeFor,
       fromRight: widget.fromRight,
-      dismissible: widget.closeOnInteractOutside ?? widget.dismissible,
+      barrierDismissible: widget.closeOnInteractOutside ?? widget.dismissible,
       enableDrag: widget.dismissible && widget.snapPoints == null,
       reduceMotion:
           widget.skipAnimation || MediaQuery.disableAnimationsOf(context),
@@ -581,27 +625,46 @@ class _SeedModalTriggerState extends State<SeedModalTrigger>
             _request(false, SeedOverlayDismissReason.programmatic);
           }
         },
-        child: _content(routeContext, currentType, bodyKey: bodyKey),
+        child: themes.wrap(
+          Builder(
+            builder: (context) =>
+                _content(context, currentType, bodyKey: bodyKey),
+          ),
+        ),
       ),
     );
-    navigator.push(_route!).whenComplete(() {
+    _route = route;
+    navigator.push(route).whenComplete(() {
+      if (!mounted || !identical(_route, route)) return;
       _route = null;
-      if (!mounted) return;
       if (_open) {
+        const reason = SeedOverlayDismissReason.programmatic;
         setState(() => _open = false);
-        widget.onOpenChanged?.call(false, _reason);
-        if (widget.controller?.isOpen ?? false) {
-          widget.controller!.close(_reason);
+        widget.onOpenChanged?.call(false, reason);
+        if (mounted && !_open && (widget.controller?.isOpen ?? false)) {
+          widget.controller!.close(reason);
         }
       }
-      if (_returnFocus?.context != null) _returnFocus!.requestFocus();
+      if (mounted && !_open && returnFocus?.context != null) {
+        returnFocus!.requestFocus();
+      }
     });
   }
 
   Future<void> _hide() async {
     if (!_open) return;
     setState(() => _open = false);
-    if (!widget.modal && widget.type == SeedModalType.sidePanel) {
+    final route = _route;
+    if (route != null) {
+      final navigator = route.navigator;
+      if (navigator == null) return;
+      if (route.isCurrent) {
+        navigator.pop();
+      } else {
+        navigator.removeRoute(route);
+      }
+    } else {
+      _persistentEscapeLayer.hide();
       _persistentAnimation.reverseDuration =
           widget.skipAnimation || MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
@@ -611,15 +674,11 @@ class _SeedModalTriggerState extends State<SeedModalTrigger>
       } on TickerCanceled {
         return;
       }
-      if (mounted && !_open) _persistent.hide();
-    } else {
-      final route = _route;
-      if (route?.navigator != null) {
-        if (route!.isCurrent) {
-          route.navigator!.pop();
-        } else {
-          route.navigator!.removeRoute(route);
-        }
+      // Reopening the portal cancels its reverse. Opening a route does not.
+      if (mounted &&
+          _persistentAnimation.isDismissed &&
+          (!_open || _route != null)) {
+        _persistent.hide();
       }
     }
   }
@@ -627,6 +686,7 @@ class _SeedModalTriggerState extends State<SeedModalTrigger>
   @override
   void dispose() {
     widget.controller?.removeListener(_controllerChanged);
+    _persistentEscapeLayer.hide();
     final route = _route;
     if (route?.navigator != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -646,20 +706,13 @@ class _SeedModalTriggerState extends State<SeedModalTrigger>
             ? Alignment.centerRight
             : Alignment.centerLeft,
         child: SlideTransition(
-          position:
-              Tween(
-                begin: Offset(widget.fromRight ? 1 : -1, 0),
-                end: Offset.zero,
-              ).animate(
-                CurvedAnimation(
-                  parent: _persistentAnimation,
-                  curve: SeedCurves.easing,
-                ),
-              ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: _content(context, SeedModalType.sidePanel),
+          position: _persistentProgress.drive(
+            Tween(
+              begin: Offset(widget.fromRight ? 1 : -1, 0),
+              end: Offset.zero,
+            ),
           ),
+          child: _persistentPanel(context),
         ),
       ),
     ),
@@ -672,6 +725,35 @@ class _SeedModalTriggerState extends State<SeedModalTrigger>
       ),
     ),
   );
+
+  Widget _persistentPanel(BuildContext context) {
+    // A resizing Scaffold removes the inset from its body MediaQuery, but
+    // this portal is laid out in the Navigator overlay above that Scaffold.
+    final inherited = MediaQuery.of(context);
+    return MediaQuery.fromView(
+      view: View.of(context),
+      child: Builder(
+        builder: (context) {
+          final viewInsets = MediaQuery.viewInsetsOf(context);
+          return MediaQuery(
+            data: inherited.copyWith(
+              viewInsets: viewInsets.bottom > inherited.viewInsets.bottom
+                  ? inherited.viewInsets.copyWith(bottom: viewInsets.bottom)
+                  : inherited.viewInsets,
+            ),
+            child: Material(
+              type: MaterialType.transparency,
+              child: _content(
+                context,
+                SeedModalType.sidePanel,
+                persistent: true,
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
 }
 
 class _SeedManagedRoute extends PopupRoute<Object?> {
@@ -679,7 +761,7 @@ class _SeedManagedRoute extends PopupRoute<Object?> {
     required this.type,
     required this.resolveType,
     required this.fromRight,
-    required this.dismissible,
+    required this.barrierDismissible,
     required this.enableDrag,
     required this.reduceMotion,
     required this.color,
@@ -689,12 +771,33 @@ class _SeedManagedRoute extends PopupRoute<Object?> {
   });
   final SeedModalType type;
   final SeedModalType Function(BuildContext) resolveType;
-  final bool fromRight, dismissible, reduceMotion, enableDrag;
+  final bool fromRight, reduceMotion, enableDrag;
   final Color color;
   final String barrierLabelText;
   final ValueChanged<SeedOverlayDismissReason> onDismissRequest;
   final Widget Function(BuildContext, SeedModalType) builder;
+  final _contentRevision = ValueNotifier(0);
+  late final _dialogBarrierAnimation = type == SeedModalType.dialog
+      ? createSeedDialogBarrierAnimation(animation!)
+      : null;
+  @override
+  bool barrierDismissible;
   double _fade = 1;
+
+  void update({required bool dismissible}) {
+    _contentRevision.value++;
+    if (barrierDismissible == dismissible) return;
+    barrierDismissible = dismissible;
+    changedInternalState();
+  }
+
+  @override
+  void dispose() {
+    _contentRevision.dispose();
+    _dialogBarrierAnimation?.dispose();
+    super.dispose();
+  }
+
   void setFade(double value) {
     if (_fade == value) return;
     _fade = value;
@@ -705,8 +808,6 @@ class _SeedManagedRoute extends PopupRoute<Object?> {
 
   @override
   Color get barrierColor => color.withValues(alpha: color.a * _fade);
-  @override
-  bool get barrierDismissible => dismissible;
   @override
   String get barrierLabel => barrierLabelText;
   @override
@@ -724,11 +825,11 @@ class _SeedManagedRoute extends PopupRoute<Object?> {
   void restore() => controller?.forward();
   @override
   Widget buildModalBarrier() => AnimatedModalBarrier(
-    color: animation!.drive(
+    color: (_dialogBarrierAnimation ?? animation!).drive(
       ColorTween(begin: Colors.transparent, end: barrierColor),
     ),
-    dismissible: dismissible,
-    barrierSemanticsDismissible: dismissible,
+    dismissible: barrierDismissible,
+    barrierSemanticsDismissible: barrierDismissible,
     semanticsLabel: barrierLabel,
     onDismiss: () => onDismissRequest(SeedOverlayDismissReason.outside),
   );
@@ -739,8 +840,11 @@ class _SeedManagedRoute extends PopupRoute<Object?> {
     Animation<double> secondaryAnimation,
   ) {
     final type = resolveType(context);
-    Widget buildContent(BuildContext context) => builder(context, type);
-    Widget child = Builder(builder: buildContent);
+    final content = ListenableBuilder(
+      listenable: _contentRevision,
+      builder: (context, _) => builder(context, type),
+    );
+    Widget child = content;
     if (type == SeedModalType.bottomSheet) {
       child = SlideTransition(
         position: Tween(
@@ -763,9 +867,9 @@ class _SeedManagedRoute extends PopupRoute<Object?> {
                     restoreAfterDismissRequest: true,
                     onDismiss: () =>
                         onDismissRequest(SeedOverlayDismissReason.drag),
-                    child: Builder(builder: buildContent),
+                    child: content,
                   )
-                : Builder(builder: buildContent),
+                : content,
           ),
         ),
       );
@@ -790,21 +894,23 @@ class _SeedManagedRoute extends PopupRoute<Object?> {
         position: Tween(
           begin: Offset(fromRight ? 1 : -1, 0),
           end: Offset.zero,
-        ).animate(CurvedAnimation(parent: animation, curve: SeedCurves.easing)),
+        ).animate(animation.drive(CurveTween(curve: SeedCurves.easing))),
         child: child,
       );
     }
-    return SafeArea(
-      top: type != SeedModalType.bottomSheet,
-      bottom: false,
-      child: Align(
-        alignment: type == SeedModalType.bottomSheet
-            ? Alignment.bottomCenter
-            : type == SeedModalType.sidePanel
-            ? (fromRight ? Alignment.centerRight : Alignment.centerLeft)
-            : Alignment.center,
-        child: child,
-      ),
+    final positioned = Align(
+      alignment: type == SeedModalType.bottomSheet
+          ? Alignment.bottomCenter
+          : type == SeedModalType.sidePanel
+          ? (fromRight ? Alignment.centerRight : Alignment.centerLeft)
+          : Alignment.center,
+      child: child,
     );
+    // SidePanel applies the safe insets inside its edge-to-edge surface.
+    if (type == SeedModalType.sidePanel) return positioned;
+    if (type == SeedModalType.dialog) {
+      return SeedDialogSafeArea(child: positioned);
+    }
+    return SafeArea(top: false, bottom: false, child: positioned);
   }
 }

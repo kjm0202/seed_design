@@ -5,9 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/official_spec.dart';
-import 'support/seed_test_fonts.dart';
-import 'support/seed_test_host.dart';
+import '../../support/official_spec.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 // Official packages/css/recipes/side-panel.css:133-201:
 // Header min(70+safeTop), body flex:1 overflow-y:auto with pb48,
@@ -99,6 +99,11 @@ Future<void> mount(
 }
 
 void main() {
+  final bodyScroll = find.ancestor(
+    of: find.text('본문 0'),
+    matching: find.byType(Scrollable),
+  );
+
   for (final viewport in [390.0, 800.0, 1024.0, 1440.0]) {
     for (final size in SeedSidePanelSize.values) {
       testWidgets('SidePanel $viewport ${size.name} respects 80% cap', (
@@ -176,7 +181,7 @@ void main() {
   group('body scroll, close and focus', () {
     for (final width in [320.0, 390.0, 800.0]) {
       for (final scale in [1.0, 1.5, 2.0]) {
-        testWidgets('body is the only Scrollable, footer stays fixed '
+        testWidgets('only the body scrolls, footer stays fixed '
             '$width × $scale', (tester) async {
           await _mount(
             tester,
@@ -186,13 +191,18 @@ void main() {
             showFooter: true,
             rows: 80,
           );
-          final panel = find.byType(SeedSidePanel);
           final scrolls = find.descendant(
-            of: panel,
+            of: find.byType(SeedSidePanel),
             matching: find.byType(Scrollable),
           );
-          expect(scrolls, findsOneWidget);
-          final position = tester.state<ScrollableState>(scrolls).position;
+          final positions = tester.stateList<ScrollableState>(scrolls);
+          final position = tester.state<ScrollableState>(bodyScroll).position;
+          expect(
+            positions
+                .where((state) => state.position.maxScrollExtent > 0)
+                .map((state) => state.position),
+            [position],
+          );
           expect(position.maxScrollExtent, greaterThan(0));
           expect(position.viewportDimension, lessThan(700));
           final footer = find.widgetWithText(SeedButton, '닫기');
@@ -219,13 +229,7 @@ void main() {
             showFooter: false,
             rows: 80,
           );
-          final panel = find.byType(SeedSidePanel);
-          final scroll = find.descendant(
-            of: panel,
-            matching: find.byType(Scrollable),
-          );
-          expect(scroll, findsOneWidget);
-          final position = tester.state<ScrollableState>(scroll).position;
+          final position = tester.state<ScrollableState>(bodyScroll).position;
           expect(position.viewportDimension, closeTo(700, 1));
           expect(tester.getTopLeft(find.text('본문 0')).dy, closeTo(0, .5));
           expect(find.widgetWithText(SeedButton, '닫기'), findsNothing);
@@ -247,17 +251,52 @@ void main() {
         showFooter: true,
         rows: 80,
       );
-      final scroll = find.descendant(
-        of: find.byType(SeedSidePanel),
-        matching: find.byType(Scrollable),
-      );
-      expect(scroll, findsOneWidget);
-      final position = tester.state<ScrollableState>(scroll).position;
+      final position = tester.state<ScrollableState>(bodyScroll).position;
       expect(position.viewportDimension, greaterThan(0));
       expect(
         tester.getRect(find.widgetWithText(SeedButton, '닫기')).bottom,
         lessThanOrEqualTo(520),
       );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('oversized custom footer stays reachable in a short panel', (
+      tester,
+    ) async {
+      addTearDown(tester.view.reset);
+      var saves = 0;
+      await mount(
+        tester,
+        SeedSidePanel(
+          title: '상세 정보',
+          body: Column(children: List.generate(40, (i) => Text('본문 $i'))),
+          footer: Column(
+            children: [
+              const SizedBox(height: 280),
+              SeedButton(label: '저장', onPressed: () => saves++),
+            ],
+          ),
+          onClose: () {},
+        ),
+        size: const Size(850, 260),
+        padding: const EdgeInsets.only(top: 12, bottom: 20),
+        scale: 2,
+      );
+
+      expect(tester.takeException(), isNull);
+      final bodyPosition = tester.state<ScrollableState>(bodyScroll).position;
+      expect(bodyPosition.viewportDimension, greaterThan(0));
+      expect(find.byIcon(Icons.close).hitTestable(), findsOneWidget);
+      final save = find.widgetWithText(SeedButton, '저장');
+      expect(save.hitTestable(), findsNothing);
+      final bodyRect = tester.getRect(bodyScroll);
+      await tester.ensureVisible(save);
+      await tester.pumpAndSettle();
+      expect(save.hitTestable(), findsOneWidget);
+      expect(tester.getRect(save).bottom, lessThanOrEqualTo(240));
+      expect(tester.getRect(bodyScroll), bodyRect);
+      await tester.tap(save);
+      expect(saves, 1);
       expect(tester.takeException(), isNull);
     });
 
@@ -279,11 +318,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(closes, 1);
         await mount();
-        final scroll = find.descendant(
-          of: find.byType(SeedSidePanel),
-          matching: find.byType(Scrollable),
-        );
-        expect(tester.state<ScrollableState>(scroll).position.pixels, 0);
+        expect(tester.state<ScrollableState>(bodyScroll).position.pixels, 0);
         expect(tester.takeException(), isNull);
       },
     );
@@ -508,10 +543,7 @@ void main() {
         );
         expect(tester.getSize(find.byType(SeedScrollFog)).height, 48);
         final footer = tester.getRect(find.text('고정 액션'));
-        await tester.drag(
-          find.byType(SingleChildScrollView),
-          const Offset(0, -200),
-        );
+        await tester.drag(bodyScroll, const Offset(0, -200));
         await tester.pumpAndSettle();
         expect(
           (tester.widget<AnimatedContainer>(divider).decoration

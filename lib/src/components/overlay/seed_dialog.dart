@@ -1,9 +1,8 @@
 import '../../localization/seed_localizations.dart';
 
-import 'dart:ui' show SemanticsRole;
-
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -16,6 +15,8 @@ import '../../foundations/radius/seed_radius.dart';
 import '../../theme/seed_theme.dart';
 import '../button/seed_button.dart';
 import 'seed_anchored_overlay.dart';
+import 'seed_dialog_barrier_animation.dart';
+import 'seed_dialog_safe_area.dart';
 import '../layout/seed_scroll_area.dart';
 
 void _closeSeedDialog(
@@ -41,7 +42,10 @@ void _closeSeedDialog(
 /// [barrierDismissible] and [closeOnEscape] independently control outside-tap
 /// and Escape dismissal, both enabled by default. [barrierLabel] provides an
 /// accessible scrim label; [barrierColor] defaults to the theme overlay color.
-/// [onDismissed] receives the recorded [SeedOverlayDismissReason] after exit.
+/// Outside dismissal honors the route's pop guards, including `PopScope`.
+/// [onDismissed] receives the recorded [SeedOverlayDismissReason] when the
+/// Navigator result is settled, before this function's future completes.
+/// The route can still be mounted while the exit animation runs.
 Future<T?> showSeedDialog<T>({
   required BuildContext context,
   Widget? child,
@@ -88,7 +92,7 @@ class _SeedDialogRoute<T> extends DialogRoute<T> {
     required WidgetBuilder contentBuilder,
     required CapturedThemes themes,
     super.settings,
-    super.useSafeArea,
+    required bool useSafeArea,
     super.requestFocus,
     super.anchorPoint,
     super.traversalEdgeBehavior,
@@ -101,32 +105,31 @@ class _SeedDialogRoute<T> extends DialogRoute<T> {
          barrierDismissible: dismissible,
          barrierColor: barrierColor,
          themes: themes,
-         builder: (routeContext) => CallbackShortcuts(
-           bindings: {
-             const SingleActivator(LogicalKeyboardKey.escape): () {
-               if (closeOnEscape) {
-                 (ModalRoute.of(routeContext)! as _SeedDialogRoute<T>).dismiss(
-                   SeedOverlayDismissReason.escapeKey,
-                 );
-               }
+         useSafeArea: false,
+         builder: (routeContext) {
+           final dialog = CallbackShortcuts(
+             bindings: {
+               const SingleActivator(LogicalKeyboardKey.escape): () {
+                 if (closeOnEscape) {
+                   (ModalRoute.of(routeContext)! as _SeedDialogRoute<T>)
+                       .dismiss(SeedOverlayDismissReason.escapeKey);
+                 }
+               },
              },
-           },
-           child: Focus(
-             // Holds initial focus without being a Tab stop of its own.
-             skipTraversal: true,
-             autofocus: requestFocus ?? true,
-             child: Builder(builder: contentBuilder),
-           ),
-         ),
+             child: Focus(
+               // Holds initial focus without being a Tab stop of its own.
+               skipTraversal: true,
+               autofocus: requestFocus ?? true,
+               child: Builder(builder: contentBuilder),
+             ),
+           );
+           return useSafeArea ? SeedDialogSafeArea(child: dialog) : dialog;
+         },
        );
   final bool reduceMotion;
   SeedOverlayDismissReason reason = SeedOverlayDismissReason.programmatic;
-  // The official backdrop enters in d2 while the content takes d4.
-  late final CurvedAnimation _barrierAnimation = CurvedAnimation(
-    parent: animation!,
-    curve: const Interval(0, 0.5),
-    reverseCurve: Curves.linear,
-  );
+  bool _poppingFromBarrier = false;
+  late final _barrierAnimation = createSeedDialogBarrierAnimation(animation!);
 
   @override
   void dispose() {
@@ -137,6 +140,36 @@ class _SeedDialogRoute<T> extends DialogRoute<T> {
   void dismiss(SeedOverlayDismissReason reason, [Object? result]) {
     this.reason = reason;
     navigator?.pop(result);
+  }
+
+  Future<void> _dismissFromBarrier() async {
+    if (!isCurrent) return;
+    // Follow Navigator.maybePop for this route so the dismissal reason can be
+    // set synchronously with the accepted pop, after any legacy async veto.
+    // ignore: deprecated_member_use
+    if (await willPop() == RoutePopDisposition.doNotPop || !isCurrent) return;
+    switch (popDisposition) {
+      case RoutePopDisposition.bubble:
+        return;
+      case RoutePopDisposition.doNotPop:
+        onPopInvokedWithResult(false, null);
+      case RoutePopDisposition.pop:
+        _poppingFromBarrier = true;
+        try {
+          navigator!.pop<T>();
+        } finally {
+          _poppingFromBarrier = false;
+        }
+    }
+  }
+
+  @override
+  bool didPop(T? result) {
+    final popped = super.didPop(result);
+    if (popped && _poppingFromBarrier) {
+      reason = SeedOverlayDismissReason.outside;
+    }
+    return popped;
   }
 
   @override
@@ -153,7 +186,7 @@ class _SeedDialogRoute<T> extends DialogRoute<T> {
     dismissible: barrierDismissible,
     barrierSemanticsDismissible: barrierDismissible,
     semanticsLabel: barrierLabel,
-    onDismiss: () => dismiss(SeedOverlayDismissReason.outside),
+    onDismiss: _dismissFromBarrier,
   );
   @override
   Widget buildTransitions(
@@ -223,21 +256,28 @@ Future<bool?> showSeedAlertDialog({
 class SeedAlertDialog extends StatelessWidget {
   /// Visible alert heading.
   final String title;
+
   /// Optional supporting message under [title].
   final String? description;
   final String? _confirmText;
   final String? _cancelText;
+
   /// Confirm button label, `확인` when unspecified.
   String get confirmText => _confirmText ?? '확인';
+
   /// Cancel label, `취소` when omitted and null when explicitly suppressed.
   String? get cancelText =>
       _cancelText == _automaticCancelText ? '취소' : _cancelText;
+
   /// Whether the confirmation action has critical/destructive emphasis.
   final bool isCritical;
+
   /// Optional confirmation callback, invoked when the user confirms.
   final VoidCallback? onConfirm;
+
   /// Optional cancellation callback, invoked when the user cancels.
   final VoidCallback? onCancel;
+
   /// Optional replacement header, content, and footer composition slots.
   final Widget? header, body, footer;
 
@@ -279,7 +319,7 @@ class SeedAlertDialog extends StatelessWidget {
         child: Padding(
           padding:
               MediaQuery.viewInsetsOf(context) +
-              const EdgeInsets.symmetric(horizontal: 32, vertical: 64),
+              const EdgeInsets.symmetric(horizontal: 32),
           child: Container(
             width: 272,
             decoration: BoxDecoration(
@@ -382,6 +422,7 @@ class SeedAlertDialog extends StatelessWidget {
 enum SeedDialogSize {
   /// Maximum width 480px.
   medium,
+
   /// Maximum width 800px.
   large,
 }
@@ -442,39 +483,59 @@ class _SeedAlertActions extends StatelessWidget {
 ///
 /// [size] chooses a default maximum width of 480px (`medium`) or 800px
 /// (`large`); explicit [maxWidth] overrides it. The body scrolls by default,
-/// while footer actions remain outside the scroll region. Route behavior,
+/// while footer actions stay fixed when there is room. In a short viewport,
+/// the entire card scrolls if the header and footer leave too little body space.
+/// Route behavior,
 /// focus trapping, backdrop dismissal, and Escape are provided by
 /// [showSeedDialog] or `SeedDialogTrigger`, not by this surface itself.
 class SeedDialog extends StatelessWidget {
   /// Optional custom header that replaces automatic heading composition.
   final Widget? header;
+
   /// Optional heading text if [header] is absent.
   final String? title;
-  /// Optional explanatory text below [title].
+
+  /// Optional explanatory text. Can be supplied without a [title].
   final String? description;
+
   /// Required main dialog content.
   final Widget content;
+
   /// Optional custom footer, overriding auto-composed actions.
   final Widget? footer;
+
   /// Optional leading footer action in the auto-composed footer.
   final Widget? subAction;
+
   /// Optional secondary footer action.
   final Widget? secondaryAction;
+
   /// Optional primary footer action.
   final Widget? primaryAction;
+
   /// Displays the title-area close button; true by default.
   final bool showCloseButton;
+
   /// Effective maximum width, based on [size] unless explicitly overridden.
   final double maxWidth;
   final bool _hasCustomMaxWidth;
+
   /// Default width preset used when [maxWidth] is omitted.
   final SeedDialogSize size;
-  /// Optional body height cap; defaults to 80% of the viewport height.
+
+  /// Optional card height cap; defaults to 80% of the viewport height.
   final double? maxHeight;
+
   /// Body scrolling and scroll-fog visibility policies (both true by default).
   final bool scrollBody, showScrollFog;
-  /// Content padding; horizontal 24px by default.
-  final EdgeInsetsGeometry bodyPadding;
+  final EdgeInsetsGeometry _bodyPadding;
+
+  /// Content padding. The default is 24px horizontally for a scrolling body.
+  /// A non-scrolling body uses padding when explicitly supplied.
+  EdgeInsetsGeometry get bodyPadding =>
+      identical(_bodyPadding, _defaultBodyPadding)
+      ? _scrollingBodyPadding
+      : _bodyPadding;
 
   /// Creates the dialog card without pushing a route.
   ///
@@ -496,9 +557,12 @@ class SeedDialog extends StatelessWidget {
     this.maxHeight,
     this.scrollBody = true,
     this.showScrollFog = true,
-    this.bodyPadding = const EdgeInsets.symmetric(horizontal: 24),
+    EdgeInsetsGeometry bodyPadding = _defaultBodyPadding,
   }) : maxWidth = maxWidth ?? (size == SeedDialogSize.large ? 800 : 480),
-       _hasCustomMaxWidth = maxWidth != null;
+       _hasCustomMaxWidth = maxWidth != null,
+       // Retain the public named parameter while tracking omission privately.
+       // ignore: prefer_initializing_formals
+       _bodyPadding = bodyPadding;
 
   @override
   Widget build(BuildContext context) {
@@ -506,6 +570,19 @@ class SeedDialog extends StatelessWidget {
     final typography = context.seedTypography;
     final mediaQuery = MediaQuery.of(context);
     final double maxHeight = this.maxHeight ?? mediaQuery.size.height * 0.8;
+    final body = scrollBody
+        ? SeedScrollArea(
+            padding: bodyPadding,
+            showFog: showScrollFog,
+            fogOnlyWhenScrollable: true,
+            focusableWhenScrollable: true,
+            fogSize: 48,
+            showScrolledDivider: true,
+            child: content,
+          )
+        : identical(_bodyPadding, _defaultBodyPadding)
+        ? content
+        : Padding(padding: bodyPadding, child: content);
 
     Widget? effectiveFooter = footer;
     if (effectiveFooter == null &&
@@ -525,7 +602,7 @@ class SeedDialog extends StatelessWidget {
       );
     }
 
-    return SafeArea(
+    return SeedDialogSafeArea(
       child: Padding(
         padding: mediaQuery.viewInsets,
         child: LayoutBuilder(
@@ -540,6 +617,99 @@ class SeedDialog extends StatelessWidget {
                     _hasCustomMaxWidth ? maxWidth : double.infinity,
                   )
                 : math.min(math.max(0.0, availableWidth - 40), maxWidth);
+            final heightLimit = math.min(maxHeight, constraints.maxHeight);
+            final heading =
+                header != null || title != null || description != null
+                ? Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      24,
+                      24,
+                      showCloseButton ? 52 : 24,
+                      16,
+                    ),
+                    child:
+                        header ??
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (title != null)
+                              Semantics(
+                                namesRoute: true,
+                                header: true,
+                                child: Text(
+                                  title!,
+                                  style: typography.t8Bold.copyWith(
+                                    color: colors.fg.neutral,
+                                  ),
+                                ),
+                              ),
+                            if (description != null) ...[
+                              if (title != null)
+                                const SizedBox(height: SeedDimension.x1_5),
+                              Text(
+                                description!,
+                                style: typography.t5Regular.copyWith(
+                                  color: colors.fg.neutralMuted,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                  )
+                : SizedBox(height: showCloseButton ? 65 : 0);
+            final card = Stack(
+              children: [
+                _DialogSections(
+                  heightLimit: heightLimit,
+                  scrollBody: scrollBody,
+                  header: heading,
+                  body: body,
+                  footer: effectiveFooter == null
+                      ? null
+                      : Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+                          child: effectiveFooter,
+                        ),
+                ),
+                if (showCloseButton)
+                  Positioned(
+                    // Icon starts at top 28/right 24, with a 52px tap target.
+                    top: 13,
+                    right: 9,
+                    child: Tooltip(
+                      message: SeedLocalizations.label(
+                        context,
+                        SeedLabel.close,
+                      ),
+                      child: SeedPressable(
+                        semanticsLabel: SeedLocalizations.label(
+                          context,
+                          SeedLabel.close,
+                        ),
+                        onTap: () => _closeSeedDialog(
+                          context,
+                          SeedOverlayDismissReason.closeButton,
+                        ),
+                        builder: (context, pressed) => Container(
+                          width: 52,
+                          height: 52,
+                          decoration: BoxDecoration(
+                            color: pressed
+                                ? colors.bg.transparentPressed
+                                : colors.bg.transparent,
+                            borderRadius: SeedBorderRadius.r3,
+                          ),
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 22,
+                            color: colors.fg.neutralSubtle,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
             return Center(
               child: Semantics(
                 scopesRoute: true,
@@ -550,9 +720,9 @@ class SeedDialog extends StatelessWidget {
                   constraints: BoxConstraints(
                     minHeight: math.min(
                       showCloseButton ? 65.0 : 0.0,
-                      math.min(maxHeight, constraints.maxHeight),
+                      heightLimit,
                     ),
-                    maxHeight: math.min(maxHeight, constraints.maxHeight),
+                    maxHeight: heightLimit,
                   ),
                   decoration: BoxDecoration(
                     color: colors.bg.layerFloating,
@@ -560,126 +730,10 @@ class SeedDialog extends StatelessWidget {
                   ),
                   child: Material(
                     color: Colors.transparent,
-                    child: Stack(
-                      children: [
-                        Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (header != null ||
-                                title != null ||
-                                description != null)
-                              Padding(
-                                padding: EdgeInsets.fromLTRB(
-                                  24,
-                                  24,
-                                  showCloseButton ? 52 : 24,
-                                  16,
-                                ),
-                                child:
-                                    header ??
-                                    Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        if (title != null)
-                                          Semantics(
-                                            namesRoute: true,
-                                            header: true,
-                                            child: Text(
-                                              title!,
-                                              style: typography.t8Bold.copyWith(
-                                                color: colors.fg.neutral,
-                                              ),
-                                            ),
-                                          ),
-                                        if (description != null) ...[
-                                          if (title != null)
-                                            const SizedBox(
-                                              height: SeedDimension.x1_5,
-                                            ),
-                                          Text(
-                                            description!,
-                                            style: typography.t5Regular
-                                                .copyWith(
-                                                  color: colors.fg.neutralMuted,
-                                                ),
-                                          ),
-                                        ],
-                                      ],
-                                    ),
-                              )
-                            else if (showCloseButton)
-                              SizedBox(
-                                height: math.min(
-                                  65,
-                                  math.min(maxHeight, constraints.maxHeight),
-                                ),
-                              ),
-                            Flexible(
-                              child: scrollBody
-                                  ? SeedScrollArea(
-                                      padding: bodyPadding,
-                                      showFog: showScrollFog,
-                                      fogOnlyWhenScrollable: true,
-                                      focusableWhenScrollable: true,
-                                      fogSize: 48,
-                                      showScrolledDivider: true,
-                                      child: content,
-                                    )
-                                  : content,
-                            ),
-                            if (effectiveFooter != null)
-                              Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  24,
-                                  16,
-                                  24,
-                                  24,
-                                ),
-                                child: effectiveFooter,
-                              ),
-                          ],
-                        ),
-                        if (showCloseButton)
-                          Positioned(
-                            // Icon starts at top 28/right 24; the 52px target
-                            // extends 15px around the 22px icon, as in React.
-                            top: 13,
-                            right: 9,
-                            child: Tooltip(
-                              message: SeedLocalizations.label(
-                                context,
-                                SeedLabel.close,
-                              ),
-                              child: SeedPressable(
-                                semanticsLabel: SeedLocalizations.label(
-                                  context,
-                                  SeedLabel.close,
-                                ),
-                                onTap: () => _closeSeedDialog(
-                                  context,
-                                  SeedOverlayDismissReason.closeButton,
-                                ),
-                                builder: (context, pressed) => Container(
-                                  width: 52,
-                                  height: 52,
-                                  decoration: BoxDecoration(
-                                    color: pressed
-                                        ? colors.bg.transparentPressed
-                                        : colors.bg.transparent,
-                                    borderRadius: SeedBorderRadius.r3,
-                                  ),
-                                  child: Icon(
-                                    Icons.close_rounded,
-                                    size: 22,
-                                    color: colors.fg.neutralSubtle,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
+                    child: CustomScrollView(
+                      primary: false,
+                      shrinkWrap: true,
+                      slivers: [SliverToBoxAdapter(child: card)],
                     ),
                   ),
                 ),
@@ -690,4 +744,136 @@ class SeedDialog extends StatelessWidget {
       ),
     );
   }
+}
+
+// Lay out the fixed sections once at their natural heights so this also works
+// with custom headers and footers that need real constraints (e.g. LayoutBuilder).
+class _DialogSections extends MultiChildRenderObjectWidget {
+  _DialogSections({
+    required this.heightLimit,
+    required this.scrollBody,
+    required Widget header,
+    required Widget body,
+    required Widget? footer,
+  }) : super(children: [header, body, ?footer]);
+
+  final double heightLimit;
+  final bool scrollBody;
+
+  @override
+  _RenderDialogSections createRenderObject(BuildContext context) =>
+      _RenderDialogSections(heightLimit, scrollBody);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderDialogSections renderObject,
+  ) {
+    renderObject.update(heightLimit, scrollBody);
+  }
+}
+
+class _DialogSectionParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderDialogSections extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _DialogSectionParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _DialogSectionParentData> {
+  _RenderDialogSections(this._heightLimit, this._scrollBody);
+
+  double _heightLimit;
+  bool _scrollBody;
+
+  void update(double heightLimit, bool scrollBody) {
+    if (_heightLimit == heightLimit && _scrollBody == scrollBody) {
+      return;
+    }
+    _heightLimit = heightLimit;
+    _scrollBody = scrollBody;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _DialogSectionParentData) {
+      child.parentData = _DialogSectionParentData();
+    }
+  }
+
+  @override
+  void performLayout() {
+    final header = firstChild!;
+    final body = childAfter(header)!;
+    final footer = childAfter(body);
+    final width = constraints.maxWidth;
+    final fixedConstraints = BoxConstraints.tightFor(width: width);
+    header.layout(fixedConstraints, parentUsesSize: true);
+    footer?.layout(fixedConstraints, parentUsesSize: true);
+    final available =
+        _heightLimit - header.size.height - (footer?.size.height ?? 0);
+    // Leave a full touch target in the body viewport or let the card scroll.
+    // A custom non-scrolling body still receives a finite height constraint.
+    final bodyHeightLimit = available >= SeedDimension.x12
+        ? available
+        : _scrollBody
+        ? double.infinity
+        : _heightLimit;
+    body.layout(
+      fixedConstraints.copyWith(maxHeight: bodyHeightLimit),
+      parentUsesSize: true,
+    );
+
+    var y = 0.0;
+    for (
+      var section = firstChild;
+      section != null;
+      section = childAfter(section)
+    ) {
+      (section.parentData! as _DialogSectionParentData).offset = Offset(0, y);
+      y += section.size.height;
+    }
+    size = constraints.constrain(Size(width, y));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
+}
+
+// Distinguish an omitted inset from an explicit 24px inset in a const call.
+const _scrollingBodyPadding = EdgeInsets.symmetric(horizontal: 24);
+const _defaultBodyPadding = _DefaultDialogBodyPadding();
+
+class _DefaultDialogBodyPadding extends EdgeInsets {
+  const _DefaultDialogBodyPadding() : super.symmetric(horizontal: 24);
+}
+
+/// Keeps the responsive Dialog's configuration while preserving its body state.
+SeedDialog seedDialogWithBody(SeedDialog dialog, Widget content) {
+  final padding = dialog.bodyPadding;
+  final usesDefaultPadding =
+      identical(dialog._bodyPadding, _defaultBodyPadding) &&
+      identical(padding, _scrollingBodyPadding);
+  return SeedDialog(
+    key: dialog.key,
+    title: dialog.title,
+    description: dialog.description,
+    header: dialog.header,
+    content: content,
+    footer: dialog.footer,
+    subAction: dialog.subAction,
+    secondaryAction: dialog.secondaryAction,
+    primaryAction: dialog.primaryAction,
+    showCloseButton: dialog.showCloseButton,
+    maxWidth: dialog.maxWidth,
+    size: dialog.size,
+    maxHeight: dialog.maxHeight,
+    scrollBody: dialog.scrollBody,
+    showScrollFog: dialog.showScrollFog,
+    bodyPadding: usesDefaultPadding ? _defaultBodyPadding : padding,
+  );
 }

@@ -123,6 +123,8 @@ Future<T?> showSeedSidePanel<T>({
 /// and backdrop dismissal come from [showSeedSidePanel] or a trigger wrapper.
 /// The preset [width] is capped to fit the available safe viewport; [maxWidth]
 /// optionally limits it further. [onClose] handles the close-button action.
+/// In a short viewport, overflowing header and footer content can scroll
+/// within their own sections while the body retains space to scroll.
 class SeedSidePanel extends StatefulWidget {
   /// Creates panel content with a fixed header, scrolling [body], and [footer].
   ///
@@ -170,7 +172,7 @@ class SeedSidePanel extends StatefulWidget {
   /// Optional padding around [body].
   final EdgeInsetsGeometry? bodyPadding;
 
-  /// Fixed bottom section, not part of the body scroll view.
+  /// Fixed section outside the scrollable body, above the safe area or keyboard.
   final Widget? footer;
 
   /// Close-button callback; caller must dismiss its owning route if needed.
@@ -289,115 +291,131 @@ class _SeedSidePanelState extends State<SeedSidePanel> {
                     padding: EdgeInsets.only(
                       left: widget.fromRight ? 0 : edgeInset,
                       right: widget.fromRight ? edgeInset : 0,
-                      bottom: insets.bottom,
+                      top: insets.top,
+                      bottom: math.max(
+                        insets.bottom,
+                        mediaQuery.viewInsets.bottom,
+                      ),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                    child: CustomMultiChildLayout(
+                      delegate: _SidePanelLayout(),
                       children: [
                         if (showHeader)
-                          Stack(
-                            children: [
-                              ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  minHeight: 70 + insets.top,
-                                ),
-                                child: Padding(
-                                  padding: EdgeInsets.fromLTRB(
-                                    24,
-                                    24 + insets.top,
-                                    !widget.showCloseButton ? 24 : 52,
-                                    16,
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      if (widget.titleWidget != null ||
-                                          widget.title.isNotEmpty)
-                                        DefaultTextStyle(
-                                          style: typography.t8Bold.copyWith(
-                                            color: colors.fg.neutral,
-                                          ),
-                                          child:
-                                              widget.titleWidget ??
-                                              Text(
-                                                widget.title,
-                                                style: typography.t8Bold
-                                                    .copyWith(
-                                                      color: colors.fg.neutral,
-                                                    ),
-                                              ),
-                                        ),
-                                      if (widget.descriptionWidget != null ||
-                                          (widget.description?.isNotEmpty ??
-                                              false)) ...[
-                                        // CSS flex gap exists only between
-                                        // rendered header elements.
-                                        if (widget.titleWidget != null ||
-                                            widget.title.isNotEmpty)
-                                          const SizedBox(height: 6),
-                                        DefaultTextStyle(
-                                          style: typography.t5Regular.copyWith(
-                                            color: colors.fg.neutralMuted,
-                                          ),
-                                          child:
-                                              widget.descriptionWidget ??
-                                              Text(
-                                                widget.description!,
-                                                style: typography.t5Regular
-                                                    .copyWith(
-                                                      color: colors
-                                                          .fg
-                                                          .neutralMuted,
-                                                    ),
-                                              ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              if (widget.showCloseButton)
-                                Positioned(
-                                  // The 52px target extends 15px around the 22px icon.
-                                  top: 13 + insets.top,
-                                  right: 9,
-                                  child: SeedPressable(
-                                    semanticsLabel: SeedLocalizations.label(
-                                      context,
-                                      SeedLabel.close,
+                          LayoutId(
+                            id: _SidePanelSection.header,
+                            child: Stack(
+                              children: [
+                                SingleChildScrollView(
+                                  primary: false,
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      minHeight: _sidePanelHeaderMinHeight,
                                     ),
-                                    onTap: () => _handleClose(
-                                      context,
-                                      SeedOverlayDismissReason.closeButton,
+                                    child: Padding(
+                                      padding: EdgeInsets.fromLTRB(
+                                        24,
+                                        24,
+                                        !widget.showCloseButton ? 24 : 52,
+                                        16,
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          if (widget.titleWidget != null ||
+                                              widget.title.isNotEmpty)
+                                            DefaultTextStyle(
+                                              style: typography.t8Bold.copyWith(
+                                                color: colors.fg.neutral,
+                                              ),
+                                              child:
+                                                  widget.titleWidget ??
+                                                  Text(
+                                                    widget.title,
+                                                    style: typography.t8Bold
+                                                        .copyWith(
+                                                          color:
+                                                              colors.fg.neutral,
+                                                        ),
+                                                  ),
+                                            ),
+                                          if (widget.descriptionWidget !=
+                                                  null ||
+                                              (widget.description?.isNotEmpty ??
+                                                  false)) ...[
+                                            // CSS flex gap exists only between
+                                            // rendered header elements.
+                                            if (widget.titleWidget != null ||
+                                                widget.title.isNotEmpty)
+                                              const SizedBox(height: 6),
+                                            DefaultTextStyle(
+                                              style: typography.t5Regular
+                                                  .copyWith(
+                                                    color:
+                                                        colors.fg.neutralMuted,
+                                                  ),
+                                              child:
+                                                  widget.descriptionWidget ??
+                                                  Text(
+                                                    widget.description!,
+                                                    style: typography.t5Regular
+                                                        .copyWith(
+                                                          color: colors
+                                                              .fg
+                                                              .neutralMuted,
+                                                        ),
+                                                  ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
                                     ),
-                                    builder: (context, pressed) =>
-                                        AnimatedContainer(
-                                          width: 52,
-                                          height: 52,
-                                          duration: mediaQuery.disableAnimations
-                                              ? Duration.zero
-                                              : SeedDuration.colorTransition,
-                                          curve: SeedCurves.easing,
-                                          decoration: BoxDecoration(
-                                            color: pressed
-                                                ? colors.bg.transparentPressed
-                                                : colors.bg.transparent,
-                                            borderRadius: SeedBorderRadius.r3,
-                                          ),
-                                          child: Center(
-                                            child: Icon(
-                                              Icons.close,
-                                              size: 22,
-                                              color: colors.fg.neutralSubtle,
+                                  ),
+                                ),
+                                if (widget.showCloseButton)
+                                  Positioned(
+                                    // The 52px target extends 15px around the 22px icon.
+                                    top: 13,
+                                    right: 9,
+                                    child: SeedPressable(
+                                      semanticsLabel: SeedLocalizations.label(
+                                        context,
+                                        SeedLabel.close,
+                                      ),
+                                      onTap: () => _handleClose(
+                                        context,
+                                        SeedOverlayDismissReason.closeButton,
+                                      ),
+                                      builder: (context, pressed) =>
+                                          AnimatedContainer(
+                                            width: 52,
+                                            height: 52,
+                                            duration:
+                                                mediaQuery.disableAnimations
+                                                ? Duration.zero
+                                                : SeedDuration.colorTransition,
+                                            curve: SeedCurves.easing,
+                                            decoration: BoxDecoration(
+                                              color: pressed
+                                                  ? colors.bg.transparentPressed
+                                                  : colors.bg.transparent,
+                                              borderRadius: SeedBorderRadius.r3,
+                                            ),
+                                            child: Center(
+                                              child: Icon(
+                                                Icons.close,
+                                                size: 22,
+                                                color: colors.fg.neutralSubtle,
+                                              ),
                                             ),
                                           ),
-                                        ),
+                                    ),
                                   ),
-                                ),
-                            ],
+                              ],
+                            ),
                           ),
-                        Expanded(
+                        LayoutId(
+                          id: _SidePanelSection.body,
                           child: Stack(
                             fit: StackFit.expand,
                             children: [
@@ -440,9 +458,18 @@ class _SeedSidePanelState extends State<SeedSidePanel> {
                           ),
                         ),
                         if (widget.footer != null)
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-                            child: widget.footer,
+                          LayoutId(
+                            id: _SidePanelSection.footer,
+                            child: SingleChildScrollView(
+                              primary: false,
+                              padding: const EdgeInsets.fromLTRB(
+                                24,
+                                16,
+                                24,
+                                24,
+                              ),
+                              child: widget.footer,
+                            ),
                           ),
                       ],
                     ),
@@ -455,4 +482,55 @@ class _SeedSidePanelState extends State<SeedSidePanel> {
       ),
     );
   }
+}
+
+enum _SidePanelSection { header, body, footer }
+
+const _sidePanelHeaderMinHeight = 70.0;
+
+class _SidePanelLayout extends MultiChildLayoutDelegate {
+  @override
+  void performLayout(Size size) {
+    // Leave room for a body control and the bottom scroll fog. Cap the
+    // reservations at a third of the available height in very short panels.
+    final minBodyHeight = math.min(96.0, size.height / 3);
+    final hasHeader = hasChild(_SidePanelSection.header);
+    final minHeaderHeight = hasHeader
+        ? math.min(_sidePanelHeaderMinHeight, size.height / 3)
+        : 0.0;
+    final slotConstraints = BoxConstraints.tightFor(width: size.width);
+
+    var footerTop = size.height;
+    if (hasChild(_SidePanelSection.footer)) {
+      final footerSize = layoutChild(
+        _SidePanelSection.footer,
+        slotConstraints.copyWith(
+          maxHeight: size.height - minBodyHeight - minHeaderHeight,
+        ),
+      );
+      footerTop -= footerSize.height;
+      positionChild(_SidePanelSection.footer, Offset(0, footerTop));
+    }
+
+    var headerHeight = 0.0;
+    if (hasHeader) {
+      headerHeight = layoutChild(
+        _SidePanelSection.header,
+        slotConstraints.copyWith(maxHeight: footerTop - minBodyHeight),
+      ).height;
+      positionChild(_SidePanelSection.header, Offset.zero);
+    }
+
+    layoutChild(
+      _SidePanelSection.body,
+      BoxConstraints.tightFor(
+        width: size.width,
+        height: footerTop - headerHeight,
+      ),
+    );
+    positionChild(_SidePanelSection.body, Offset(0, headerHeight));
+  }
+
+  @override
+  bool shouldRelayout(_SidePanelLayout oldDelegate) => false;
 }
