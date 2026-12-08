@@ -28,8 +28,10 @@ enum SeedChipVariant {
 enum SeedChipSize {
   /// Compact 32 px chip.
   small,
+
   /// Standard 36 px chip.
   medium,
+
   /// Large 40 px chip.
   large;
 
@@ -101,44 +103,58 @@ enum SeedChipSize {
 class SeedChip extends StatefulWidget {
   /// Chip caption, or an empty string for [SeedChip.iconOnly].
   final String label;
+
   /// Controlled checkbox state; null leaves selection internally managed.
   /// Supplying any checked-related property activates toggle semantics.
   final bool? checked;
+
   /// Initial checkbox state for an uncontrolled toggle; null means no toggle
   /// mode unless another checked-related argument is supplied.
   final bool? defaultChecked;
+
   /// Reports the proposed next checked state following activation.
   final ValueChanged<bool>? onCheckedChange;
+
   /// Indicates a mixed checkbox state, independent of [checked].
   final bool indeterminate;
   final bool? _selected;
+
   /// Deprecated selection alias; reflects initial/controlled configuration.
   @Deprecated('Use checked instead.')
   bool get selected => _selected ?? checked ?? defaultChecked ?? false;
+
   /// Deprecated alias callback; use [onCheckedChange] for toggles.
   @Deprecated('Use onCheckedChange instead.')
   final ValueChanged<bool>? onSelected;
+
   /// Ordinary button activation when no selection callback is provided.
   final VoidCallback? onPressed;
+
   /// Shows a separate delete icon whose tap invokes this callback.
   final VoidCallback? onDeleted;
+
   /// Prefix icon, suffix icon, avatar and image slots, respectively.
   /// A [prefixAvatar] takes precedence over [prefixImage] and [prefix].
   /// [prefixImage] takes precedence over [prefix]; [suffix] is hidden if
   /// [onDeleted] supplies a deletion control.
   final Widget? prefix, suffix, prefixAvatar, prefixImage;
+
   /// Styling recipe, default [SeedChipVariant.solid].
   final SeedChipVariant variant;
+
   /// Size preset, default [SeedChipSize.medium].
   final SeedChipSize size;
+
   /// User interaction availability, true by default.
   final bool enabled;
   final bool _iconOnly;
 
   /// Set by [SeedChipRadioGroup]: role radio like the official Chip.RadioItem.
   final bool _radioItem;
+
   /// Screen-reader name override, especially required for icon-only chips.
   final String? semanticsLabel;
+
   /// External focus node used for keyboard navigation.
   final FocusNode? focusNode;
   bool get _toggle =>
@@ -146,6 +162,7 @@ class SeedChip extends StatefulWidget {
       defaultChecked != null ||
       onCheckedChange != null ||
       indeterminate;
+
   /// Creates a label chip corresponding to React `Chip.Button` or `Chip.Toggle`.
   ///
   /// With no checked-related inputs, [onPressed] makes it a button. Supplying
@@ -246,21 +263,27 @@ class SeedChip extends StatefulWidget {
 
 class _SeedChipState extends State<SeedChip> {
   late bool _checked = widget.defaultChecked ?? false;
+
+  bool get _effectiveChecked =>
+      widget._selected ?? widget.checked ?? (widget._toggle ? _checked : false);
+
+  void _handleSelection() {
+    final next = !_effectiveChecked;
+    if (widget._toggle) {
+      if (widget.checked == null && widget._selected == null) {
+        setState(() => _checked = next);
+      }
+      widget.onCheckedChange?.call(next);
+    }
+    widget.onSelected?.call(next);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final checked =
-        widget._selected ??
-        widget.checked ??
-        (widget._toggle ? _checked : false);
-    final onSelected = widget._toggle
-        ? (bool next) {
-            if (widget.checked == null && widget._selected == null) {
-              setState(() => _checked = next);
-            }
-            widget.onCheckedChange?.call(next);
-            widget.onSelected?.call(next);
-          }
-        : widget.onSelected;
+    final checked = _effectiveChecked;
+    final onSelect = widget._toggle || widget.onSelected != null
+        ? _handleSelection
+        : null;
     if (widget._iconOnly) {
       return _SeedChipControl.iconOnly(
         icon: widget.prefix!,
@@ -269,7 +292,7 @@ class _SeedChipState extends State<SeedChip> {
         selected: checked,
         indeterminate: widget.indeterminate,
         checkboxSemantics: widget._toggle,
-        onSelected: onSelected,
+        onSelect: onSelect,
         onPressed: widget.onPressed,
         variant: widget.variant,
         size: widget.size,
@@ -282,7 +305,7 @@ class _SeedChipState extends State<SeedChip> {
       indeterminate: widget.indeterminate,
       checkboxSemantics: widget._toggle,
       radioSemantics: widget._radioItem,
-      onSelected: onSelected,
+      onSelect: onSelect,
       onPressed: widget.onPressed,
       onDeleted: widget.onDeleted,
       prefix: widget.prefix,
@@ -309,7 +332,7 @@ class _SeedChipControl extends StatelessWidget {
 
   /// Chip.RadioItem: role radio in a mutually exclusive group.
   final bool radioSemantics;
-  final ValueChanged<bool>? onSelected;
+  final VoidCallback? onSelect;
   final VoidCallback? onPressed;
   final VoidCallback? onDeleted;
   final Widget? prefix;
@@ -328,7 +351,7 @@ class _SeedChipControl extends StatelessWidget {
     this.indeterminate = false,
     this.checkboxSemantics = false,
     this.radioSemantics = false,
-    this.onSelected,
+    this.onSelect,
     this.onPressed,
     this.onDeleted,
     this.prefix,
@@ -349,7 +372,7 @@ class _SeedChipControl extends StatelessWidget {
     this.selected = false,
     this.indeterminate = false,
     this.checkboxSemantics = false,
-    this.onSelected,
+    this.onSelect,
     this.onPressed,
     this.variant = SeedChipVariant.solid,
     this.size = SeedChipSize.medium,
@@ -363,7 +386,7 @@ class _SeedChipControl extends StatelessWidget {
        radioSemantics = false,
        _iconOnly = true;
 
-  bool get _isClickable => enabled && (onSelected != null || onPressed != null);
+  bool get _isClickable => enabled && (onSelect != null || onPressed != null);
 
   @override
   Widget build(BuildContext context) {
@@ -384,32 +407,27 @@ class _SeedChipControl extends StatelessWidget {
     }
 
     final prefix = prefixAvatar ?? prefixImage ?? this.prefix;
+    // Put the override on the caption so the delete action keeps its own node.
+    final useCaptionSemantics = onDeleted != null && semanticsLabel != null;
     return SeedPressable(
-      semanticsLabel: semanticsLabel,
+      semanticsLabel: useCaptionSemantics ? null : semanticsLabel,
       focusNode: focusNode,
       enabled: _isClickable,
-      selected: !checkboxSemantics && !radioSemantics && onSelected != null
+      selected: !checkboxSemantics && !radioSemantics && onSelect != null
           ? selected
           : null,
-      checked: (checkboxSemantics || radioSemantics) && onSelected != null
+      checked: (checkboxSemantics || radioSemantics) && onSelect != null
           ? selected
           : null,
       inMutuallyExclusiveGroup: radioSemantics ? true : null,
-      semanticButton: !radioSemantics,
-      mixed: checkboxSemantics && onSelected != null ? indeterminate : null,
-      onTap: () {
-        if (onSelected != null) {
-          onSelected!(!selected);
-        } else if (onPressed != null) {
-          onPressed!();
-        }
-      },
+      semanticButton: !checkboxSemantics && !radioSemantics,
+      mixed: checkboxSemantics && onSelect != null ? indeterminate : null,
+      onTap: onSelect ?? onPressed,
       builder: (context, isPressed) {
         final (bgColor, fgColor, strokeColor) = _resolveColors(
           colors: colors,
           isPressed: isPressed,
         );
-
         return Opacity(
           opacity: enabled ? 1 : 0.5,
           child: AnimatedContainer(
@@ -429,17 +447,18 @@ class _SeedChipControl extends StatelessWidget {
             // edge; only an avatar and the wider delete target sit on it. React's
             // stroke is an inset shadow, so it must not add to the width.
             padding:
-                EdgeInsets.only(
-                  left: _iconOnly || prefixAvatar != null || prefixImage != null
+                EdgeInsetsDirectional.only(
+                  start:
+                      _iconOnly || prefixAvatar != null || prefixImage != null
                       ? size.rootPaddingX
                       : size.rootPaddingX + SeedDimension.x1_5,
-                  right: _iconOnly || onDeleted != null
+                  end: _iconOnly || onDeleted != null
                       ? size.rootPaddingX
                       : size.rootPaddingX + SeedDimension.x1_5,
                 ) -
                 (strokeColor != null
-                    ? const EdgeInsets.symmetric(horizontal: 1)
-                    : EdgeInsets.zero),
+                    ? const EdgeInsetsDirectional.symmetric(horizontal: 1)
+                    : EdgeInsetsDirectional.zero),
             decoration: BoxDecoration(
               color: bgColor,
               borderRadius: size.borderRadius,
@@ -455,29 +474,38 @@ class _SeedChipControl extends StatelessWidget {
                 if (prefix != null) ...[
                   IconTheme(
                     data: IconThemeData(color: fgColor, size: size.iconSize),
-                    child: prefixAvatar != null || prefixImage != null
-                        ? ClipRRect(
-                            borderRadius: prefixAvatar != null
-                                ? SeedBorderRadius.full
-                                : SeedBorderRadius.r1,
-                            child: SizedBox.square(
-                              dimension: size == SeedChipSize.small
-                                  ? 20
-                                  : size == SeedChipSize.medium
-                                  ? 24
-                                  : 28,
-                              child: prefix,
-                            ),
-                          )
-                        : prefix,
+                    child: ExcludeSemantics(
+                      excluding: useCaptionSemantics,
+                      child: prefixAvatar != null || prefixImage != null
+                          ? ClipRRect(
+                              borderRadius: prefixAvatar != null
+                                  ? SeedBorderRadius.full
+                                  : SeedBorderRadius.r1,
+                              child: SizedBox.square(
+                                dimension: size == SeedChipSize.small
+                                    ? 20
+                                    : size == SeedChipSize.medium
+                                    ? 24
+                                    : 28,
+                                child: prefix,
+                              ),
+                            )
+                          : prefix,
+                    ),
                   ),
                   if (!_iconOnly) const SizedBox(width: SeedDimension.x1_5),
                 ],
                 if (!_iconOnly)
-                  Text(
-                    label,
-                    style: textStyle.copyWith(color: fgColor),
-                    maxLines: 1,
+                  Flexible(
+                    child: Text(
+                      label,
+                      semanticsLabel: useCaptionSemantics
+                          ? semanticsLabel
+                          : null,
+                      style: textStyle.copyWith(color: fgColor),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 if (onDeleted != null) ...[
                   const SizedBox(width: SeedDimension.x1_5),
@@ -587,12 +615,16 @@ class SeedChipOption<T> {
     this.prefix,
     this.enabled = true,
   });
+
   /// Unique selection identity compared using `==`.
   final T value;
+
   /// Visible chip text.
   final String label;
+
   /// Optional leading icon.
   final Widget? prefix;
+
   /// Whether this particular option can receive interaction (default true).
   final bool enabled;
 }
@@ -621,26 +653,34 @@ class SeedChipRadioGroup<T> extends StatefulWidget {
     this.semanticsLabel,
   }) : onChanged = onValueChange ?? onChanged,
        assert(onValueChange == null || onChanged == null);
+
   /// Choice options displayed in a wrapped row with an 8 px gap.
   final List<SeedChipOption<T>> options;
 
   /// Accessible name of the radio group, like the official `aria-label`.
   final String? semanticsLabel;
+
   /// Controlled selection and initial uncontrolled selection, respectively.
   /// Passing [value] null and [controlled] true represents no selection.
   final T? value, defaultValue;
+
   /// Deprecated callback alias; use [onValueChange].
   @Deprecated('Use onValueChange instead.')
   final ValueChanged<T>? onChanged;
+
   /// Called with the newly selected option value.
   ValueChanged<T>? get onValueChange => onChanged;
+
   /// Global interaction flag and explicit parent-state ownership flag.
   /// [enabled] defaults true; [controlled] defaults false.
   final bool enabled, controlled;
+
   /// Visible group label and optional supporting description.
   final String? label, description;
+
   /// Chip style applied to every radio option.
   final SeedChipVariant variant;
+
   /// Chip size applied to every radio option.
   final SeedChipSize size;
   @override

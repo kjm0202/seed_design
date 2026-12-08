@@ -1,4 +1,5 @@
 import '../../foundations/feedback/seed_control.dart';
+import 'selection_mark_scale.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart' show SemanticsValidationResult;
@@ -84,7 +85,6 @@ class SeedCheckmark extends StatelessWidget {
     final bool isActive = isChecked || isIndeterminate;
 
     Color bgColor;
-    Color strokeColor;
     Color iconColor;
 
     if (variant == SeedCheckboxShape.ghost) {
@@ -99,7 +99,6 @@ class SeedCheckmark extends StatelessWidget {
                             : SeedPalette.gray200Light))
                 : colors.bg.transparentPressed)
           : colors.bg.transparent;
-      strokeColor = colors.bg.transparent;
       iconColor = !enabled
           ? colors.fg.disabled
           : isActive
@@ -109,7 +108,6 @@ class SeedCheckmark extends StatelessWidget {
           : colors.fg.placeholder;
     } else if (!enabled) {
       bgColor = colors.bg.disabled;
-      strokeColor = colors.stroke.neutralWeak;
       iconColor = colors.fg.disabled;
     } else {
       bgColor = isActive
@@ -123,22 +121,23 @@ class SeedCheckmark extends StatelessWidget {
           : pressed
           ? colors.bg.transparentPressed
           : colors.bg.transparent;
-      strokeColor = isActive
-          ? colors.bg.transparent
-          : colors.stroke.neutralWeak;
       iconColor = tone == SeedControlTone.brand
           ? colors.fg.onBrandSolid
           : colors.fg.onNeutralSolid;
     }
 
-    return Container(
+    return AnimatedContainer(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : SeedDuration.colorTransition,
+      curve: SeedCurves.easing,
       width: size.markSize,
       height: size.markSize,
       decoration: BoxDecoration(
         color: bgColor,
         borderRadius: SeedBorderRadius.r1,
-        border: variant == SeedCheckboxShape.square && !(enabled && isActive)
-            ? Border.all(color: strokeColor)
+        border: variant == SeedCheckboxShape.square && !isActive
+            ? Border.all(color: colors.stroke.neutralWeak)
             : null,
       ),
       alignment: Alignment.center,
@@ -233,11 +232,13 @@ class SeedCheckbox extends StatefulWidget {
   final bool indeterminate;
   final Object? _legacyValue;
   bool get _legacy => !identical(_legacyValue, _checkboxValueOmitted);
+
   /// Legacy tristate value: true, false or null (mixed).
   @Deprecated('Use checked and indeterminate instead.')
   bool? get value => _legacy
       ? _legacyValue as bool?
       : (indeterminate ? null : checked ?? defaultChecked);
+
   /// Legacy nullable callback supporting the tristate cycle.
   @Deprecated('Use onCheckedChange instead.')
   final ValueChanged<bool?>? onChanged;
@@ -275,6 +276,7 @@ class SeedCheckbox extends StatefulWidget {
 
   /// Flutter compatibility mode; use independent indeterminate in new code.
   final bool tristate;
+
   /// Visible label weight, regular by default.
   final SeedLabelWeight weight;
 
@@ -285,17 +287,21 @@ class SeedCheckbox extends StatefulWidget {
 
 class _SeedCheckboxState extends State<SeedCheckbox> {
   late bool _checked = widget.defaultChecked;
+  // Preserve the pressable when validation adds or removes its semantics.
+  final _controlKey = GlobalKey();
+
   @override
   Widget build(BuildContext context) {
     final checked = widget.checked ?? _checked;
     final control = _SeedCheckboxControl(
+      key: _controlKey,
       value: widget._legacy
           ? widget._legacyValue as bool?
           : (widget.indeterminate ? null : checked),
       onChanged: widget._legacy
           ? widget.onChanged
           : (_) {
-              final next = !checked;
+              final next = !(widget.checked ?? _checked);
               if (widget.checked == null) setState(() => _checked = next);
               widget.onCheckedChange?.call(next);
               widget.onChanged?.call(next);
@@ -339,6 +345,7 @@ class _SeedCheckboxControl extends StatelessWidget {
   final SeedLabelWeight weight;
 
   const _SeedCheckboxControl({
+    super.key,
     required this.value,
     required this.onChanged,
     this.label,
@@ -387,16 +394,9 @@ class _SeedCheckboxControl extends StatelessWidget {
                   : colors.fg.disabled,
             );
 
-    Widget mark(bool pressed, bool scalePressed) => AnimatedScale(
-      scale: scalePressed
-          ? SeedScaleCalculator.calculateScale(
-              width: size.markSize,
-              height: size.markSize,
-              disableAnimations: MediaQuery.disableAnimationsOf(context),
-            )
-          : 1,
-      duration: SeedDuration.pressedScale,
-      curve: SeedCurves.pressedScale,
+    Widget mark(bool pressed, bool scalePressed) => SelectionMarkScale(
+      size: Size.square(size.markSize),
+      pressed: scalePressed,
       child: SeedCheckmark(
         value: value,
         variant: variant,
@@ -466,16 +466,19 @@ class _SeedCheckboxControl extends StatelessWidget {
         // Official checkbox recipe: the root is `align-items: flex-start`;
         // the mark and a text label each get a top margin that centers them
         // on the first line, so wrapped labels keep the mark on line one.
+        final customLabel = this.customLabel;
         final topAligned = customLabel == null;
-        final labelLineHeight =
-            MediaQuery.textScalerOf(context).scale(textStyle.fontSize!) *
-            (textStyle.height ?? 1);
+        final labelLineHeight = topAligned
+            ? MediaQuery.textScalerOf(context).scale(textStyle.fontSize!) *
+                  (textStyle.height ?? 1)
+            : rootHeight;
         // CSS label margin-top is `rootHeight / 2 - lineHeight / 2` and may
         // go negative at large text; moving the mark down by that amount
         // keeps both centered on the first line without overflowing the row.
         final labelShift = (rootHeight - labelLineHeight) / 2;
         final markTop =
-            (rootHeight - size.markSize) / 2 - (labelShift < 0 ? labelShift : 0);
+            (rootHeight - size.markSize) / 2 -
+            (labelShift < 0 ? labelShift : 0);
         final labelTop = labelShift < 0 ? 0.0 : labelShift;
         return ConstrainedBox(
           constraints: BoxConstraints(minHeight: rootHeight),
@@ -487,22 +490,21 @@ class _SeedCheckboxControl extends StatelessWidget {
             children: [
               if (topAligned)
                 Padding(
-                  padding: EdgeInsets.only(
-                    top: markTop,
-                  ),
+                  padding: EdgeInsets.only(top: markTop),
                   child: focusedMark,
                 )
               else
                 focusedMark,
               const SizedBox(width: SeedDimension.x2),
               if (customLabel != null)
-                customLabel!
+                // A caller may already have set the label's Row flex.
+                customLabel is Flexible
+                    ? customLabel
+                    : Flexible(child: customLabel)
               else if (label != null)
                 Flexible(
                   child: Padding(
-                    padding: EdgeInsets.only(
-                      top: labelTop,
-                    ),
+                    padding: EdgeInsets.only(top: labelTop),
                     child: Text(label!, style: textStyle),
                   ),
                 ),
@@ -514,8 +516,8 @@ class _SeedCheckboxControl extends StatelessWidget {
   }
 }
 
-/// The official `CheckboxGroup`: stacks checkboxes vertically with the
-/// group's 4px gap.
+/// Stacks checkboxes vertically with a 4px gap and stretches each row when
+/// the available width is finite.
 ///
 /// It only lays the options out. For a labelled group with a description or
 /// an error, wrap it in a [SeedFieldset].
@@ -527,10 +529,14 @@ class SeedCheckboxGroup extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.start,
-    spacing: SeedDimension.x1,
-    children: children,
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: constraints.hasBoundedWidth
+          ? CrossAxisAlignment.stretch
+          : CrossAxisAlignment.start,
+      spacing: SeedDimension.x1,
+      children: children,
+    ),
   );
 }

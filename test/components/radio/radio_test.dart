@@ -8,8 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 import 'package:flutter/rendering.dart';
 
@@ -397,6 +397,99 @@ void main() {
         expect(of(radioGroup), SemanticsValidationResult.none);
         semantics.dispose();
       });
+
+      for (final initiallyInvalid in [false, true]) {
+        testWidgets('custom label keeps editing when invalid changes from '
+            '$initiallyInvalid to ${!initiallyInvalid}', (tester) async {
+          const fieldKey = ValueKey('contact-details');
+          const options = Column(
+            children: [
+              SeedRadio<String>(value: 'email', label: 'Email'),
+              SeedRadio<String>(
+                key: ValueKey('other-contact'),
+                value: 'other',
+                customLabel: TextField(key: fieldKey),
+              ),
+            ],
+          );
+          Widget group(bool invalid, String error) => host(
+            SeedRadioGroup<String>(
+              label: 'Contact',
+              description: 'Pick one',
+              defaultValue: 'other',
+              invalid: invalid,
+              errorMessage: error,
+              child: options,
+            ),
+          );
+
+          await tester.pumpWidget(group(initiallyInvalid, 'Required'));
+          final field = find.byKey(fieldKey);
+          final editor = find.descendant(
+            of: field,
+            matching: find.byType(EditableText),
+          );
+          const text = 'Keep my contact detail';
+          await tester.enterText(field, text);
+          final draft = TextEditingValue(
+            text: text,
+            selection: TextSelection.collapsed(offset: text.length),
+            composing: TextRange(start: 16, end: text.length),
+          );
+          tester.testTextInput.updateEditingValue(draft);
+          await tester.pump();
+          final editorState = tester.state<EditableTextState>(editor);
+          final editable = tester.widget<EditableText>(editor);
+          expect(editable.controller.value, draft);
+          expect(editable.focusNode.hasPrimaryFocus, isTrue);
+          tester.testTextInput.log.clear();
+
+          await tester.pumpWidget(group(!initiallyInvalid, 'Required'));
+          final updatedEditor = tester.widget<EditableText>(editor);
+          expect(
+            (
+              value: updatedEditor.controller.value,
+              sameState: identical(tester.state(editor), editorState),
+              sameController: identical(
+                updatedEditor.controller,
+                editable.controller,
+              ),
+              sameFocusNode: identical(
+                updatedEditor.focusNode,
+                editable.focusNode,
+              ),
+              focused: updatedEditor.focusNode.hasPrimaryFocus,
+            ),
+            (
+              value: draft,
+              sameState: true,
+              sameController: true,
+              sameFocusNode: true,
+              focused: true,
+            ),
+          );
+          expect(
+            find.text('Required'),
+            initiallyInvalid ? findsNothing : findsOneWidget,
+          );
+          expect(
+            find.text('Pick one'),
+            initiallyInvalid ? findsOneWidget : findsNothing,
+          );
+          expect(
+            tester.testTextInput.log.map((call) => call.method),
+            isNot(contains(anyOf('TextInput.clearClient', 'TextInput.hide'))),
+          );
+
+          final committed = TextEditingValue(
+            text: '$text.',
+            selection: TextSelection.collapsed(offset: text.length + 1),
+          );
+          tester.testTextInput.updateEditingValue(committed);
+          await tester.pump();
+          expect(updatedEditor.controller.value, committed);
+        });
+      }
     });
   });
 }

@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_host.dart';
 
 SeedSideNavigation navigation({String? selectedId, VoidCallback? onParent}) =>
     SeedSideNavigation(
@@ -53,6 +53,25 @@ void main() {
       );
       expect(find.byType(SeedDivider), findsOneWidget);
     });
+  });
+
+  testWidgets('ListHeader reserves a gap only with a suffix', (tester) async {
+    const title = 'A long section title that wraps in this narrow header';
+    const suffixKey = Key('suffix');
+    Future<void> pump(Widget? suffix) => tester.pumpWidget(
+      seedAppSized(
+        SeedListHeader(title: title, padding: EdgeInsets.zero, suffix: suffix),
+        width: 160,
+      ),
+    );
+    await pump(const SizedBox(key: suffixKey, width: 32, height: 12));
+    expect(
+      tester.getTopLeft(find.byKey(suffixKey)).dx -
+          tester.getTopRight(find.text(title)).dx,
+      10,
+    );
+    await pump(null);
+    expect(tester.getSize(find.text(title)).width, 160);
   });
 
   group('link row', () {

@@ -1,4 +1,5 @@
 import '../../foundations/feedback/seed_control.dart';
+import 'selection_mark_scale.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart' show SemanticsValidationResult;
@@ -218,22 +219,26 @@ class _SeedSwitchGraphic extends StatelessWidget {
     final reduce = MediaQuery.disableAnimationsOf(context);
     final duration = reduce ? Duration.zero : SeedDuration.d3;
     final colorDuration = reduce ? Duration.zero : SeedDuration.d1;
-    final scaleDuration = reduce ? Duration.zero : SeedDuration.pressedScale;
-    return AnimatedScale(
-      duration: scaleDuration,
-      curve: SeedCurves.pressedScale,
-      scale: (SeedInteractionState.maybeOf(context)?.pressed ?? false)
-          ? SeedScaleCalculator.calculateScale(
-              width: size.trackWidth,
-              height: size.trackHeight,
-              disableAnimations: reduce,
-            )
-          : 1,
-      child: Opacity(
-        opacity: enabled ? 1 : 0.38,
+    const colorDelay = Duration(milliseconds: 20);
+    final delayedDuration = reduce ? Duration.zero : colorDelay + colorDuration;
+    return SelectionMarkScale(
+      size: Size(size.trackWidth, size.trackHeight),
+      pressed: SeedInteractionState.maybeOf(context)?.pressed ?? false,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(end: enabled ? 1 : 0.38),
+        duration: colorDuration,
+        curve: SeedCurves.easing,
+        builder: (context, opacity, child) =>
+            Opacity(opacity: opacity, child: child),
         child: AnimatedContainer(
-          duration: colorDuration,
-          curve: SeedCurves.easing,
+          duration: delayedDuration,
+          curve: reduce
+              ? Curves.linear
+              : Interval(
+                  colorDelay.inMicroseconds / delayedDuration.inMicroseconds,
+                  1,
+                  curve: SeedCurves.easing,
+                ),
           width: size.trackWidth,
           height: size.trackHeight,
           padding: EdgeInsets.all((size.trackHeight - size.thumbSize) / 2),
@@ -363,6 +368,9 @@ class SeedSwitch extends StatefulWidget {
 
 class _SeedSwitchState extends State<SeedSwitch> {
   late bool _value = widget.defaultValue;
+  // Preserve the pressable when validation adds or removes its semantics.
+  final _controlKey = GlobalKey();
+
   bool get _checked => widget.value ?? _value;
 
   void _toggle() {
@@ -388,6 +396,7 @@ class _SeedSwitchState extends State<SeedSwitch> {
   Widget _buildControl(BuildContext context) {
     if (widget.label == null) {
       return SeedSwitchMark(
+        key: _controlKey,
         checked: _checked,
         tone: widget.tone,
         onCheckedChange: (_) => _toggle(),
@@ -418,6 +427,7 @@ class _SeedSwitchState extends State<SeedSwitch> {
     final labelTop = labelShift < 0 ? 0.0 : labelShift;
     final interactive = widget.enabled && SeedControlScope.enabledOf(context);
     return SeedPressable(
+      key: _controlKey,
       enabled: interactive,
       semanticButton: false,
       activateOnEnter: false,
@@ -440,9 +450,7 @@ class _SeedSwitchState extends State<SeedSwitch> {
           },
           children: [
             Padding(
-              padding: EdgeInsets.only(
-                top: markTop,
-              ),
+              padding: EdgeInsets.only(top: markTop),
               child: SeedControlFocusRing(
                 borderRadius: BorderRadius.circular(999),
                 child: _SeedSwitchGraphic(
@@ -456,9 +464,7 @@ class _SeedSwitchState extends State<SeedSwitch> {
             ),
             Flexible(
               child: Padding(
-                padding: EdgeInsets.only(
-                  top: labelTop,
-                ),
+                padding: EdgeInsets.only(top: labelTop),
                 child: Text(
                   widget.label!,
                   style: style.copyWith(

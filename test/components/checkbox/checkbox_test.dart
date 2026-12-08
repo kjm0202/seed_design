@@ -1,11 +1,39 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 void main() {
+  group('Keyboard activation', () {
+    setUpAll(loadSeedTestFonts);
+    testWidgets('Space toggles a checkbox and Enter does not', (tester) async {
+      var value = false;
+      await tester.pumpWidget(
+        fontApp(
+          StatefulBuilder(
+            builder: (context, setState) => SeedCheckbox(
+              label: 'Terms',
+              value: value,
+              onChanged: (next) => setState(() => value = next ?? false),
+            ),
+          ),
+        ),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(value, isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(value, isTrue);
+    });
+  });
+
   group('tristate', () {
     testWidgets('tristate checkbox exposes mixed state', (tester) async {
       await tester.pumpWidget(
@@ -105,6 +133,58 @@ void main() {
     );
   });
 
+  group('checkmark border', () {
+    for (final dark in [false, true]) {
+      testWidgets('square stroke depends on selection in dark=$dark', (
+        tester,
+      ) async {
+        final marks = [
+          for (final variant in SeedCheckboxVariant.values)
+            for (final size in SeedCheckboxSize.values)
+              for (final tone in SeedControlTone.values)
+                for (final enabled in [false, true])
+                  for (final pressed in [false, true])
+                    for (final value in [false, true, null])
+                      SeedCheckmark(
+                        value: value,
+                        variant: variant,
+                        size: size,
+                        tone: tone,
+                        enabled: enabled,
+                        pressed: pressed,
+                      ),
+        ];
+        await tester.pumpWidget(scaledApp(Wrap(children: marks), dark: dark));
+
+        final failures = <String>[];
+        for (final mark in marks) {
+          final surface = find
+              .descendant(
+                of: find.byWidget(mark),
+                matching: find.byType(DecoratedBox),
+              )
+              .first;
+          final decoration =
+              tester.widget<DecoratedBox>(surface).decoration as BoxDecoration;
+          final width = decoration.border?.top.width ?? 0;
+          final expected =
+              mark.variant == SeedCheckboxVariant.square && mark.value == false
+              ? 1
+              : 0;
+          expect(tester.getSize(surface), Size.square(mark.size.markSize));
+          if (width != expected) {
+            failures.add(
+              '${mark.variant.name}/${mark.size.name}/${mark.tone.name} '
+              'enabled=${mark.enabled} pressed=${mark.pressed} '
+              'value=${mark.value}: expected $expected, got $width',
+            );
+          }
+        }
+        expect(failures, isEmpty, reason: failures.join('\n'));
+      });
+    }
+  });
+
   group('label alignment', () {
     const longLabel =
         '새로운 메시지가 도착할 때마다 푸시 알림을 받을 수 있습니다. 언제든지 변경할 수 있어요. '
@@ -174,11 +254,50 @@ void main() {
     );
 
     group('CheckboxGroup', () {
-      testWidgets('stacks checkboxes with a 4px gap, start aligned', (
+      for (final direction in TextDirection.values) {
+        testWidgets('bounded group accepts a trailing row tap in $direction', (
+          tester,
+        ) async {
+          final changes = <bool>[];
+          const first = ValueKey('first');
+          await tester.pumpWidget(
+            host(
+              Directionality(
+                textDirection: direction,
+                child: SeedCheckboxGroup(
+                  children: [
+                    SeedCheckbox(
+                      key: first,
+                      label: 'One',
+                      onCheckedChange: changes.add,
+                    ),
+                    const SeedCheckbox(label: 'Another longer choice'),
+                  ],
+                ),
+              ),
+              width: 300,
+            ),
+          );
+
+          final group = tester.getRect(find.byType(SeedCheckboxGroup));
+          final row = tester.getRect(find.byKey(first));
+          final trailingX = direction == TextDirection.ltr
+              ? group.right - 8
+              : group.left + 8;
+          await tester.tapAt(Offset(trailingX, row.center.dy));
+          await tester.pumpAndSettle();
+          expect(changes, [
+            true,
+          ], reason: 'row ${row.width} / group ${group.width}');
+          expect(row.width, group.width);
+        });
+      }
+
+      testWidgets('fills loose bounded width and keeps the 4px gap', (
         tester,
       ) async {
         await tester.pumpWidget(
-          host(
+          seedAppCentered(
             const SeedCheckboxGroup(
               children: [
                 SeedCheckbox(label: 'Email'),
@@ -192,10 +311,38 @@ void main() {
         final first = tester.getRect(boxes.at(0));
         final second = tester.getRect(boxes.at(1));
         final third = tester.getRect(boxes.at(2));
+        expect(first.width, tester.getSize(find.byType(Scaffold)).width);
         expect(second.top - first.bottom, 4);
         expect(third.top - second.bottom, 4);
         expect(second.left, first.left);
         expect(third.left, first.left);
+        expect(second.right, first.right);
+        expect(third.right, first.right);
+      });
+
+      testWidgets('keeps finite row sizes in an unbounded horizontal layout', (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          seedAppCentered(
+            const Row(
+              children: [
+                SeedCheckboxGroup(
+                  children: [
+                    SeedCheckbox(label: 'One'),
+                    SeedCheckbox(label: 'Another longer choice'),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+        final boxes = find.byType(SeedCheckbox);
+        final first = tester.getRect(boxes.at(0));
+        final second = tester.getRect(boxes.at(1));
+        expect(first.width, lessThan(second.width));
+        expect(first.left, second.left);
+        expect(second.top - first.bottom, 4);
       });
     });
   });

@@ -1,10 +1,11 @@
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 import 'dart:ui' show Tristate;
 
@@ -200,6 +201,58 @@ void main() {
         }
       },
     );
+
+    testWidgets(
+      'switch track color waits 20 ms while disabled opacity starts immediately',
+      (tester) async {
+        final root = find.byType(SeedSwitchMark);
+        final paintedTrack = find
+            .descendant(
+              of: root,
+              matching: find.byElementPredicate((element) {
+                final widget = element.widget;
+                final box = element.renderObject;
+                return widget is DecoratedBox &&
+                    widget.position == DecorationPosition.background &&
+                    widget.decoration is BoxDecoration &&
+                    (widget.decoration as BoxDecoration).color != null &&
+                    box is RenderBox &&
+                    box.hasSize &&
+                    box.size == const Size(52, 32);
+              }),
+            )
+            .first;
+        Color trackColor() =>
+            (tester.widget<DecoratedBox>(paintedTrack).decoration
+                    as BoxDecoration)
+                .color!;
+        double opacity() => tester
+            .renderObject<RenderOpacity>(
+              find.descendant(of: root, matching: find.byType(Opacity)),
+            )
+            .opacity;
+        await tester.pumpWidget(
+          seedAppCentered(const SeedSwitchMark(checked: false)),
+        );
+        final initial = trackColor();
+        await tester.pumpWidget(
+          seedAppCentered(const SeedSwitchMark(checked: true, enabled: false)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(trackColor(), initial);
+        expect(opacity(), allOf(greaterThan(0.38), lessThan(1)));
+        await tester.pump(const Duration(milliseconds: 30));
+        expect(opacity(), closeTo(0.38, 0.001));
+        final mid = trackColor();
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(mid, isNot(initial));
+        expect(mid, isNot(trackColor()));
+        expect(
+          trackColor().toARGB32(),
+          tester.element(root).seedColor.bg.brandSolid.toARGB32(),
+        );
+      },
+    );
   });
 
   group('activation', () {
@@ -227,6 +280,8 @@ void main() {
         );
         await tester.tap(find.text('알림'));
         expect(count, 1);
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
         await tester.sendKeyEvent(LogicalKeyboardKey.space);
         expect(count, 2);
       },

@@ -7,18 +7,29 @@ import 'package:flutter/services.dart';
 class SeedChoiceGroup extends StatefulWidget {
   /// Index of the active choice; an invalid or disabled index moves the Tab stop to the first enabled choice.
   final int selectedIndex;
+
   /// Per-choice enable flags; list length determines the number of focus nodes.
   final List<bool> enabled;
+
   /// Receives the new enabled index selected by arrow/Home/End keyboard navigation.
   final ValueChanged<int> onSelected;
 
   /// False when the group scrolls its selection into view itself, so moving
   /// focus never scrolls an enclosing page.
   final bool revealOnMove;
+
   /// Builds the group with one managed [FocusNode] for each entry in [enabled].
   final Widget Function(BuildContext, List<FocusNode>) builder;
+
   /// Direction of arrow-key navigation: horizontal, vertical, or null for both.
   final Axis? axis;
+
+  /// Stable identities for choices that can move; defaults to index identity.
+  final List<Object>? itemIds;
+
+  /// Keeps cross-axis arrows out of Flutter's directional focus traversal.
+  final bool keepCrossAxisFocus;
+
   /// Receives the index that keyboard navigation just focused, before
   /// [onSelected] proposes it. A controlled parent may reject the proposal.
   final ValueChanged<int>? onFocusMoved;
@@ -36,6 +47,8 @@ class SeedChoiceGroup extends StatefulWidget {
     this.revealOnMove = true,
     required this.builder,
     this.axis,
+    this.itemIds,
+    this.keepCrossAxisFocus = false,
     this.onFocusMoved,
   });
 
@@ -45,7 +58,8 @@ class SeedChoiceGroup extends StatefulWidget {
 }
 
 class _SeedChoiceGroupState extends State<SeedChoiceGroup> {
-  final List<FocusNode> _nodes = [];
+  Map<Object, FocusNode> _nodesById = {};
+  List<FocusNode> _nodes = [];
 
   @override
   void dispose() {
@@ -84,6 +98,15 @@ class _SeedChoiceGroupState extends State<SeedChoiceGroup> {
         !backward &&
         key != LogicalKeyboardKey.home &&
         key != LogicalKeyboardKey.end) {
+      if (widget.keepCrossAxisFocus &&
+          ((!allowVertical &&
+                  (key == LogicalKeyboardKey.arrowUp ||
+                      key == LogicalKeyboardKey.arrowDown)) ||
+              (!allowHorizontal &&
+                  (key == LogicalKeyboardKey.arrowLeft ||
+                      key == LogicalKeyboardKey.arrowRight)))) {
+        return KeyEventResult.skipRemainingHandlers;
+      }
       return KeyEventResult.ignored;
     }
     var next = key == LogicalKeyboardKey.home
@@ -109,13 +132,16 @@ class _SeedChoiceGroupState extends State<SeedChoiceGroup> {
 
   @override
   Widget build(BuildContext context) {
-    while (_nodes.length < widget.enabled.length) {
-      _nodes.add(FocusNode());
-    }
-    while (_nodes.length > widget.enabled.length) {
-      final retired = _nodes.removeLast();
+    final ids =
+        widget.itemIds ?? List<int>.generate(widget.enabled.length, (i) => i);
+    final nextNodes = <Object, FocusNode>{
+      for (final id in ids) id: _nodesById.remove(id) ?? FocusNode(),
+    };
+    for (final retired in _nodesById.values) {
       WidgetsBinding.instance.addPostFrameCallback((_) => retired.dispose());
     }
+    _nodesById = nextNodes;
+    _nodes = nextNodes.values.toList();
     final entry =
         widget.selectedIndex >= 0 &&
             widget.selectedIndex < _nodes.length &&

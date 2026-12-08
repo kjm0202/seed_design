@@ -1,4 +1,5 @@
 import '../input/seed_field.dart';
+import 'selection_mark_scale.dart';
 import '../../foundations/feedback/seed_control.dart';
 import '../../foundations/state/seed_uncontrolled_value.dart';
 
@@ -111,6 +112,9 @@ class _SeedRadioState<T> extends State<SeedRadio<T>> with RadioClient<T> {
   T get radioValue => widget.value;
   @override
   bool get tristate => false;
+  // Preserve the option subtree when validation semantics wrap it.
+  final _controlKey = GlobalKey();
+  RadioGroupRegistry<T>? _group;
   bool _scopeEnabled = true;
   bool _groupInvalid = false;
   bool get _invalid => widget.invalid || _groupInvalid;
@@ -118,7 +122,7 @@ class _SeedRadioState<T> extends State<SeedRadio<T>> with RadioClient<T> {
   bool get enabled =>
       widget.enabled &&
       _scopeEnabled &&
-      (registry != null || widget.onChanged != null);
+      (_group != null || widget.onChanged != null);
 
   @override
   void didChangeDependencies() {
@@ -129,7 +133,22 @@ class _SeedRadioState<T> extends State<SeedRadio<T>> with RadioClient<T> {
             .dependOnInheritedWidgetOfExactType<_SeedRadioGroupScope>()
             ?.invalid ??
         false;
-    registry = RadioGroup.maybeOf<T>(context);
+    _group = RadioGroup.maybeOf<T>(context);
+    _syncRegistry();
+  }
+
+  @override
+  void didUpdateWidget(covariant SeedRadio<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncRegistry();
+  }
+
+  void _syncRegistry() {
+    // Flutter's Tab policy prefers a registered selected radio even when it
+    // is disabled. Keep its checked state from the group, but register only
+    // enabled options so the policy can fall back to the first enabled one.
+    final nextRegistry = enabled ? _group : null;
+    if (registry != nextRegistry) registry = nextRegistry;
   }
 
   @override
@@ -140,11 +159,10 @@ class _SeedRadioState<T> extends State<SeedRadio<T>> with RadioClient<T> {
   }
 
   bool get _isSelected =>
-      widget.value ==
-      (registry != null ? registry!.groupValue : widget.groupValue);
+      widget.value == (_group != null ? _group!.groupValue : widget.groupValue);
   void _handleTap() {
     if (!enabled || _isSelected) return;
-    (registry?.onChanged ?? widget.onChanged)?.call(widget.value);
+    (_group?.onChanged ?? widget.onChanged)?.call(widget.value);
   }
 
   @override
@@ -180,17 +198,14 @@ class _SeedRadioState<T> extends State<SeedRadio<T>> with RadioClient<T> {
               ? colors.fg.onBrandSolid
               : colors.fg.onNeutralSolid);
 
-    Widget mark(bool pressed, bool scalePressed) => AnimatedScale(
-      scale: scalePressed
-          ? SeedScaleCalculator.calculateScale(
-              width: widget.size.diameter,
-              height: widget.size.diameter,
-              disableAnimations: MediaQuery.disableAnimationsOf(context),
-            )
-          : 1,
-      duration: SeedDuration.pressedScale,
-      curve: SeedCurves.pressedScale,
-      child: Container(
+    Widget mark(bool pressed, bool scalePressed) => SelectionMarkScale(
+      size: Size.square(widget.size.diameter),
+      pressed: scalePressed,
+      child: AnimatedContainer(
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : SeedDuration.colorTransition,
+        curve: SeedCurves.easing,
         width: widget.size.diameter,
         height: widget.size.diameter,
         decoration: BoxDecoration(
@@ -231,6 +246,7 @@ class _SeedRadioState<T> extends State<SeedRadio<T>> with RadioClient<T> {
         widget.rowBuilder == null) {
       // The control lays out at its official size with a 44px touch target.
       return SeedTouchTarget(
+        key: _controlKey,
         visualSize: Size.square(widget.size.diameter),
         targetSize: const Size.square(44),
         child: SeedPressable(
@@ -269,6 +285,7 @@ class _SeedRadioState<T> extends State<SeedRadio<T>> with RadioClient<T> {
             );
 
     return SeedPressable(
+      key: _controlKey,
       enabled: enabled,
       enableScale: false,
       semanticButton: false,
