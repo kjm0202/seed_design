@@ -48,7 +48,10 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Enabled selection'));
+          await tester.tap(
+            find.text('Enabled selection'),
+            kind: PointerDeviceKind.mouse,
+          );
           await tester.pumpAndSettle();
           expect(selected, true);
           await tester.sendKeyEvent(LogicalKeyboardKey.space);

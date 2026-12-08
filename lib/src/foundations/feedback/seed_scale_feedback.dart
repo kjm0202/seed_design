@@ -171,6 +171,9 @@ class SeedPressable extends StatefulWidget {
   final Widget Function(BuildContext context, bool isPressed)? builder;
 
   /// Activation callback for taps and supported keyboard/semantics actions; null disables tap activation.
+  ///
+  /// Unmodified Space activates on the initial key down. Holding an activation
+  /// key does not repeat the callback.
   final VoidCallback? onTap;
 
   /// Callback for long press when enabled; null disables long-press activation.
@@ -179,15 +182,23 @@ class SeedPressable extends StatefulWidget {
   /// Master interaction switch. Defaults to true; callbacks must also be present for an interactive target.
   final bool enabled;
 
+  /// Cursor shown when this control is noninteractive. Defaults to the basic cursor.
+  final MouseCursor disabledMouseCursor;
+
   /// Whether press feedback scales the child.
   ///
   /// Defaults to true; reduced-motion settings still suppress scaling.
+  /// When false, descendants can still use [SeedInteractionState.pressed]
+  /// and apply their own [SeedContentScale].
   final bool enableScale;
 
   /// GestureDetector hit-testing behavior. Defaults to [HitTestBehavior.opaque].
   final HitTestBehavior behavior;
 
   /// Optional externally owned focus node. A private node is used when null.
+  ///
+  /// To move focus here programmatically, pass a node and call
+  /// `focusNode.requestFocus()` on that node. Dispose it with its owner.
   final FocusNode? focusNode;
 
   /// Whether to request initial keyboard focus. Defaults to false.
@@ -217,8 +228,10 @@ class SeedPressable extends StatefulWidget {
   /// Exposes this target as a single link node instead of a button.
   final Uri? semanticsLinkUrl;
 
-  /// Retain Enter for button-like targets, but allow native checkbox/switch
-  /// parity (Space-only) for controls built on this pressable.
+  /// Whether regular and numeric keypad Enter activate on initial key down.
+  ///
+  /// Defaults to true for button-like targets. Set to false for controls
+  /// that use Space as their only keyboard activation key.
   final bool activateOnEnter;
 
   /// Disabled native selection rows blur the previously focused input on a
@@ -272,6 +285,7 @@ class SeedPressable extends StatefulWidget {
     this.onTap,
     this.onLongPress,
     this.enabled = true,
+    this.disabledMouseCursor = SystemMouseCursors.basic,
     this.enableScale = true,
     this.behavior = HitTestBehavior.opaque,
     this.focusNode,
@@ -355,10 +369,36 @@ class _SeedFocusHighlight extends ChangeNotifier {
 
 class _SeedPressableState extends State<SeedPressable>
     with SingleTickerProviderStateMixin {
+  static const _activationKeys = [
+    LogicalKeyboardKey.space,
+    LogicalKeyboardKey.enter,
+    LogicalKeyboardKey.numpadEnter,
+  ];
+  static final _buttonShortcuts = _activationShortcuts(activateOnEnter: true);
+  static final _spaceOnlyShortcuts = _activationShortcuts(
+    activateOnEnter: false,
+  );
+
+  static Map<ShortcutActivator, Intent> _activationShortcuts({
+    required bool activateOnEnter,
+  }) {
+    return {
+      for (final key in _activationKeys) ...{
+        if (key == LogicalKeyboardKey.space || activateOnEnter)
+          SingleActivator(key, includeRepeats: false): const ActivateIntent(),
+        // Bind remaining key downs locally, including repeats that would
+        // otherwise fall through to the app's default activation shortcuts.
+        SingleActivator(key): const DoNothingIntent(),
+      },
+    };
+  }
+
   late final AnimationController _controller;
+  bool _disableAnimations = false;
   Size _childSize = Size.zero;
   bool _isPressed = false;
   LogicalKeyboardKey? _pressedKey;
+  PointerDeviceKind? _tapKind;
   bool _isHovered = false;
   bool _hasFocus = false;
   bool _showFocus = false;
@@ -367,6 +407,7 @@ class _SeedPressableState extends State<SeedPressable>
   FocusNode get _focusNode => widget.focusNode ?? _internalFocusNode;
   bool get _interactive =>
       widget.enabled && (widget.onTap != null || widget.onLongPress != null);
+  bool get _scaleEnabled => widget.enableScale && !_disableAnimations;
 
   @override
   void initState() {
@@ -376,6 +417,17 @@ class _SeedPressableState extends State<SeedPressable>
       vsync: this,
       duration: SeedDuration.pressedScale,
     );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disableAnimations =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (_disableAnimations != disableAnimations) {
+      _disableAnimations = disableAnimations;
+      _syncScale();
+    }
   }
 
   @override
@@ -389,10 +441,8 @@ class _SeedPressableState extends State<SeedPressable>
 
   void _handleTapDown(TapDownDetails details) {
     if (!_interactive) return;
-    setState(() {
-      _isPressed = true;
-    });
-    _controller.animateTo(1.0, curve: SeedCurves.pressedScale);
+    _tapKind = details.kind;
+    _press();
   }
 
   bool _handleKeyEvent(KeyEvent event) {
@@ -404,13 +454,12 @@ class _SeedPressableState extends State<SeedPressable>
     }
     if (_interactive &&
         _focusNode.hasPrimaryFocus &&
-        ((widget.activateOnEnter &&
-                event.logicalKey == LogicalKeyboardKey.enter) ||
-            event.logicalKey == LogicalKeyboardKey.space)) {
+        (event.logicalKey == LogicalKeyboardKey.space ||
+            (widget.activateOnEnter &&
+                _activationKeys.contains(event.logicalKey)))) {
       if (event is KeyDownEvent) {
         _pressedKey = event.logicalKey;
-        setState(() => _isPressed = true);
-        _controller.animateTo(1, curve: SeedCurves.pressedScale);
+        _press();
       }
       if (event is KeyUpEvent) _release();
     }
@@ -444,31 +493,46 @@ class _SeedPressableState extends State<SeedPressable>
     _release();
   }
 
+  void _press() {
+    setState(() => _isPressed = true);
+    if (_scaleEnabled) {
+      _controller.animateTo(1, curve: SeedCurves.pressedScale);
+    }
+  }
+
   void _release() {
     _pressedKey = null;
     if (_isPressed) {
       setState(() => _isPressed = false);
-      _controller.animateBack(0.0, curve: SeedCurves.pressedScale);
+      if (_scaleEnabled) {
+        _controller.animateBack(0, curve: SeedCurves.pressedScale);
+      }
     }
+  }
+
+  void _syncScale() {
+    _controller.value = _scaleEnabled && _isPressed ? 1 : 0;
   }
 
   @override
   void didUpdateWidget(SeedPressable oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_isPressed &&
-        (!_interactive ||
-            oldWidget.activateOnEnter != widget.activateOnEnter)) {
+    final clearPress =
+        _isPressed &&
+        (!_interactive || oldWidget.activateOnEnter != widget.activateOnEnter);
+    if (clearPress) {
       _pressedKey = null;
       _isPressed = false;
-      _controller.value = 0;
+    }
+    if (clearPress || oldWidget.enableScale != widget.enableScale) {
+      _syncScale();
     }
   }
 
-  void _activate() {
+  void _activate({bool requestFocus = true}) {
     if (!_interactive || widget.onTap == null) return;
-    // Web accessibility activation reaches Semantics.onTap, bypassing the
-    // GestureDetector. Both paths must establish the same keyboard actor.
-    _focusNode.requestFocus();
+    // Keyboard and accessibility activation focus the control that will receive keys.
+    if (requestFocus) _focusNode.requestFocus();
     widget.onTap!();
   }
 
@@ -482,11 +546,10 @@ class _SeedPressableState extends State<SeedPressable>
 
   @override
   Widget build(BuildContext context) {
-    final disableAnimations =
-        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    final hovered = _interactive && _isHovered;
     final content = SeedInteractionState(
       pressed: _isPressed,
-      hovered: _interactive && _isHovered,
+      hovered: hovered,
       focused: _hasFocus,
       surfaceSize: _childSize,
       focusVisible:
@@ -495,10 +558,7 @@ class _SeedPressableState extends State<SeedPressable>
           _interactive,
       child: Builder(
         builder: (context) => widget.builder != null
-            ? widget.builder!(
-                context,
-                _isPressed || (_interactive && _isHovered),
-              )
+            ? widget.builder!(context, _isPressed || hovered)
             : widget.child!,
       ),
     );
@@ -534,7 +594,7 @@ class _SeedPressableState extends State<SeedPressable>
       onLongPress: _interactive ? widget.onLongPress : null,
       child: MouseRegion(
         onEnter: (event) {
-          if (_interactive &&
+          if (!_isHovered &&
               event.kind != PointerDeviceKind.touch &&
               event.kind != PointerDeviceKind.unknown) {
             setState(() => _isHovered = true);
@@ -550,34 +610,17 @@ class _SeedPressableState extends State<SeedPressable>
           includeFocusSemantics: false,
           mouseCursor: _interactive
               ? SystemMouseCursors.click
-              : SystemMouseCursors.basic,
+              : widget.disabledMouseCursor,
           onFocusChange: _handleFocusChange,
 
           onShowFocusHighlight: (value) {
             if (mounted) setState(() => _showFocus = value);
           },
           shortcuts: widget.activateOnEnter
-              ? const {
-                  SingleActivator(
-                    LogicalKeyboardKey.enter,
-                    includeRepeats: false,
-                  ): ActivateIntent(),
-                  SingleActivator(
-                    LogicalKeyboardKey.space,
-                    includeRepeats: false,
-                  ): ActivateIntent(),
-                }
-              : const {
-                  SingleActivator(
-                    LogicalKeyboardKey.enter,
-                    includeRepeats: false,
-                  ): DoNothingIntent(),
-                  SingleActivator(
-                    LogicalKeyboardKey.space,
-                    includeRepeats: false,
-                  ): ActivateIntent(),
-                },
+              ? _buttonShortcuts
+              : _spaceOnlyShortcuts,
           actions: {
+            DoNothingIntent: DoNothingAction(),
             ActivateIntent: CallbackAction<ActivateIntent>(
               onInvoke: (_) {
                 _activate();
@@ -614,7 +657,15 @@ class _SeedPressableState extends State<SeedPressable>
                   : null,
               onTapUp: _interactive ? _handleTapUp : null,
               onTapCancel: _interactive ? _handleTapCancel : null,
-              onTap: _interactive && widget.onTap != null ? _activate : null,
+              // Mouse and trackpad clicks take desktop focus; touch and stylus
+              // taps leave an active editor's focus and keyboard alone.
+              onTap: _interactive && widget.onTap != null
+                  ? () => _activate(
+                      requestFocus:
+                          _tapKind == PointerDeviceKind.mouse ||
+                          _tapKind == PointerDeviceKind.trackpad,
+                    )
+                  : null,
               onLongPress: _interactive ? widget.onLongPress : null,
               child: _SizeReporter(
                 onSizeChanged: (newSize) {
@@ -623,11 +674,11 @@ class _SeedPressableState extends State<SeedPressable>
                   }
                 },
                 child: AnimatedBuilder(
-                  animation: _controller,
+                  animation: _scaleEnabled
+                      ? _controller
+                      : kAlwaysDismissedAnimation,
                   builder: (context, child) {
-                    if (!widget.enableScale ||
-                        disableAnimations ||
-                        _childSize == Size.zero) {
+                    if (!_scaleEnabled || _childSize == Size.zero) {
                       return child!;
                     }
                     final targetScale = SeedScaleCalculator.calculateScale(
