@@ -248,6 +248,13 @@ class _StackflowSpaAppState extends State<StackflowSpaApp> {
     // platform directly. React's theme.ts: cupertino on iPhone/iPad/iPod,
     // android everywhere else.
     final platform = _officialPlatform ?? Theme.of(context).platform;
+    if (activity == 'ActivityAnimateFalseTest') {
+      return SpaCupertinoRoute<Object?>(
+        settings: settings,
+        animateEntrance: arguments is! Map || arguments['animate'] != false,
+        builder: (_) => page,
+      );
+    }
     final Object? requestedStyle =
         (arguments is Map ? arguments['transitionStyle'] : null) ??
         (platform == TargetPlatform.iOS
@@ -259,46 +266,29 @@ class _StackflowSpaAppState extends State<StackflowSpaApp> {
         builder: (_) => page,
       );
     }
+    if (requestedStyle == 'fadeFromBottomAndroid' ||
+        requestedStyle == 'fadeIn') {
+      return SpaFadeRoute<Object?>(
+        settings: settings,
+        pageBuilder: (_, _, _) => page,
+        fromBottom: requestedStyle == 'fadeFromBottomAndroid',
+      );
+    }
     if (requestedStyle is String) {
+      final duration = Duration(
+        milliseconds: platform == TargetPlatform.iOS ? 350 : 300,
+      );
       return PageRouteBuilder<Object?>(
         settings: settings,
-        transitionDuration: Duration(
-          milliseconds: platform == TargetPlatform.iOS ? 350 : 300,
-        ),
-        reverseTransitionDuration: Duration(
-          milliseconds: platform == TargetPlatform.iOS ? 350 : 300,
-        ),
+        transitionDuration: duration,
+        reverseTransitionDuration: duration,
         pageBuilder: (_, _, _) => page,
-        transitionsBuilder: (_, animation, secondaryAnimation, child) {
-          final curved = CurvedAnimation(
-            parent: animation,
-            curve: Curves.easeOutCubic,
-          );
-          return switch (requestedStyle) {
-            'fadeIn' => FadeTransition(opacity: curved, child: child),
-            'fadeFromBottomAndroid' => SpaActivityDim(
-              animation: animation,
-              gradient: true,
-              child: FadeTransition(
-                opacity: curved,
-                child: SlideTransition(
-                  position: Tween<Offset>(
-                    begin: const Offset(0, 0.1),
-                    end: Offset.zero,
-                  ).animate(curved),
-                  child: child,
-                ),
-              ),
-            ),
-            _ => SlideTransition(
-              position: Tween<Offset>(
-                begin: const Offset(1, 0),
-                end: Offset.zero,
-              ).animate(curved),
-              child: child,
-            ),
-          };
-        },
+        transitionsBuilder: (_, animation, _, child) => SlideTransition(
+          position: animation
+              .drive(CurveTween(curve: Curves.easeOutCubic))
+              .drive(Tween(begin: const Offset(1, 0), end: Offset.zero)),
+          child: child,
+        ),
       );
     }
     return MaterialPageRoute<Object?>(settings: settings, builder: (_) => page);
