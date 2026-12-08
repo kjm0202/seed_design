@@ -1,39 +1,54 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../foundations/radius/seed_radius.dart';
 import '../../theme/seed_theme.dart';
+import '../avatar/avatar_stack_size_scope.dart';
 import 'seed_identity_placeholder.dart';
 
 /// Size options for [SeedAvatar] corresponding to SEED Design specifications.
 enum SeedAvatarSize {
   /// 20 logical pixels; badge attachments are omitted at this size.
   size20,
+
   /// 24 logical pixels.
   size24,
+
   /// 36 logical pixels.
   size36,
+
   /// Legacy alias for the 36-pixel size.
   small,
+
   /// 42 logical pixels.
   size42,
+
   /// Legacy alias for the 42-pixel size.
   medium,
+
   /// 48 logical pixels; the default for [SeedAvatar].
   size48,
+
   /// 56 logical pixels.
   size56,
+
   /// Legacy alias for the 56-pixel size.
   large,
+
   /// 64 logical pixels.
   size64,
+
   /// 80 logical pixels.
   size80,
+
   /// Legacy alias for the 80-pixel size.
   xlarge,
+
   /// 96 logical pixels.
   size96,
+
   /// 108 logical pixels.
   size108;
 
@@ -91,10 +106,24 @@ enum SeedAvatarSize {
 enum SeedAvatarBadgeMask {
   /// Circular cutout.
   circle,
+
   /// Scalloped floral cutout.
   flower,
+
   /// Shield-shaped cutout.
   shield,
+}
+
+/// Loading status of the current [SeedAvatar.image].
+enum SeedAvatarImageLoadingStatus {
+  /// Waiting for the first frame.
+  loading,
+
+  /// The image has a frame available to display.
+  loaded,
+
+  /// The source is missing or failed to load.
+  error,
 }
 
 /// Avatar component of SEED Design System.
@@ -104,31 +133,56 @@ enum SeedAvatarBadgeMask {
 class SeedAvatar extends StatelessWidget {
   /// Image displayed with cover fitting; failures display [placeholder].
   final ImageProvider? image;
+
   /// Content shown for missing, pending, or failed [image] loads.
   final Widget? placeholder;
-  /// Diameter preset; defaults to [SeedAvatarSize.size48].
+
+  /// Accessible description of the loaded [image].
+  final String? semanticLabel;
+
+  /// Reports changes for the current [image] after the frame is built.
+  /// A synchronously available image reports
+  /// [SeedAvatarImageLoadingStatus.loaded] after its first build. Each image
+  /// replacement starts a new sequence, and a missing image reports
+  /// [SeedAvatarImageLoadingStatus.error].
+  final ValueChanged<SeedAvatarImageLoadingStatus>? onLoadingStatusChange;
+
+  /// Configured diameter preset, before layout constraints are applied.
+  ///
+  /// [SeedAvatar.inheritSize] stores [SeedAvatarSize.size48] here as a fallback.
+  /// For example, in a 24dp stack it still reports [SeedAvatarSize.size48]
+  /// while rendering at 24dp. `SeedAvatar(size: SeedAvatarSize.size48)` requests
+  /// 48dp even inside that stack.
   final SeedAvatarSize size;
+  final bool _inheritSize;
+
   /// Shape of the image clip; null uses [SeedBorderRadius.full].
   final BorderRadius? borderRadius;
+
   /// Overlay attached to the avatar, except at [SeedAvatarSize.size20].
   final Widget? badge;
+
   /// Position of [badge]; defaults to [Alignment.bottomRight].
   final AlignmentGeometry badgeAlignment;
+
   /// Optional cutout behind [badge] so the avatar does not visually overlap it.
   final SeedAvatarBadgeMask? badgeMask;
 
-  /// Overrides the official badge dimensions.
+  /// Overrides the official badge dimensions, subject to the avatar's bounds
+  /// when the parent constrains it below its requested diameter.
   final double? badgeSize;
 
   /// Uses the official size-specific gap by default. A non-default value
   /// overrides the gap; custom [badgeSize] uses this value directly.
   final double badgeMaskPadding;
 
-  /// Creates an image or identity placeholder with an optional attached badge.
+  /// Creates an avatar with an optional badge and a 48dp default diameter.
   const SeedAvatar({
     super.key,
     this.image,
     this.placeholder,
+    this.semanticLabel,
+    this.onLoadingStatusChange,
     this.size = SeedAvatarSize.size48,
     this.borderRadius,
     this.badge,
@@ -136,18 +190,38 @@ class SeedAvatar extends StatelessWidget {
     this.badgeMask,
     this.badgeSize,
     this.badgeMaskPadding = 2,
-  });
+  }) : _inheritSize = false;
+
+  /// Uses the nearest avatar stack's size, with a 48dp fallback outside a stack.
+  const SeedAvatar.inheritSize({
+    super.key,
+    this.image,
+    this.placeholder,
+    this.semanticLabel,
+    this.onLoadingStatusChange,
+    this.borderRadius,
+    this.badge,
+    this.badgeAlignment = Alignment.bottomRight,
+    this.badgeMask,
+    this.badgeSize,
+    this.badgeMaskPadding = 2,
+  }) : size = SeedAvatarSize.size48,
+       _inheritSize = true;
 
   @override
   Widget build(BuildContext context) {
+    final size =
+        (_inheritSize ? AvatarStackSizeScope.maybeOf(context) : null) ??
+        this.size;
+    final diameter = size.dimension;
     final colors = context.seedColor;
     final effectiveRadius = borderRadius ?? SeedBorderRadius.full;
 
     final avatarBody = ClipRRect(
       borderRadius: effectiveRadius,
       child: Container(
-        width: size.dimension,
-        height: size.dimension,
+        width: diameter,
+        height: diameter,
         decoration: BoxDecoration(
           color: colors.bg.neutralWeak,
           borderRadius: effectiveRadius,
@@ -157,43 +231,26 @@ class SeedAvatar extends StatelessWidget {
           border: Border.all(color: colors.stroke.neutralSubtle),
         ),
         alignment: Alignment.center,
-        child: image == null
-            ? (placeholder ?? SeedIdentityPlaceholder(size: size.dimension))
-            : ClipRRect(
-                borderRadius: effectiveRadius,
-                child: Image(
-                  image: image!,
-                  width: size.dimension,
-                  height: size.dimension,
-                  fit: BoxFit.cover,
-                  frameBuilder:
-                      (context, child, frame, wasSynchronouslyLoaded) =>
-                          wasSynchronouslyLoaded || frame != null
-                          ? child
-                          : (placeholder ??
-                                SeedIdentityPlaceholder(size: size.dimension)),
-                  errorBuilder: (context, error, stackTrace) =>
-                      placeholder ??
-                      SeedIdentityPlaceholder(size: size.dimension),
-                ),
-              ),
+        child: _SeedAvatarImage(
+          provider: image,
+          placeholder: placeholder,
+          diameter: diameter,
+          borderRadius: effectiveRadius,
+          semanticLabel: semanticLabel,
+          onLoadingStatusChange: onLoadingStatusChange,
+        ),
       ),
     );
 
     if (badge != null && size != SeedAvatarSize.size20) {
       final (tokenSize, tokenOffset, maskSize, maskOffset) =
           size._badgeGeometry;
-      final dimension = badgeSize ?? tokenSize;
-      final alignment = badgeAlignment.resolve(Directionality.of(context));
-      final offset = badgeSize == null
-          ? tokenOffset - (size.dimension - dimension)
-          : 0.0;
-      final badgeRect = alignment
-          .inscribe(
-            Size.square(dimension),
-            Offset.zero & Size.square(size.dimension),
-          )
-          .shift(Offset(alignment.x * offset, alignment.y * offset));
+      final layout = _SeedAvatarBadgeLayout(
+        avatarDiameter: diameter,
+        badgeExtent: badgeSize ?? tokenSize,
+        alignment: badgeAlignment.resolve(Directionality.of(context)),
+        outset: badgeSize == null ? tokenOffset + tokenSize - diameter : 0.0,
+      );
       final padding = badgeSize == null && badgeMaskPadding == 2
           ? tokenOffset - maskOffset
           : badgeMaskPadding;
@@ -201,25 +258,23 @@ class SeedAvatar extends StatelessWidget {
         badgeSize != null ||
             maskSize == tokenSize + (tokenOffset - maskOffset) * 2,
       );
-      return SizedBox(
-        width: size.dimension,
-        height: size.dimension,
+      return SizedBox.square(
+        dimension: diameter,
         child: Stack(
           clipBehavior: Clip.none,
           children: [
             if (badgeMask != null)
               ClipPath(
-                clipper: _SeedAvatarMask(
-                  badgeMask!,
-                  badgeRect.inflate(padding),
-                ),
+                clipper: _SeedAvatarMask(badgeMask!, layout, padding),
                 child: avatarBody,
               )
             else
               avatarBody,
-            Positioned.fromRect(
-              rect: badgeRect,
-              child: Center(child: badge!),
+            Positioned.fill(
+              child: CustomSingleChildLayout(
+                delegate: layout,
+                child: Center(child: badge!),
+              ),
             ),
           ],
         ),
@@ -230,12 +285,151 @@ class SeedAvatar extends StatelessWidget {
   }
 }
 
+class _SeedAvatarImage extends StatefulWidget {
+  const _SeedAvatarImage({
+    required this.provider,
+    required this.placeholder,
+    required this.diameter,
+    required this.borderRadius,
+    this.semanticLabel,
+    this.onLoadingStatusChange,
+  });
+
+  final ImageProvider? provider;
+  final Widget? placeholder;
+  final double diameter;
+  final BorderRadius borderRadius;
+  final String? semanticLabel;
+  final ValueChanged<SeedAvatarImageLoadingStatus>? onLoadingStatusChange;
+
+  @override
+  State<_SeedAvatarImage> createState() => _SeedAvatarImageState();
+}
+
+class _SeedAvatarImageState extends State<_SeedAvatarImage> {
+  SeedAvatarImageLoadingStatus? _status;
+  int _statusRevision = 0;
+
+  Widget get _placeholder =>
+      widget.placeholder ?? SeedIdentityPlaceholder(size: widget.diameter);
+
+  @override
+  void didUpdateWidget(_SeedAvatarImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.provider != widget.provider) {
+      _statusRevision++;
+      _status = null;
+    }
+  }
+
+  void _report(SeedAvatarImageLoadingStatus status) {
+    if (_status == status) return;
+    _status = status;
+    final revision = ++_statusRevision;
+    if (widget.onLoadingStatusChange == null) return;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && revision == _statusRevision) {
+        widget.onLoadingStatusChange?.call(status);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = widget.provider;
+    if (provider == null) {
+      _report(SeedAvatarImageLoadingStatus.error);
+      return _placeholder;
+    }
+    return ClipRRect(
+      borderRadius: widget.borderRadius,
+      child: Image(
+        // Image can retain its last error across source changes until a frame
+        // arrives. Mount each provider independently so it starts cleanly.
+        key: ValueKey(provider),
+        image: provider,
+        width: widget.diameter,
+        height: widget.diameter,
+        fit: BoxFit.cover,
+        semanticLabel: widget.semanticLabel,
+        frameBuilder: (context, child, frame, synchronous) {
+          final loaded = synchronous || frame != null;
+          _report(
+            loaded
+                ? SeedAvatarImageLoadingStatus.loaded
+                : SeedAvatarImageLoadingStatus.loading,
+          );
+          return loaded ? child : _placeholder;
+        },
+        errorBuilder: (context, error, stackTrace) {
+          _report(SeedAvatarImageLoadingStatus.error);
+          return _placeholder;
+        },
+      ),
+    );
+  }
+}
+
+class _SeedAvatarBadgeLayout extends SingleChildLayoutDelegate {
+  const _SeedAvatarBadgeLayout({
+    required this.avatarDiameter,
+    required this.badgeExtent,
+    required this.alignment,
+    required this.outset,
+  });
+
+  final double avatarDiameter;
+  final double badgeExtent;
+  final Alignment alignment;
+  final double outset;
+
+  Size _badgeSize(Size size) => Size.square(
+    size.shortestSide < avatarDiameter
+        ? math.min(badgeExtent, size.shortestSide)
+        : badgeExtent,
+  );
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints.tight(_badgeSize(constraints.biggest));
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final origin =
+        alignment.inscribe(childSize, Offset.zero & size).topLeft +
+        Offset(alignment.x * outset, alignment.y * outset);
+    if (size.shortestSide >= avatarDiameter) return origin;
+
+    // Keep the badge inside the hit-test bounds when the avatar is compressed.
+    return Offset(
+      origin.dx.clamp(0.0, size.width - childSize.width),
+      origin.dy.clamp(0.0, size.height - childSize.height),
+    );
+  }
+
+  Rect badgeRect(Size size) {
+    final badgeSize = _badgeSize(size);
+    return getPositionForChild(size, badgeSize) & badgeSize;
+  }
+
+  @override
+  bool shouldRelayout(_SeedAvatarBadgeLayout oldDelegate) =>
+      avatarDiameter != oldDelegate.avatarDiameter ||
+      badgeExtent != oldDelegate.badgeExtent ||
+      alignment != oldDelegate.alignment ||
+      outset != oldDelegate.outset;
+}
+
 class _SeedAvatarMask extends CustomClipper<Path> {
-  const _SeedAvatarMask(this.mask, this.rect);
+  const _SeedAvatarMask(this.mask, this.layout, this.padding);
   final SeedAvatarBadgeMask mask;
-  final Rect rect;
+  final _SeedAvatarBadgeLayout layout;
+  final double padding;
+
   @override
   Path getClip(Size size) {
+    final rect = layout.badgeRect(size).inflate(padding);
     // Official SVG mask paths, expressed in their original 32 x 32 viewBox.
     final Path hole;
     switch (mask) {
@@ -331,5 +525,7 @@ class _SeedAvatarMask extends CustomClipper<Path> {
 
   @override
   bool shouldReclip(_SeedAvatarMask oldClipper) =>
-      oldClipper.mask != mask || oldClipper.rect != rect;
+      oldClipper.mask != mask ||
+      oldClipper.padding != padding ||
+      layout.shouldRelayout(oldClipper.layout);
 }

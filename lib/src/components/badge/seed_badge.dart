@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../foundations/colors/seed_color_scheme.dart';
@@ -43,6 +46,7 @@ enum SeedBadgeVariant {
 enum SeedBadgeSize {
   /// 20 px high badge.
   medium,
+
   /// 24 px high badge.
   large;
 
@@ -94,17 +98,24 @@ enum SeedBadgeSize {
 class SeedBadge extends StatelessWidget {
   /// Required short status or category text, truncated to one line.
   final String label;
+
   /// Optional leading icon, sized by [size].
   final Widget? prefix;
+
   /// Optional trailing action, typically a [SeedBadgeAction].
   final Widget? action;
+
   /// Semantic color intent; defaults to [SeedBadgeTone.neutral].
   final SeedBadgeTone tone;
+
   /// Fill treatment; defaults to [SeedBadgeVariant.solid].
   final SeedBadgeVariant variant;
+
   /// Badge dimension preset; defaults to [SeedBadgeSize.medium].
   final SeedBadgeSize size;
-  /// Optional maximum width; long labels ellipsize at this boundary.
+
+  /// Optional maximum width. The label ellipsizes, and under tighter bounds
+  /// the action receives available content width before the prefix and gaps.
   final double? maxWidth;
 
   /// Creates a passive status badge with optional leading and action widgets.
@@ -134,48 +145,40 @@ class SeedBadge extends StatelessWidget {
               : typography.t2Bold);
 
     final (bgColor, fgColor, strokeColor) = _resolveColors(colors);
+    final text = Text(
+      label,
+      style: textStyle.copyWith(color: fgColor),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
 
     Widget content;
     if (prefix != null || action != null) {
-      content = Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          if (prefix != null) ...[
-            IconTheme(
-              data: IconThemeData(color: fgColor, size: size.iconSize),
-              child: SizedBox.square(dimension: size.iconSize, child: prefix!),
-            ),
-            const SizedBox(width: 2.0),
-          ],
-          Flexible(
-            child: Text(
-              label,
-              style: textStyle.copyWith(color: fgColor),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
+      final iconSize = size.iconSize;
+      Widget slot(Widget child) => IconTheme(
+        data: IconThemeData(color: fgColor, size: iconSize),
+        child: SizedBox.square(
+          dimension: iconSize,
+          // Keep custom widgets at the token width when the visible slot shrinks.
+          child: OverflowBox(
+            minWidth: iconSize,
+            maxWidth: iconSize,
+            child: child,
           ),
-          if (action != null) ...[
-            const SizedBox(width: 2.0),
-            IconTheme(
-              data: IconThemeData(color: fgColor, size: size.iconSize),
-              child: SizedBox.square(dimension: size.iconSize, child: action!),
-            ),
-          ],
+        ),
+      );
+
+      content = _SeedBadgeRow(
+        iconSize: iconSize,
+        hasPrefix: prefix != null,
+        children: [
+          if (prefix != null) slot(prefix!),
+          Flexible(child: text),
+          if (action != null) slot(action!),
         ],
       );
     } else {
-      content = Center(
-        widthFactor: 1.0,
-        heightFactor: 1.0,
-        child: Text(
-          label,
-          style: textStyle.copyWith(color: fgColor),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-      );
+      content = Center(widthFactor: 1.0, heightFactor: 1.0, child: text);
     }
 
     return Container(
@@ -288,6 +291,130 @@ class SeedBadge extends StatelessWidget {
   }
 }
 
+class _SeedBadgeRow extends Flex {
+  const _SeedBadgeRow({
+    required this.iconSize,
+    required this.hasPrefix,
+    required super.children,
+  }) : super(
+         direction: Axis.horizontal,
+         mainAxisSize: MainAxisSize.min,
+         spacing: 2,
+       );
+
+  final double iconSize;
+  final bool hasPrefix;
+
+  @override
+  _RenderSeedBadgeRow createRenderObject(BuildContext context) =>
+      _RenderSeedBadgeRow(iconSize, hasPrefix, Directionality.of(context));
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderSeedBadgeRow renderObject,
+  ) {
+    super.updateRenderObject(context, renderObject);
+    renderObject.updateSlots(iconSize, hasPrefix);
+  }
+}
+
+class _RenderSeedBadgeRow extends RenderFlex {
+  _RenderSeedBadgeRow(this._iconSize, this._hasPrefix, TextDirection direction)
+    : super(
+        mainAxisSize: MainAxisSize.min,
+        textDirection: direction,
+        spacing: 2,
+      );
+
+  double _iconSize;
+  bool _hasPrefix;
+
+  void updateSlots(double iconSize, bool hasPrefix) {
+    if (_iconSize == iconSize && _hasPrefix == hasPrefix) return;
+    _iconSize = iconSize;
+    _hasPrefix = hasPrefix;
+    markNeedsLayout();
+  }
+
+  bool get _compressed =>
+      constraints.maxWidth < (_iconSize + spacing) * (childCount - 1);
+
+  @override
+  void performLayout() {
+    if (!_compressed) {
+      super.performLayout();
+      return;
+    }
+
+    // The fixed slots and gaps alone exceed the available width. Keep the
+    // label at zero width and use the allocated slot bounds for paint and hits.
+    final prefix = _hasPrefix ? firstChild : null;
+    final label = prefix == null ? firstChild! : childAfter(prefix)!;
+    final action = childAfter(label);
+    final width = constraints.maxWidth;
+    final actionWidth = action == null ? 0.0 : math.min(_iconSize, width);
+    final prefixWidth = prefix == null
+        ? 0.0
+        : math.min(_iconSize, width - actionWidth);
+    final gap = (width - actionWidth - prefixWidth) / (childCount - 1);
+
+    var height = 0.0;
+    void layout(RenderBox child, double width) {
+      child.layout(
+        BoxConstraints(
+          minWidth: width,
+          maxWidth: width,
+          maxHeight: constraints.maxHeight,
+        ),
+        parentUsesSize: true,
+      );
+      height = math.max(height, child.size.height);
+    }
+
+    if (prefix != null) layout(prefix, prefixWidth);
+    layout(label, 0);
+    if (action != null) layout(action, actionWidth);
+    size = constraints.constrain(Size(width, height));
+
+    var x = 0.0;
+    for (var child = firstChild; child != null; child = childAfter(child)) {
+      final data = child.parentData! as FlexParentData;
+      data.offset = Offset(
+        textDirection == TextDirection.rtl
+            ? size.width - x - child.size.width
+            : x,
+        (size.height - child.size.height) / 2,
+      );
+      x += child.size.width + gap;
+    }
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (!_compressed) {
+      super.paint(context, offset);
+      return;
+    }
+    for (var child = firstChild; child != null; child = childAfter(child)) {
+      if (child.size.isEmpty) continue;
+      final bounds = _slotBounds(child);
+      final clippedChild = child;
+      context.pushClipRect(needsCompositing, offset, bounds, (context, offset) {
+        context.paintChild(clippedChild, offset + bounds.topLeft);
+      });
+    }
+  }
+
+  Rect _slotBounds(RenderBox child) =>
+      (child.parentData! as FlexParentData).offset & child.size;
+
+  @override
+  Rect? describeApproximatePaintClip(covariant RenderBox child) => _compressed
+      ? _slotBounds(child)
+      : super.describeApproximatePaintClip(child);
+}
+
 /// Keyboard-accessible action for [SeedBadge.action].
 ///
 /// Supply a label describing the action, such as 'Remove category'. The badge
@@ -305,10 +432,13 @@ class SeedBadgeAction extends StatelessWidget {
 
   /// Icon or other action content sized by the parent badge.
   final Widget child;
+
   /// Callback for activation; null disables interaction.
   final VoidCallback? onPressed;
+
   /// Required spoken label describing this action.
   final String semanticsLabel;
+
   /// Optional externally owned focus node for keyboard navigation.
   final FocusNode? focusNode;
 

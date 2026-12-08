@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../foundations/radius/seed_radius.dart';
+import '../../localization/seed_number_format.dart';
 import '../../theme/seed_theme.dart';
 
 /// Badge presentation sizing; small is a dot and large displays text.
@@ -27,6 +28,7 @@ enum SeedNotificationBadgeAttach {
 /// of unread counts or newly updated states.
 class SeedNotificationBadge extends StatelessWidget {
   /// Unread count displayed when positive and the effective size is not small.
+  /// Digits follow the app locale.
   ///
   /// With no [label] or positive count the badge is hidden unless a small
   /// effective [size] is selected or [showDot] enables the default dot.
@@ -88,7 +90,7 @@ class SeedNotificationBadge extends StatelessWidget {
     final fgColor = textColor ?? colors.fg.onBrandSolid;
 
     final effectiveSize =
-        _SeedNotificationBadgeScope.maybeOf(context)?.size ?? size;
+        size ?? _SeedNotificationBadgeScope.maybeOf(context)?.size;
     if (effectiveSize == SeedNotificationBadgeSize.small ||
         (effectiveSize == null && showDot && (count == null || count == 0))) {
       return Container(
@@ -102,8 +104,7 @@ class SeedNotificationBadge extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
-    final String text =
-        label ?? (count! > maxCount ? '$maxCount+' : count.toString());
+    final text = label ?? _formatCount(context, count!);
 
     return Container(
       constraints: const BoxConstraints(minWidth: 18.0, minHeight: 18.0),
@@ -124,6 +125,13 @@ class SeedNotificationBadge extends StatelessWidget {
       ),
     );
   }
+
+  String _formatCount(BuildContext context, int count) {
+    final capped = count > maxCount;
+    final visibleCount = capped ? maxCount : count;
+    final formatted = localizeSeedNumber(context, visibleCount.toString());
+    return capped ? '$formatted+' : formatted;
+  }
 }
 
 /// Attaches a badge to an icon or text using the official inset/gap tokens.
@@ -138,12 +146,16 @@ class SeedNotificationBadgePositioner extends StatelessWidget {
     this.attach = SeedNotificationBadgeAttach.icon,
     this.size,
   });
+
   /// Icon or text anchor that determines the layout footprint.
   final Widget child;
+
   /// Badge rendered above and at the logical end of [child].
   final SeedNotificationBadge badge;
+
   /// Positioning preset for an icon or text anchor (icon by default).
   final SeedNotificationBadgeAttach attach;
+
   /// Optional size override; otherwise the badge's size or content decides.
   final SeedNotificationBadgeSize? size;
 

@@ -11,6 +11,7 @@ import '../../foundations/colors/seed_palette.dart';
 enum SeedIdentityType {
   /// Person silhouette artwork.
   person,
+
   /// Business storefront artwork.
   business,
 }
@@ -25,28 +26,47 @@ class SeedIdentityPlaceholder extends StatelessWidget {
     this.size,
     this.backgroundColor,
     this.iconColor,
-    this.semanticsLabel = 'Identity placeholder',
+    this._semanticsLabel = _useLocalizedLabel,
   });
+
+  // A String marker keeps const calls and typed super parameters compatible
+  // while distinguishing omission from an explicit null or English label.
+  static const _useLocalizedLabel = '\u0000SeedIdentityPlaceholder';
+  static const _englishLabel = 'Identity placeholder';
+  final String? _semanticsLabel;
+
   /// Illustration category; defaults to [SeedIdentityType.person].
   final SeedIdentityType type;
 
   /// Explicit square size; unbounded axes fall back to 42 logical pixels.
   final double? size;
+
   /// Optional overrides: [backgroundColor] replaces the neutral background,
   /// while [iconColor] replaces the white-alpha illustration foreground.
   final Color? backgroundColor, iconColor;
 
-  /// Set to null when the artwork is decorative.
-  final String? semanticsLabel;
+  /// The configured accessibility name. Set to null for decorative artwork.
+  ///
+  /// If omitted, the getter returns the English default. The rendered name
+  /// uses the app locale, with Korean and English defaults.
+  String? get semanticsLabel =>
+      _semanticsLabel == _useLocalizedLabel ? _englishLabel : _semanticsLabel;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.seedColor;
+    final configuredLabel = semanticsLabel;
+    final label =
+        _semanticsLabel == _useLocalizedLabel &&
+            configuredLabel == _englishLabel &&
+            Localizations.maybeLocaleOf(context)?.languageCode == 'ko'
+        ? '기본 프로필 이미지'
+        : configuredLabel;
     return LayoutBuilder(
       builder: (context, constraints) => Semantics(
-        container: semanticsLabel != null,
-        image: semanticsLabel != null,
-        label: semanticsLabel,
+        container: label != null,
+        image: label != null,
+        label: label,
         excludeSemantics: true,
         child: SizedBox(
           width:

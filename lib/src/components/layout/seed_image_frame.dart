@@ -1,12 +1,15 @@
 import '../../localization/seed_localizations.dart';
 
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../foundations/feedback/seed_touch_target.dart';
 
 import '../../foundations/dimensions/seed_dimension.dart';
+import '../../foundations/motion/seed_motion.dart';
 import '../../foundations/colors/seed_palette.dart';
 import '../../foundations/radius/seed_radius.dart';
 import '../../theme/seed_theme.dart';
@@ -17,13 +20,16 @@ import 'seed_content_placeholder.dart';
 enum SeedImageRatio {
   /// Square image frame (1:1).
   square(1.0),
+
   /// Standard image frame (4:3); the default.
   standard(4.0 / 3.0),
+
   /// Widescreen image frame (16:9).
   wide(16.0 / 9.0);
 
   /// Creates a preset with the given width-to-height ratio.
   const SeedImageRatio(this.aspectRatio);
+
   /// Width divided by height for the preset.
   final double aspectRatio;
 }
@@ -57,6 +63,7 @@ class SeedImageFrame extends StatelessWidget {
     this.topTrailing,
     this.bottomLeading,
     this.bottomTrailing,
+    this.bleed = EdgeInsets.zero,
   });
 
   /// The image provider to load.
@@ -86,13 +93,15 @@ class SeedImageFrame extends StatelessWidget {
   /// An optional badge label displayed at the bottom of the image frame.
   final String? badge;
 
-  /// An optional callback when the close/remove button is pressed.
+  /// An optional callback when the close/remove button is pressed. Its 48dp
+  /// target stays inside the frame and shrinks to fit smaller frames.
   final VoidCallback? onRemove;
 
   /// An optional overlay widget placed on top of the image.
   final Widget? overlay;
 
-  /// Fallback widget when image is absent. Defaults to [SeedContentPlaceholder].
+  /// Shown before the first frame unless [loading] is supplied, and when the
+  /// image is absent or fails. Absent and failed images default to [SeedContentPlaceholder].
   final Widget? fallback;
 
   /// [loading] displays while image bytes arrive; [topLeading], [topTrailing],
@@ -103,13 +112,29 @@ class SeedImageFrame extends StatelessWidget {
   /// Draws an additional subtle stroke around the frame when true.
   final bool stroke;
 
+  /// Extends the painted frame past its layout bounds on the given physical
+  /// edges. Pass the insets applied by the surrounding safe area for the edges
+  /// you want to cover. The aspect ratio is applied to the extended surface.
+  /// Ancestors that clip or restrict hit testing also affect the extended area.
+  final EdgeInsets bleed;
+
   @override
   Widget build(BuildContext context) {
-    final colors = context.seedColor;
+    final provider = imageProvider;
     final effectiveRadius = borderRadius ?? SeedBorderRadius.r2;
     final effectiveRatio = customRatio ?? ratio.aspectRatio;
+    assert(
+      bleed.isNonNegative &&
+          bleed.horizontal.isFinite &&
+          bleed.vertical.isFinite,
+    );
+    final rtl =
+        bleed.left != bleed.right &&
+        Directionality.maybeOf(context) == TextDirection.rtl;
+    final startInset = rtl ? bleed.right : bleed.left;
+    final endInset = rtl ? bleed.left : bleed.right;
 
-    return AspectRatio(
+    final frame = AspectRatio(
       aspectRatio: effectiveRatio,
       child: ClipRRect(
         borderRadius: effectiveRadius,
@@ -117,9 +142,11 @@ class SeedImageFrame extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             // Image or Fallback
-            if (imageProvider != null)
+            if (provider != null)
               _SeedFrameImage(
-                provider: imageProvider!,
+                // Reset Flutter Image and its callbacks together on a swap.
+                key: ValueKey(provider),
+                provider: provider,
                 fit: fit,
                 loading: loading,
                 fallback: fallback,
@@ -130,30 +157,49 @@ class SeedImageFrame extends StatelessWidget {
             else
               fallback ?? const SeedContentPlaceholder(),
 
-            ?overlay,
+            if (overlay != null)
+              _ImageFrameBleedScope(insets: bleed, child: overlay!),
             if (stroke)
               IgnorePointer(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     borderRadius: effectiveRadius,
-                    border: Border.all(color: colors.stroke.neutralSubtle),
+                    border: Border.all(
+                      color: context.seedColor.stroke.neutralSubtle,
+                    ),
                   ),
                 ),
               ),
             if (topLeading != null)
-              PositionedDirectional(start: 6, top: 6, child: topLeading!),
+              PositionedDirectional(
+                start: 6 + startInset,
+                top: 6 + bleed.top,
+                child: topLeading!,
+              ),
             if (topTrailing != null)
-              PositionedDirectional(end: 6, top: 6, child: topTrailing!),
+              PositionedDirectional(
+                end: 6 + endInset,
+                top: 6 + bleed.top,
+                child: topTrailing!,
+              ),
             if (bottomLeading != null)
-              PositionedDirectional(start: 6, bottom: 6, child: bottomLeading!),
+              PositionedDirectional(
+                start: 6 + startInset,
+                bottom: 6 + bleed.bottom,
+                child: bottomLeading!,
+              ),
             if (bottomTrailing != null)
-              PositionedDirectional(end: 6, bottom: 6, child: bottomTrailing!),
+              PositionedDirectional(
+                end: 6 + endInset,
+                bottom: 6 + bleed.bottom,
+                child: bottomTrailing!,
+              ),
 
             // Bottom badge
             if (badge != null && badge!.isNotEmpty)
               Positioned(
-                right: 6,
-                bottom: 6,
+                right: 6 + bleed.right,
+                bottom: 6 + bleed.bottom,
                 child: SeedImageFrameIndicator(
                   child: Text(badge!, textAlign: TextAlign.center),
                 ),
@@ -161,36 +207,44 @@ class SeedImageFrame extends StatelessWidget {
 
             // Top-right remove button
             if (onRemove != null)
-              Positioned(
-                top: SeedDimension.x1,
-                right: SeedDimension.x1,
-                child: SeedPressable(
-                  semanticsLabel: SeedLocalizations.label(
-                    context,
-                    SeedLabel.deleteImage,
-                  ),
-                  enableScale: false,
-                  onTap: onRemove,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      minWidth: 24,
-                      minHeight: 24,
+              Positioned.fill(
+                left: bleed.left,
+                top: bleed.top,
+                right: bleed.right,
+                bottom: bleed.bottom,
+                child: Align(
+                  alignment: Alignment.topRight,
+                  child: SeedPressable(
+                    semanticsLabel: SeedLocalizations.label(
+                      context,
+                      SeedLabel.deleteImage,
                     ),
-                    child: Center(
-                      widthFactor: 1,
-                      heightFactor: 1,
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          color: colors.bg.neutralInverted.withValues(
-                            alpha: 0.6,
-                          ),
-                          shape: BoxShape.circle,
+                    enableScale: false,
+                    focusRingInside: true,
+                    onTap: onRemove,
+                    child: const SizedBox.square(
+                      dimension: 48,
+                      child: Padding(
+                        padding: EdgeInsets.only(
+                          top: SeedDimension.x1,
+                          right: SeedDimension.x1,
                         ),
-                        child: Icon(
-                          Icons.close,
-                          size: 16,
-                          color: SeedPalette.staticWhite,
+                        child: Align(
+                          alignment: Alignment.topRight,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: SeedPalette.staticBlackAlpha800,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Padding(
+                              padding: EdgeInsets.all(4),
+                              child: Icon(
+                                Icons.close,
+                                size: 16,
+                                color: SeedPalette.staticWhite,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -201,11 +255,133 @@ class SeedImageFrame extends StatelessWidget {
         ),
       ),
     );
+
+    return _ImageFrameBleed(
+      insets: bleed,
+      // Stop an outer frame's inset from reaching this frame's own slots.
+      child: _ImageFrameBleedScope(insets: EdgeInsets.zero, child: frame),
+    );
+  }
+}
+
+class _ImageFrameBleedScope extends InheritedWidget {
+  const _ImageFrameBleedScope({required this.insets, required super.child});
+
+  final EdgeInsets insets;
+
+  static EdgeInsets of(BuildContext context) {
+    final scope = context
+        .dependOnInheritedWidgetOfExactType<_ImageFrameBleedScope>();
+    return scope?.insets ?? EdgeInsets.zero;
+  }
+
+  @override
+  bool updateShouldNotify(_ImageFrameBleedScope oldWidget) =>
+      insets != oldWidget.insets;
+}
+
+class _ImageFrameBleed extends SingleChildRenderObjectWidget {
+  const _ImageFrameBleed({required this.insets, required super.child});
+
+  final EdgeInsets insets;
+
+  @override
+  _RenderImageFrameBleed createRenderObject(BuildContext context) =>
+      _RenderImageFrameBleed(insets);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderImageFrameBleed renderObject,
+  ) {
+    renderObject.insets = insets;
+  }
+}
+
+class _RenderImageFrameBleed extends RenderShiftedBox {
+  _RenderImageFrameBleed(this._insets) : super(null);
+
+  EdgeInsets _insets;
+
+  set insets(EdgeInsets value) {
+    if (value == _insets) return;
+    _insets = value;
+    markNeedsLayout();
+  }
+
+  BoxConstraints _surfaceConstraints(BoxConstraints constraints) =>
+      _insets == EdgeInsets.zero
+      ? constraints
+      : constraints.copyWith(
+          minWidth: constraints.minWidth + _insets.horizontal,
+          maxWidth: constraints.maxWidth + _insets.horizontal,
+          minHeight: constraints.minHeight + _insets.vertical,
+          maxHeight: constraints.maxHeight + _insets.vertical,
+        );
+
+  @override
+  double computeMinIntrinsicWidth(double height) => math.max(
+    0,
+    child!.getMinIntrinsicWidth(height + _insets.vertical) - _insets.horizontal,
+  );
+
+  @override
+  double computeMaxIntrinsicWidth(double height) => math.max(
+    0,
+    child!.getMaxIntrinsicWidth(height + _insets.vertical) - _insets.horizontal,
+  );
+
+  @override
+  double computeMinIntrinsicHeight(double width) => math.max(
+    0,
+    child!.getMinIntrinsicHeight(width + _insets.horizontal) - _insets.vertical,
+  );
+
+  @override
+  double computeMaxIntrinsicHeight(double width) => math.max(
+    0,
+    child!.getMaxIntrinsicHeight(width + _insets.horizontal) - _insets.vertical,
+  );
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.constrain(
+    _insets.deflateSize(child!.getDryLayout(_surfaceConstraints(constraints))),
+  );
+
+  @override
+  double? computeDryBaseline(
+    BoxConstraints constraints,
+    TextBaseline baseline,
+  ) {
+    final distance = child!.getDryBaseline(
+      _surfaceConstraints(constraints),
+      baseline,
+    );
+    return distance == null ? null : distance - _insets.top;
+  }
+
+  @override
+  void performLayout() {
+    final surface = child!;
+    surface.layout(_surfaceConstraints(constraints), parentUsesSize: true);
+    size = constraints.constrain(_insets.deflateSize(surface.size));
+    (surface.parentData! as BoxParentData).offset = -_insets.topLeft;
+  }
+
+  @override
+  Rect get paintBounds => -_insets.topLeft & _insets.inflateSize(size);
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (!hitTestChildren(result, position: position)) return false;
+    result.add(BoxHitTestEntry(this, position));
+    return true;
   }
 }
 
 class _SeedFrameImage extends StatefulWidget {
   const _SeedFrameImage({
+    super.key,
     required this.provider,
     required this.fit,
     this.loading,
@@ -227,21 +403,10 @@ class _SeedFrameImage extends StatefulWidget {
 
 class _SeedFrameImageState extends State<_SeedFrameImage> {
   bool _loaded = false, _failed = false;
-  int _generation = 0;
-
-  @override
-  void didUpdateWidget(_SeedFrameImage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.provider != widget.provider) {
-      _loaded = _failed = false;
-      _generation++;
-    }
-  }
 
   void _notify(VoidCallback callback) {
-    final generation = _generation;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && generation == _generation) callback();
+      if (mounted) callback();
     });
   }
 
@@ -251,20 +416,21 @@ class _SeedFrameImageState extends State<_SeedFrameImage> {
     fit: widget.fit,
     semanticLabel: widget.semanticLabel,
     frameBuilder: (context, child, frame, synchronous) {
-      if (frame != null && !_loaded) {
+      if (frame == null) {
+        return widget.loading ?? widget.fallback ?? child;
+      }
+      if (!_loaded) {
         _loaded = true;
-        _notify(() => widget.onLoad?.call());
+        if (widget.onLoad != null) _notify(() => widget.onLoad?.call());
       }
       return child;
     },
-    loadingBuilder: widget.loading == null
-        ? null
-        : (context, child, progress) =>
-              progress == null ? child : widget.loading!,
     errorBuilder: (context, error, stackTrace) {
       if (!_failed) {
         _failed = true;
-        _notify(() => widget.onError?.call(error, stackTrace));
+        if (widget.onError != null) {
+          _notify(() => widget.onError?.call(error, stackTrace));
+        }
       }
       return widget.fallback ?? const SeedContentPlaceholder();
     },
@@ -281,25 +447,36 @@ class SeedImageFrameFloater extends StatelessWidget {
     this.alignment = AlignmentDirectional.topEnd,
     this.offsetX = 6,
     this.offsetY = 6,
+    this.safeArea = true,
   });
+
   /// Overlay content.
   final Widget child;
+
   /// Alignment inside the frame, defaulting to the top trailing corner.
   final AlignmentGeometry alignment;
+
   /// Horizontal and vertical inward offsets, both defaulting to six pixels.
   final double offsetX, offsetY;
+
+  /// Keeps the floater inside the frame's original bounds when its enclosing
+  /// overlay has [SeedImageFrame.bleed]. Defaults to true.
+  final bool safeArea;
 
   @override
   Widget build(BuildContext context) {
     final resolved = alignment.resolve(Directionality.of(context));
-    return Align(
-      alignment: resolved,
-      child: Transform.translate(
-        offset: Offset(
-          resolved.x == 0 ? offsetX : -resolved.x * offsetX,
-          resolved.y == 0 ? offsetY : -resolved.y * offsetY,
+    return Padding(
+      padding: safeArea ? _ImageFrameBleedScope.of(context) : EdgeInsets.zero,
+      child: Align(
+        alignment: resolved,
+        child: Transform.translate(
+          offset: Offset(
+            resolved.x == 0 ? offsetX : -resolved.x * offsetX,
+            resolved.y == 0 ? offsetY : -resolved.y * offsetY,
+          ),
+          child: child,
         ),
-        child: child,
       ),
     );
   }
@@ -384,24 +561,32 @@ class SeedImageFrameReactionButton extends StatefulWidget {
        assert(pressed == null || selected == null),
        assert(defaultPressed == null || defaultSelected == null),
        assert(onPressedChange == null || onChanged == null);
+
   /// Deprecated Flutter alias of [pressed]. Null delegates state to this widget.
   @Deprecated('Use pressed instead.')
   final bool? selected;
+
   /// Current parent-provided pressed state, or null for internal state.
   bool? get pressed => selected;
+
   /// Deprecated Flutter alias for [defaultPressed].
   @Deprecated('Use defaultPressed instead.')
   final bool defaultSelected;
+
   /// Initial local pressed state; defaults to false.
   bool get defaultPressed => defaultSelected;
+
   /// Deprecated Flutter alias for [onPressedChange].
   @Deprecated('Use onPressedChange instead.')
   final ValueChanged<bool>? onChanged;
+
   /// Notifies the parent of the proposed next pressed value.
   ValueChanged<bool>? get onPressedChange => onChanged;
+
   /// Enables pointer and semantic activation when true; defaults to true.
   final bool enabled;
   final String? _semanticsLabel;
+
   /// Accessible label. Defaults to a Korean 'like' label when unspecified;
   /// painting resolves the actual localization from [BuildContext].
   String get semanticsLabel => _semanticsLabel ?? '좋아요';
@@ -417,27 +602,39 @@ class _SeedImageFrameReactionButtonState
 
   @override
   Widget build(BuildContext context) {
-    final selected = widget.selected ?? _selected;
+    const visualSize = Size.square(24);
+    final selected = widget.pressed ?? _selected;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return SeedTouchTarget(
-      visualSize: const Size(24, 24),
+      visualSize: visualSize,
       targetSize: const Size(40, 40),
       child: SeedPressable(
         enabled: widget.enabled,
-        selected: selected,
+        toggled: selected,
+        enableScale: false,
         semanticsLabel:
             widget._semanticsLabel ??
             SeedLocalizations.label(context, SeedLabel.like),
         focusBorderRadius: SeedBorderRadius.r1,
         onTap: () {
-          if (widget.selected == null) setState(() => _selected = !selected);
-          widget.onChanged?.call(!selected);
+          final pressed = widget.pressed;
+          final nextPressed = !(pressed ?? _selected);
+          if (pressed == null) setState(() => _selected = nextPressed);
+          widget.onPressedChange?.call(nextPressed);
         },
-        child: SizedBox(
-          width: 40,
-          height: 40,
-          child: Center(
+        builder: (context, _) => Center(
+          child: AnimatedScale(
+            scale: SeedInteractionState.maybeOf(context)!.pressed
+                ? SeedScaleCalculator.calculateScale(
+                    width: visualSize.width,
+                    height: visualSize.height,
+                    disableAnimations: reduceMotion,
+                  )
+                : 1,
+            duration: reduceMotion ? Duration.zero : SeedDuration.pressedScale,
+            curve: SeedCurves.pressedScale,
             child: CustomPaint(
-              size: const Size(24, 24),
+              size: visualSize,
               painter: _SeedHeartPainter(selected),
             ),
           ),
