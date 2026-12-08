@@ -1,13 +1,14 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' as mui;
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 const _items = [
   SeedSelectGroup<String>(
@@ -37,6 +38,299 @@ const _fruit = [
 
 void main() {
   setUpAll(loadSeedTestFonts);
+
+  group('Select positioning, trigger and option interaction', () {
+    const legacyAlignment = Alignment.bottomLeft;
+    const choices = [
+      SeedSelectGroup(
+        items: [SeedSelectItem(value: 'one', label: 'First option')],
+      ),
+    ];
+
+    for (final alignment in [
+      AlignmentDirectional.bottomStart,
+      legacyAlignment,
+    ]) {
+      final legacy = alignment == legacyAlignment;
+      for (final offset in [Offset.zero, const Offset(24, 8)]) {
+        testWidgets(
+          'popup position uses both offset components $legacy $offset',
+          (tester) async {
+            await tester.pumpWidget(
+              _narrowHost(
+                SeedSelect<String>(
+                  placeholder: 'Pick',
+                  groups: choices,
+                  menuAlignment: alignment,
+                  menuOffset: offset,
+                ),
+              ),
+            );
+            await tester.tap(find.text('Pick'));
+            await tester.pumpAndSettle();
+            final trigger = tester.getRect(find.byType(SeedInputButton));
+            final option = tester.getRect(find.byType(MenuItemButton));
+            expect(option.left - trigger.left, offset.dx);
+            expect(option.top - trigger.bottom, offset.dy + SeedDimension.x2);
+          },
+        );
+      }
+
+      for (final matchWidth in [true, false]) {
+        testWidgets('popup width in an unconstrained Row $legacy $matchWidth', (
+          tester,
+        ) async {
+          final placeholder = ValueNotifier('Pick');
+          addTearDown(placeholder.dispose);
+          await tester.pumpWidget(
+            _narrowHost(
+              Row(
+                children: [
+                  ValueListenableBuilder(
+                    valueListenable: placeholder,
+                    builder: (context, value, _) => SeedSelect<String>(
+                      placeholder: value,
+                      groups: choices,
+                      menuAlignment: alignment,
+                      matchWidth: matchWidth,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+          expect(tester.takeException(), isNull);
+          await tester.tap(find.text('Pick'));
+          await tester.pumpAndSettle();
+          double optionWidth() =>
+              tester.getSize(find.byType(MenuItemButton)).width;
+          double triggerWidth() =>
+              tester.getSize(find.byType(SeedInputButton)).width;
+          final initial = optionWidth();
+          if (matchWidth) {
+            expect(initial, triggerWidth());
+          } else {
+            expect(initial, isNot(triggerWidth()));
+            if (!legacy) expect(initial, 240);
+          }
+          final originalTrigger = triggerWidth();
+          placeholder.value = 'Pick more';
+          await tester.pumpAndSettle();
+          expect(triggerWidth(), greaterThan(originalTrigger));
+          expect(optionWidth(), matchWidth ? triggerWidth() : initial);
+        });
+      }
+
+      testWidgets('popup can be narrower than its longest option $legacy', (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          _narrowHost(
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 100),
+                child: SeedSelect<String>(
+                  placeholder: 'Pick',
+                  menuAlignment: alignment,
+                  groups: const [
+                    SeedSelectGroup(
+                      items: [
+                        SeedSelectItem(
+                          value: 'one',
+                          label:
+                              'A long option label that cannot fit on one line',
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Pick'));
+        await tester.pumpAndSettle();
+        expect(tester.getSize(find.byType(SeedInputButton)).width, 100);
+        expect(tester.getSize(find.byType(MenuItemButton)).width, 100);
+      });
+    }
+
+    testWidgets('a custom placeholder offers no clear action', (tester) async {
+      final values = <List<String>>[];
+      var clears = 0;
+      await tester.pumpWidget(
+        _narrowHost(
+          SeedSelect<String>(
+            showClear: true,
+            valueBuilder: (context, items) =>
+                Text(items.isEmpty ? 'Custom placeholder' : items.single.label),
+            groups: choices,
+            onValueChange: values.add,
+            onClear: () => clears++,
+          ),
+        ),
+      );
+      final clear = find.bySemanticsLabel('Clear selection');
+      expect(find.text('Custom placeholder'), findsOneWidget);
+      if (clear.evaluate().isNotEmpty) {
+        await tester.tap(clear);
+        await tester.pumpAndSettle();
+      }
+      expect(values, isEmpty);
+      expect(clears, 0);
+      expect(clear, findsNothing);
+      await tester.tap(find.text('Custom placeholder'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('First option'));
+      await tester.pumpAndSettle();
+      await tester.tap(clear);
+      await tester.pumpAndSettle();
+      expect(values, [
+        ['one'],
+        <String>[],
+      ]);
+      expect(clears, 1);
+      expect(find.text('Custom placeholder'), findsOneWidget);
+      expect(clear, findsNothing);
+    });
+
+    testWidgets('read-only arrows scroll without changing focus or selection', (
+      tester,
+    ) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      final openChanges = <bool>[];
+      final values = <List<String>>[];
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 400);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: SeedThemeData.light().toThemeData(),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              controller: controller,
+              child: Column(
+                children: [
+                  const SizedBox(height: 100),
+                  SeedSelect<String>(
+                    groups: choices,
+                    readOnly: true,
+                    defaultValue: const ['one'],
+                    onValueChange: values.add,
+                    onOpenStateChanged: openChanges.add,
+                  ),
+                  TextButton(onPressed: () {}, child: const Text('Next')),
+                  const SizedBox(height: 800),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('First option'));
+      await tester.pumpAndSettle();
+      final focused = FocusManager.instance.primaryFocus;
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(controller.offset, greaterThan(0));
+      final firstOffset = controller.offset;
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(controller.offset, greaterThan(firstOffset));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      expect(controller.offset, firstOffset);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      expect(controller.offset, 0);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      expect(FocusManager.instance.primaryFocus, same(focused));
+      expect(find.text('First option'), findsOneWidget);
+      expect(find.byType(MenuItemButton), findsNothing);
+      expect(values, isEmpty);
+      expect(openChanges, isEmpty);
+    });
+
+    for (final alignment in [
+      AlignmentDirectional.bottomStart,
+      legacyAlignment,
+    ]) {
+      testWidgets(
+        'modal sibling and barrier receive distinct taps $alignment',
+        (tester) async {
+          var presses = 0;
+          final reasons = <SeedOverlayDismissReason>[];
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: SeedThemeData.light().toThemeData(),
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () => showSeedDialog<void>(
+                      context: context,
+                      builder: (context) => SeedDialog(
+                        title: 'Layer',
+                        content: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            TextButton(
+                              onPressed: () => presses++,
+                              child: const Text('Sibling'),
+                            ),
+                            SeedSelect<String>(
+                              placeholder: 'Pick',
+                              groups: choices,
+                              menuAlignment: alignment,
+                              onOpenChange: (open, reason) {
+                                if (!open) reasons.add(reason);
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    child: const Text('Launch'),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.text('Launch'));
+          await tester.pumpAndSettle();
+          Future<void> open() async {
+            await tester.tap(find.text('Pick'));
+            await tester.pumpAndSettle();
+            expect(find.text('First option'), findsOneWidget);
+          }
+
+          await open();
+          await tester.tap(find.text('Sibling'));
+          await tester.pumpAndSettle();
+          expect(presses, 1);
+          expect(reasons, [SeedOverlayDismissReason.outside]);
+          expect(find.text('First option'), findsNothing);
+          expect(find.text('Layer'), findsOneWidget);
+
+          await open();
+          await tester.tapAt(const Offset(5, 5));
+          await tester.pumpAndSettle();
+          expect(reasons, [
+            SeedOverlayDismissReason.outside,
+            SeedOverlayDismissReason.outside,
+          ]);
+          expect(find.text('First option'), findsNothing);
+          expect(find.text('Layer'), findsOneWidget);
+          await tester.tapAt(const Offset(5, 5));
+          await tester.pumpAndSettle();
+          expect(find.text('Layer'), findsNothing);
+        },
+      );
+    }
+  });
 
   group('Select default overlay', () {
     Future<void> pumpSelect(WidgetTester tester) async {
@@ -1263,6 +1557,159 @@ void main() {
       await tester.tap(find.byType(SeedInputButton));
       await tester.pumpAndSettle();
       expect(find.text('Visible option'), findsOneWidget);
+    });
+  });
+
+  testWidgets('disabled Select keeps its invalid outline', (tester) async {
+    await tester.pumpWidget(
+      seedAppNarrow(
+        const SeedSelect<int>(
+          enabled: false,
+          invalid: true,
+          placeholder: 'Choose',
+          groups: [
+            SeedSelectGroup(items: [SeedSelectItem(value: 1, label: 'One')]),
+          ],
+        ),
+      ),
+    );
+    final trigger = find.byType(SeedInputButton);
+    final colors = tester.element(trigger).seedColor;
+    final surface = tester.widget<AnimatedContainer>(
+      find.descendant(of: trigger, matching: find.byType(AnimatedContainer)),
+    );
+    final decoration = surface.decoration! as BoxDecoration;
+    expect(decoration.color, colors.bg.disabled);
+    expect(
+      (decoration.border! as Border).top,
+      BorderSide(color: colors.stroke.criticalSolid, width: 2),
+    );
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    expect(find.text('One'), findsNothing);
+  });
+
+  group('option label semantics', () {
+    testWidgets(
+      'uses the option label only when custom content has no semantic name',
+      (tester) async {
+        final changes = <List<int>>[];
+        await tester.pumpWidget(
+          seedAppCentered(
+            SeedSelect<int>(
+              open: true,
+              multiple: true,
+              defaultValue: const [1],
+              onValueChange: changes.add,
+              groups: const [
+                SeedSelectGroup(
+                  items: [
+                    SeedSelectItem(
+                      value: 1,
+                      label: 'Fallback',
+                      textValue: 'Trigger',
+                      typeaheadLabel: 'Search',
+                      description: 'Details',
+                      labelWidget: ExcludeSemantics(child: Text('Decorative')),
+                    ),
+                    SeedSelectItem(
+                      value: 2,
+                      label: 'Unused',
+                      description: 'Second',
+                      labelWidget: Padding(
+                        padding: EdgeInsets.all(2),
+                        child: Text('Custom'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final row = tester
+            .getSemantics(find.text('Details'))
+            .getSemanticsData();
+        expect(row.label.split('\n'), ['Fallback', 'Details']);
+        final selected = tester.getSemantics(
+          find.ancestor(
+            of: find.text('Details'),
+            matching: find.byWidgetPredicate(
+              (w) => w is Semantics && w.properties.selected == true,
+            ),
+          ),
+        );
+        expect(
+          selected.getSemanticsData().flagsCollection.isSelected,
+          ui.Tristate.isTrue,
+        );
+        expect(row.hasAction(SemanticsAction.tap), isTrue);
+        final other = tester.getSemantics(find.text('Second'));
+        expect(other.getSemanticsData().label.split('\n'), [
+          'Custom',
+          'Second',
+        ]);
+        tester.binding.renderViews.single.owner!.semanticsOwner!.performAction(
+          other.id,
+          SemanticsAction.tap,
+        );
+        await tester.pump();
+        expect(changes, [
+          [1, 2],
+        ]);
+      },
+    );
+
+    testWidgets('updates nested semantic names without rebuilding Select', (
+      tester,
+    ) async {
+      final name = ValueNotifier('');
+      addTearDown(name.dispose);
+      await tester.pumpWidget(
+        seedAppCentered(
+          SeedSelect<int>(
+            open: true,
+            groups: [
+              SeedSelectGroup(
+                items: [
+                  SeedSelectItem(
+                    value: 1,
+                    label: 'Fallback',
+                    description: 'Details',
+                    labelWidget: ValueListenableBuilder<String>(
+                      valueListenable: name,
+                      builder: (_, value, _) => Semantics(
+                        container: true,
+                        explicitChildNodes: true,
+                        child: Semantics(
+                          container: true,
+                          label: value,
+                          image: true,
+                          child: const SizedBox.square(dimension: 20),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final value in ['', 'Thumbnail', '']) {
+        name.value = value;
+        await tester.pumpAndSettle();
+        final label = tester
+            .getSemantics(find.text('Details'))
+            .getSemanticsData()
+            .label;
+        expect(label.split('\n'), [
+          value.isEmpty ? 'Fallback' : value,
+          'Details',
+        ]);
+      }
     });
   });
 }

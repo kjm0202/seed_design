@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../overlay/seed_anchored_overlay.dart';
+import 'seed_field.dart';
 import 'seed_input_button.dart';
 import 'seed_select.dart';
 import 'seed_text_field.dart';
@@ -20,6 +23,8 @@ class SeedSelectFormField<T> extends SeedFormField<List<T>> {
   ///
   /// The inherited [validator], [onSaved], [onReset], [autovalidateMode],
   /// and [restorationId] connect to Flutter's [Form] lifecycle.
+  /// With a [restorationId] and a restoration scope, uncontrolled selection
+  /// is restored using [restorationValueCodec] or the built-in scalar support.
   /// [errorMessage] overrides validation error text when supplied.
   /// [enabled] controls interaction, while [readOnly] leaves it viewable but
   /// uneditable. [multiple] enables selecting several items.
@@ -43,6 +48,7 @@ class SeedSelectFormField<T> extends SeedFormField<List<T>> {
     super.onReset,
     super.autovalidateMode,
     super.restorationId,
+    this.restorationValueCodec,
     String? errorMessage,
     super.enabled,
     bool readOnly = false,
@@ -68,30 +74,164 @@ class SeedSelectFormField<T> extends SeedFormField<List<T>> {
          forceErrorText: errorMessage,
          onValueChanged: (next) =>
              onValueChange?.call(List<T>.unmodifiable(next ?? <T>[])),
-         builder: (field) => SeedSelect<T>(
-           groups: groups,
-           value: field.value ?? <T>[],
-           onValueChange: field.didChange,
-           enabled: enabled,
-           readOnly: readOnly,
-           multiple: multiple,
-           label: label,
-           description: description,
-           placeholder: placeholder,
-           prefixIcon: prefixIcon,
-           size: size,
-           errorMessage: field.errorText,
-           isError: field.hasError,
-           showClear: showClear,
-           matchWidth: matchWidth,
-           maxMenuHeight: maxMenuHeight,
-           side: side,
-           open: open,
-           defaultOpen: defaultOpen,
-           onOpenChange: onOpenChange,
-           valueBuilder: valueBuilder,
-           formatValue: formatValue,
-           formatSelectedValue: formatSelectedValue,
-         ),
+         builder: (field) {
+           final parent = SeedFieldScope.maybeOf(field.context);
+           final usesParentLabel = label == null && description == null;
+           // Keep the trigger and open option list mounted as errors appear
+           // or clear, including when the form has no label or description.
+           return SeedField(
+             label: label,
+             helperText: description,
+             errorMessage: field.errorText,
+             disabled: parent?.disabled ?? false,
+             readOnly: parent?.readOnly ?? false,
+             invalid: parent?.isInvalid ?? false,
+             focusNode: usesParentLabel ? parent?.focusNode : null,
+             child: SeedSelect<T>(
+               groups: groups,
+               value: field.value ?? <T>[],
+               onValueChange: field.didChange,
+               enabled: enabled,
+               readOnly: readOnly,
+               multiple: multiple,
+               semanticsLabel: usesParentLabel ? parent?.label : null,
+               placeholder: placeholder,
+               prefixIcon: prefixIcon,
+               size: size,
+               isError: field.hasError,
+               showClear: showClear,
+               matchWidth: matchWidth,
+               maxMenuHeight: maxMenuHeight,
+               side: side,
+               open: open,
+               defaultOpen: defaultOpen,
+               onOpenChange: onOpenChange,
+               valueBuilder: valueBuilder,
+               formatValue: formatValue,
+               formatSelectedValue: formatSelectedValue,
+             ),
+           );
+         },
        );
+
+  /// Converts each selected value to a stable string and back for restoration.
+  ///
+  /// By default, strings, booleans, integers, doubles and null values of a
+  /// nullable [T] can be restored. Supply a codec for custom values. Decoded
+  /// values must compare equal to their corresponding option values. The codec
+  /// can throw [FormatException] for incompatible saved strings.
+  ///
+  /// An unsupported or incompatible selection falls back to [initialValue]
+  /// as a whole. Parent-controlled selections always use the parent value.
+  final Codec<T, String>? restorationValueCodec;
+
+  bool get _isControlled => controlled || value != null;
+
+  @override
+  FormFieldState<List<T>> createState() => _SeedSelectFormFieldState<T>();
+}
+
+class _SeedSelectFormFieldState<T> extends FormFieldState<List<T>> {
+  final _restorableSelection = _RestorableSelectSelection();
+
+  @override
+  SeedSelectFormField<T> get widget => super.widget as SeedSelectFormField<T>;
+
+  @override
+  void restoreState(RestorationBucket? oldBucket, bool initialRestore) {
+    super.restoreState(oldBucket, initialRestore);
+    registerForRestoration(_restorableSelection, 'selection');
+    if (widget._isControlled) {
+      _restorableSelection.value = null;
+    } else if (bucket != null) {
+      final selection = _decodeSelection(_restorableSelection.value);
+      setValue(selection ?? widget.initialValue);
+      if (selection == null) _restorableSelection.value = null;
+    }
+  }
+
+  @override
+  void didToggleBucket(RestorationBucket? oldBucket) {
+    super.didToggleBucket(oldBucket);
+    _persistSelection();
+  }
+
+  @override
+  void didUpdateWidget(SeedSelectFormField<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget._isControlled) setValue(widget.value);
+    if (widget._isControlled != oldWidget._isControlled) _persistSelection();
+  }
+
+  @override
+  void didChange(List<T>? value) {
+    super.didChange(widget._isControlled ? widget.value : value);
+    _persistSelection();
+    widget.onValueChanged?.call(value);
+  }
+
+  @override
+  void reset() {
+    super.reset();
+    if (widget._isControlled) setValue(widget.value);
+    _persistSelection();
+  }
+
+  void _persistSelection() {
+    if (bucket == null) return;
+    final selection = widget._isControlled ? null : value;
+    _restorableSelection.value = _encodeSelection(selection);
+  }
+
+  List<Object?>? _encodeSelection(List<T>? selection) {
+    if (selection == null) return null;
+    final codec = widget.restorationValueCodec;
+    if (codec != null) return selection.map(codec.encode).toList();
+    if (!selection.every(_isScalar)) return null;
+    return List<Object?>.of(selection);
+  }
+
+  List<T>? _decodeSelection(List<Object?>? selection) {
+    if (selection == null) return null;
+    final codec = widget.restorationValueCodec;
+    if (codec == null) {
+      if (!selection.every((entry) => entry is T && _isScalar(entry))) {
+        return null;
+      }
+      return List<T>.unmodifiable(selection);
+    }
+    if (!selection.every((entry) => entry is String)) return null;
+    try {
+      return List<T>.unmodifiable(selection.cast<String>().map(codec.decode));
+    } on FormatException {
+      return null;
+    }
+  }
+
+  static bool _isScalar(Object? value) =>
+      value == null || value is String || value is bool || value is num;
+
+  @override
+  void dispose() {
+    _restorableSelection.dispose();
+    super.dispose();
+  }
+}
+
+class _RestorableSelectSelection extends RestorableValue<List<Object?>?> {
+  @override
+  bool get enabled => value != null;
+
+  @override
+  List<Object?>? createDefaultValue() => null;
+
+  @override
+  List<Object?>? fromPrimitives(Object? data) =>
+      data is List<Object?> ? data : null;
+
+  @override
+  Object? toPrimitives() => value;
+
+  @override
+  void didUpdateValue(List<Object?>? oldValue) => notifyListeners();
 }

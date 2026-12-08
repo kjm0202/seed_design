@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
+import 'support/restorable_app.dart';
+
 Widget host(Widget child) => MaterialApp(
   home: SeedMaterialBridge(
     child: Scaffold(
@@ -11,18 +13,6 @@ Widget host(Widget child) => MaterialApp(
     ),
   ),
 );
-
-Widget restorableApp(Widget child, {Locale locale = const Locale('en')}) =>
-    MaterialApp(
-      restorationScopeId: 'app',
-      locale: locale,
-      supportedLocales: const [Locale('en'), Locale('ko')],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: ThemeData().withSeedDesign(),
-      home: Scaffold(
-        body: Center(child: SizedBox(width: 360, child: child)),
-      ),
-    );
 
 class RouteLog extends NavigatorObserver {
   final List<Route<dynamic>> pushed = [];
@@ -433,9 +423,7 @@ void main() {
         form.currentState!.reset();
         await tester.pump();
         expect(controller.text, 'initial');
-        final field = tester.state<FormFieldState<String>>(
-          find.byType(FormField<String>),
-        );
+        final field = form.currentState!.fields.single;
         expect(field.value, 'initial');
         expect(field.hasInteractedByUser, isFalse);
         changes = 0;
@@ -575,87 +563,6 @@ void main() {
         },
       );
     }
-
-    testWidgets(
-      'select Form adapter validates saves and resets its single selection',
-      (tester) async {
-        final form = GlobalKey<FormState>();
-        List<String>? saved;
-        var resets = 0;
-        await tester.pumpWidget(
-          restorableApp(
-            Form(
-              key: form,
-              child: SeedSelectFormField<String>(
-                groups: const [
-                  SeedSelectGroup(
-                    items: [
-                      SeedSelectItem(value: 'a', label: 'Apple'),
-                      SeedSelectItem(value: 'b', label: 'Banana'),
-                    ],
-                  ),
-                ],
-                validator: (value) => value!.isEmpty ? 'Choose fruit' : null,
-                onSaved: (value) => saved = value,
-                onReset: () => resets++,
-              ),
-            ),
-          ),
-        );
-        expect(form.currentState!.validate(), isFalse);
-        await tester.pump();
-        expect(find.text('Choose fruit'), findsOneWidget);
-        await tester.tap(find.text('Select an option'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Banana'));
-        await tester.pumpAndSettle();
-        expect(form.currentState!.validate(), isTrue);
-        form.currentState!.save();
-        expect(saved, ['b']);
-        form.currentState!.reset();
-        await tester.pumpAndSettle();
-        expect(resets, 1);
-        expect(find.text('Select an option'), findsOneWidget);
-        expect(find.text('Banana'), findsNothing);
-      },
-    );
-
-    testWidgets(
-      'controlled empty Select proposals and reset preserve parent ownership',
-      (tester) async {
-        final form = GlobalKey<FormState>();
-        final changes = <List<String>>[];
-        List<String>? saved;
-        await tester.pumpWidget(
-          restorableApp(
-            Form(
-              key: form,
-              child: SeedSelectFormField<String>(
-                value: const [],
-                groups: const [
-                  SeedSelectGroup(
-                    items: [SeedSelectItem(value: 'a', label: 'Apple')],
-                  ),
-                ],
-                onValueChange: changes.add,
-                onSaved: (value) => saved = value,
-              ),
-            ),
-          ),
-        );
-        await tester.tap(find.text('Select an option'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Apple'));
-        await tester.pumpAndSettle();
-        expect(changes, [
-          ['a'],
-        ]);
-        expect(find.text('Select an option'), findsOneWidget);
-        form.currentState!.reset();
-        form.currentState!.save();
-        expect(saved, isEmpty);
-      },
-    );
 
     testWidgets(
       'top navigation preserves drawer and Material tab content in both directions',
