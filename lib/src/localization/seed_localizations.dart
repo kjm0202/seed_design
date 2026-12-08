@@ -1,113 +1,169 @@
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 
+import 'seed_number_format.dart';
+
 /// Built-in SEED copy that can be overridden for any application locale.
 enum SeedLabel {
   /// Close action and tooltip
   close,
+
   /// Back navigation action
   back,
+
   /// Confirmation action
   confirm,
+
   /// Cancel action
   cancel,
+
   /// Clear entered text
   clearInput,
+
   /// Clear selected choices
   clearSelection,
+
   /// Required field indicator
   requiredInput,
+
   /// Placeholder for an unselected option
   selectPlaceholder,
+
   /// File picker action
   selectFiles,
+
   /// Drag-and-drop upload hint
   dropFiles,
+
   /// Cover or representative attachment indicator
   representative,
+
   /// File upload progress announcement
   uploadingFile,
+
   /// Retry a failed upload
   retryUpload,
+
   /// Spoken attachment video duration; template retains `{duration}`
   playbackDuration,
+
   /// Hours in a spoken duration; template retains `{count}`
   durationHours,
+
   /// Minutes in a spoken duration; template retains `{count}`
   durationMinutes,
+
   /// Seconds in a spoken duration; template retains `{count}`
   durationSeconds,
+
   /// Retry a failed action
   retry,
+
   /// Remove an attachment
   deleteFile,
+
   /// Delete an image
   deleteImage,
+
   /// Like action
   like,
+
   /// Interest reaction action
   interest,
+
   /// Decrease a quantity
   decreaseQuantity,
+
   /// Increase a quantity
   increaseQuantity,
+
   /// Remove a quantity item
   removeItem,
+
   /// Expand a section
   expand,
+
   /// Collapse a section
   collapse,
+
   /// Open the side navigation
   openSideNavigation,
+
   /// Close the side navigation
   closeSideNavigation,
+
   /// Pagination navigation landmark
   pagination,
+
   /// Navigate to the previous page
   previousPage,
+
   /// Navigate to the next page
   nextPage,
+
   /// Pagination controls for a table
   tablePagination,
+
   /// Per-page row count heading
   rowsPerPage,
+
   /// Displayed row range in pagination
   range,
-  /// Suffix following the per-page quantity
+
+  /// Per-page quantity caption. `{rowsPerPage}` positions the selector;
+  /// without the slot, the caption follows the selector.
   rowsPerPageSuffix,
+
   /// Unread-notification count; template retains {count}
   unreadNotifications,
+
   /// Announcement that a new notification arrived
   newNotification,
+
   /// Character-limit validation; template retains {max}
   maxLengthExceeded,
+
   /// Page accessibility label; template retains {page}
   pageNumber,
-  /// Pagination total count; template retains {total}
+
+  /// Table pagination total with `{total}` for the count. `{range}` positions
+  /// the range text or selector; without that slot, the total follows it.
   paginationTotal,
+
   /// Optional field indicator.
   optionalInput,
+
   /// Delete a chip; template retains {label}.
   deleteChip,
+
   /// Singular unread notification; template retains {count}.
   unreadNotification,
+
   /// Accessible name of a search input.
   search,
+
   /// Clear the query of a search input.
   clearSearch,
+
   /// Hint on a reorderable item before a keyboard reorder starts
   reorderStartHint,
+
   /// Hint while a keyboard reorder is in progress; `{position}` is one-based
   reorderMovingHint,
+
   /// Announcement when reordering `{name}` starts
   reorderStarted,
+
   /// Announcement when reordering `{name}` is canceled
   reorderCanceled,
+
   /// Announcement when `{name}` is dropped at one-based `{position}`
   reorderDropped,
+
   /// DatePicker `twoWeeks` previous-two-weeks button (official
   /// `ariaLabels.previousTwoWeeks`).
   previousTwoWeeks,
+
   /// DatePicker `twoWeeks` next-two-weeks button (official
   /// `ariaLabels.nextTwoWeeks`).
   nextTwoWeeks,
@@ -121,15 +177,36 @@ enum SeedLabel {
 class SeedLocalizations extends StatelessWidget {
   /// Installs [labels] as locale-sensitive copy overrides for [child].
   ///
-  /// Missing keys inherit enclosing overrides before using built-in defaults.
+  /// Omitted overrides inherit enclosing values before using built-in defaults.
   const SeedLocalizations({
     super.key,
     required this.labels,
     required this.child,
+    this.attachmentDurationFormatter,
+    this.datePickerResetLabel,
+    this.unreadNotificationsFormatter,
   });
 
   /// Per-key labels overriding enclosing labels or built-in translations.
   final Map<SeedLabel, String> labels;
+
+  /// Formats the complete spoken attachment duration, including any prefix.
+  ///
+  /// Receives the badge's context and the original duration. Use it for
+  /// language-specific plural forms, unit order, or conjunctions. The visual
+  /// badge text is independent of this formatter.
+  final String Function(BuildContext context, Duration duration)?
+  attachmentDurationFormatter;
+
+  /// Reset action copy for date pickers that use the app locale.
+  final String? datePickerResetLabel;
+
+  /// Formats the complete spoken unread-count message before label templates.
+  ///
+  /// Use `count` for the app locale's plural rules and `formattedCount` for
+  /// the localized digits. The callback receives the destination's context.
+  final String Function(BuildContext context, int count, String formattedCount)?
+  unreadNotificationsFormatter;
 
   /// Widget subtree that receives these labels.
   final Widget child;
@@ -170,10 +247,17 @@ class SeedLocalizations extends StatelessWidget {
     return _english[key]!;
   }
 
-  /// Formats an unread count. A singular override takes precedence for one
-  /// notification. The existing plural override can also cover that case.
+  /// Formats an unread count with the scoped formatter or label templates.
+  /// A singular template takes precedence for one notification. The plural
+  /// override can also cover that case.
   static String unreadNotifications(BuildContext context, int count) {
-    final overrides = _overridesOf(context);
+    final scope = context
+        .dependOnInheritedWidgetOfExactType<_SeedLocalizationScope>();
+    final formattedCount = localizeSeedNumber(context, count.toString());
+    final formatter = scope?.unreadNotificationsFormatter;
+    if (formatter != null) return formatter(context, count, formattedCount);
+
+    final overrides = scope?.labels;
     final key = count == 1
         ? SeedLabel.unreadNotification
         : SeedLabel.unreadNotifications;
@@ -181,14 +265,38 @@ class SeedLocalizations extends StatelessWidget {
         overrides?[key] ??
         overrides?[SeedLabel.unreadNotifications] ??
         _defaultLabel(context, key);
-    return template.replaceAll('{count}', '$count');
+    return template.replaceAll('{count}', formattedCount);
   }
 
+  /// Returns the scoped spoken duration override, if one is installed.
+  static String? attachmentDurationLabel(
+    BuildContext context,
+    Duration duration,
+  ) => context
+      .dependOnInheritedWidgetOfExactType<_SeedLocalizationScope>()
+      ?.attachmentDurationFormatter
+      ?.call(context, duration);
+
+  /// Returns the scoped date picker reset copy, if one is installed.
+  static String? datePickerResetLabelOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<_SeedLocalizationScope>()
+      ?.datePickerResetLabel;
+
   @override
-  Widget build(BuildContext context) => _SeedLocalizationScope(
-    labels: {...?_overridesOf(context), ...labels},
-    child: child,
-  );
+  Widget build(BuildContext context) {
+    final parent = context
+        .dependOnInheritedWidgetOfExactType<_SeedLocalizationScope>();
+    return _SeedLocalizationScope(
+      labels: {...?parent?.labels, ...labels},
+      attachmentDurationFormatter:
+          attachmentDurationFormatter ?? parent?.attachmentDurationFormatter,
+      datePickerResetLabel:
+          datePickerResetLabel ?? parent?.datePickerResetLabel,
+      unreadNotificationsFormatter:
+          unreadNotificationsFormatter ?? parent?.unreadNotificationsFormatter,
+      child: child,
+    );
+  }
 
   static const _english = <SeedLabel, String>{
     SeedLabel.pageNumber: 'Page {page}',
@@ -238,8 +346,7 @@ class SeedLocalizations extends StatelessWidget {
     SeedLabel.search: 'Search',
     SeedLabel.clearSearch: 'Clear',
     SeedLabel.reorderStartHint: 'Press Space to reorder',
-    SeedLabel.reorderMovingHint:
-        'Position {position}. Use arrow keys, Space to finish, Escape to cancel',
+    SeedLabel.reorderMovingHint: 'Position {position}. Use arrow keys, Space to finish, Escape to cancel',
     SeedLabel.reorderStarted: 'Started reordering {name}.',
     SeedLabel.reorderCanceled: 'Canceled reordering {name}.',
     SeedLabel.reorderDropped: 'Moved {name} to position {position}.',
@@ -307,15 +414,34 @@ class SeedLocalizations extends StatelessWidget {
 // Flutter captures only the nearest theme of a given type. Store the merged
 // labels here so a route retains overrides from every enclosing scope.
 class _SeedLocalizationScope extends InheritedTheme {
-  const _SeedLocalizationScope({required this.labels, required super.child});
+  const _SeedLocalizationScope({
+    required this.labels,
+    required this.attachmentDurationFormatter,
+    required this.datePickerResetLabel,
+    required this.unreadNotificationsFormatter,
+    required super.child,
+  });
 
   final Map<SeedLabel, String> labels;
+  final String Function(BuildContext context, Duration duration)?
+  attachmentDurationFormatter;
+  final String? datePickerResetLabel;
+  final String Function(BuildContext context, int count, String formattedCount)?
+  unreadNotificationsFormatter;
 
   @override
-  Widget wrap(BuildContext context, Widget child) =>
-      SeedLocalizations(labels: labels, child: child);
+  Widget wrap(BuildContext context, Widget child) => SeedLocalizations(
+    labels: labels,
+    attachmentDurationFormatter: attachmentDurationFormatter,
+    datePickerResetLabel: datePickerResetLabel,
+    unreadNotificationsFormatter: unreadNotificationsFormatter,
+    child: child,
+  );
 
   @override
   bool updateShouldNotify(_SeedLocalizationScope oldWidget) =>
-      !mapEquals(oldWidget.labels, labels);
+      !mapEquals(oldWidget.labels, labels) ||
+      oldWidget.attachmentDurationFormatter != attachmentDurationFormatter ||
+      oldWidget.datePickerResetLabel != datePickerResetLabel ||
+      oldWidget.unreadNotificationsFormatter != unreadNotificationsFormatter;
 }
