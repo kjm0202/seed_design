@@ -1,11 +1,14 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 /// Elevation shadow tokens defined by SEED Design System.
 class SeedShadows extends ThemeExtension<SeedShadows> {
   /// Elevation level 1 BoxShadow layers for the configured light or dark theme.
   final List<BoxShadow> s1;
+
   /// Elevation level 2 BoxShadow layers for the configured light or dark theme.
   final List<BoxShadow> s2;
+
   /// Elevation level 3 BoxShadow layers for the configured light or dark theme.
   final List<BoxShadow> s3;
 
@@ -65,6 +68,21 @@ class SeedShadows extends ThemeExtension<SeedShadows> {
           spreadRadius: 0,
         ),
       ];
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SeedShadows &&
+          runtimeType == SeedShadows &&
+          other.runtimeType == SeedShadows &&
+          listEquals(s1, other.s1) &&
+          listEquals(s2, other.s2) &&
+          listEquals(s3, other.s3);
+
+  @override
+  int get hashCode => runtimeType == SeedShadows
+      ? Object.hash(Object.hashAll(s1), Object.hashAll(s2), Object.hashAll(s3))
+      : super.hashCode;
 
   /// Returns a shadow theme with any specified elevation lists replaced; null leaves each level unchanged.
   @override

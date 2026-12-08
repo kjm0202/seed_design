@@ -56,6 +56,9 @@ enum SeedBreakpoint {
 /// A breakpoint without a value falls back to the nearest smaller one that
 /// has a value, as in the official `resolveResponsiveValue`.
 ///
+/// Equality compares the stored breakpoint values regardless of the type
+/// argument.
+///
 /// ```dart
 /// final columns = const SeedResponsiveValue(base: 1, md: 2, xl: 4).of(context);
 /// ```
@@ -99,7 +102,7 @@ class SeedResponsiveValue<T> {
 
   @override
   bool operator ==(Object other) =>
-      other is SeedResponsiveValue<T> &&
+      other is SeedResponsiveValue<Object?> &&
       other.base == base &&
       other.sm == sm &&
       other.md == md &&

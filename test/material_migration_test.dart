@@ -95,6 +95,61 @@ void main() {
     },
   );
 
+  testWidgets('explicit font reaches Material account name and email', (
+    tester,
+  ) async {
+    const primaryStyle = TextStyle(
+      fontFamily: 'VendorFont',
+      fontFamilyFallback: ['Cjk'],
+      package: 'vendor',
+      color: Colors.indigo,
+      fontSize: 21,
+    );
+    final host = ThemeData(
+      fontFamily: 'HostFont',
+      primaryTextTheme: const TextTheme(bodyMedium: primaryStyle),
+    );
+
+    for (final (font, nameFamily, emailFamily) in [
+      (null, 'HostFont', 'packages/vendor/VendorFont'),
+      ('RequestedSeedFont', 'RequestedSeedFont', 'RequestedSeedFont'),
+    ]) {
+      final theme = host.withSeedDesign(fontFamily: font);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          themeAnimationDuration: Duration.zero,
+          home: const Scaffold(
+            body: SizedBox(
+              width: 320,
+              child: UserAccountsDrawerHeader(
+                accountName: Text('Account name'),
+                accountEmail: Text('account@example.test'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      TextStyle renderedStyle(String label) => tester
+          .widget<RichText>(
+            find.descendant(
+              of: find.text(label),
+              matching: find.byType(RichText),
+            ),
+          )
+          .text
+          .style!;
+
+      expect(renderedStyle('Account name').fontFamily, nameFamily);
+      final email = renderedStyle('account@example.test');
+      expect(email.fontFamily, emailFamily);
+      expect(email.fontFamilyFallback, ['packages/vendor/Cjk']);
+      expect(email.color, primaryStyle.color);
+      expect(email.fontSize, primaryStyle.fontSize);
+    }
+  });
+
   for (final brightness in Brightness.values) {
     testWidgets('incremental controls share brand colors in $brightness mode', (
       tester,

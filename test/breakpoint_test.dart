@@ -42,6 +42,20 @@ void main() {
       expect(value, const SeedResponsiveValue<int>(base: 1, md: 2, xl: 4));
     });
 
+    test('equal breakpoint values compare symmetrically across types', () {
+      const integers = SeedResponsiveValue<int>(base: 1, md: 2);
+      const numbers = SeedResponsiveValue<num>(base: 1, md: 2);
+      const different = SeedResponsiveValue<num>(base: 1, md: 3);
+
+      expect(integers.resolve(SeedBreakpoint.md), 2);
+      expect(numbers.resolve(SeedBreakpoint.md), 2);
+      expect((integers == numbers, numbers == integers), (true, true));
+      expect(integers.hashCode, numbers.hashCode);
+      expect(<Object>{integers, numbers}, hasLength(1));
+      expect(<Object>{numbers, integers}, hasLength(1));
+      expect((integers == different, different == integers), (false, false));
+    });
+
     testWidgets('follows the viewport width and rebuilds when it changes', (
       tester,
     ) async {

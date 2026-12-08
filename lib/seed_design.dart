@@ -60,7 +60,8 @@ library;
 
 // Foundations - Colors
 export 'src/foundations/colors/seed_palette.dart';
-export 'src/foundations/colors/seed_color_scheme.dart';
+export 'src/foundations/colors/seed_color_scheme.dart'
+    hide SeedSkeletonColorTokens;
 
 // Foundations - Gradients
 export 'src/foundations/gradient/seed_gradient.dart';

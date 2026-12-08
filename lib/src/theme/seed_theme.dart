@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'seed_theme_data.dart';
 import '../foundations/colors/seed_color_scheme.dart';
-import '../foundations/typography/seed_typography.dart';
 import '../foundations/elevation/seed_shadow.dart';
+import '../foundations/typography/seed_typography.dart';
+import 'seed_theme_data.dart';
 
 /// Applies SEED tokens and matching Material styles to a subtree.
 ///
@@ -23,29 +23,12 @@ class SeedTheme extends StatelessWidget {
   /// Resolves each SEED ThemeExtension in [context], filling missing extensions
   /// from light or dark defaults while preserving the app font family and fallbacks.
   static SeedThemeData of(BuildContext context) {
-    final inherited = Theme.of(context);
-    final existing = maybeOf(context);
-    if (existing != null) return existing;
-
-    // Keep the app's configured font when a consumer reads SEED tokens before
-    // installing the optional SEED ThemeExtensions.
-    final inheritedFont = inherited.textTheme.bodyMedium;
-    final fallback = inherited.brightness == Brightness.dark
-        ? SeedThemeData.dark(fontFamily: inheritedFont?.fontFamily)
-        : SeedThemeData.light(fontFamily: inheritedFont?.fontFamily);
-    final colors =
-        inherited.extension<SeedColorScheme>() ?? fallback.colorScheme;
-    return fallback.copyWith(
-      colorScheme: colors,
-      shadows: inherited.extension<SeedShadows>() ?? fallback.shadows,
-      typography:
-          inherited.extension<SeedTypography>() ??
-          fallback.typography.mapStyles(
-            (style) => style.copyWith(
-              color: colors.fg.neutral,
-              fontFamilyFallback: inheritedFont?.fontFamilyFallback,
-            ),
-          ),
+    final theme = Theme.of(context);
+    return SeedThemeData(
+      brightness: theme.brightness,
+      colorScheme: _resolveColors(theme),
+      typography: _resolveTypography(theme),
+      shadows: _resolveShadows(theme),
     );
   }
 
@@ -78,14 +61,46 @@ extension SeedThemeContextExtension on BuildContext {
   SeedThemeData get seedTheme => SeedTheme.of(this);
 
   /// Foreground, background and stroke color roles for the current BuildContext.
-  SeedColorScheme get seedColor => seedTheme.colorScheme;
+  SeedColorScheme get seedColor => _resolveColors(Theme.of(this));
 
   /// SEED typography styles for the current BuildContext.
-  SeedTypography get seedTypography => seedTheme.typography;
+  SeedTypography get seedTypography => _resolveTypography(Theme.of(this));
 
   /// Elevation shadow tokens for the current BuildContext.
-  SeedShadows get seedShadows => seedTheme.shadows;
+  SeedShadows get seedShadows => _resolveShadows(Theme.of(this));
 
   /// Whether the resolved SEED theme is dark.
-  bool get seedIsDark => seedTheme.isDark;
+  bool get seedIsDark => Theme.of(this).brightness == Brightness.dark;
+}
+
+SeedColorScheme _resolveColors(ThemeData theme) =>
+    theme.extension<SeedColorScheme>() ??
+    (theme.brightness == Brightness.dark
+        ? const SeedColorScheme.dark()
+        : const SeedColorScheme.light());
+
+SeedShadows _resolveShadows(ThemeData theme) =>
+    theme.extension<SeedShadows>() ??
+    (theme.brightness == Brightness.dark
+        ? const SeedShadows.dark()
+        : const SeedShadows.light());
+
+// Cache by localized ThemeData identity without retaining unused host themes.
+final _fallbackTypography = Expando<SeedTypography>();
+
+SeedTypography _resolveTypography(ThemeData theme) =>
+    theme.extension<SeedTypography>() ??
+    (_fallbackTypography[theme] ??= _createFallbackTypography(theme));
+
+SeedTypography _createFallbackTypography(ThemeData theme) {
+  final hostFont = theme.textTheme.bodyMedium;
+  final typography = SeedTypography.base(
+    fontFamily: hostFont?.fontFamily,
+    defaultColor: _resolveColors(theme).fg.neutral,
+  );
+  final fontFallback = hostFont?.fontFamilyFallback;
+  if (fontFallback == null) return typography;
+  return typography.mapStyles(
+    (style) => style.copyWith(fontFamilyFallback: fontFallback),
+  );
 }

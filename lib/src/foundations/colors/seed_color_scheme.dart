@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../gradient/seed_gradient.dart';
 import 'seed_palette.dart';
 
 /// Semantic Manner Temp color role pairing background and text.
@@ -1072,15 +1073,34 @@ class SeedColorScheme extends ThemeExtension<SeedColorScheme> {
   /// Theme-adaptive banner background colors.
   final SeedBannerColors banner;
 
+  final _SkeletonPalette? _skeletonPalette;
+
   /// Creates a complete semantic color scheme, including [brightness], [fg], [bg], [stroke], and
   /// [mannerTemp].
   const SeedColorScheme({
+    required Brightness brightness,
+    required SeedFgColors fg,
+    required SeedBgColors bg,
+    required SeedStrokeColors stroke,
+    required SeedMannerTempColors mannerTemp,
+    SeedBannerColors? banner,
+  }) : this._(
+         brightness: brightness,
+         fg: fg,
+         bg: bg,
+         stroke: stroke,
+         mannerTemp: mannerTemp,
+         banner: banner,
+       );
+
+  const SeedColorScheme._({
     required this.brightness,
     required this.fg,
     required this.bg,
     required this.stroke,
     required this.mannerTemp,
     SeedBannerColors? banner,
+    this._skeletonPalette,
   }) : banner =
            banner ??
            (brightness == Brightness.dark
@@ -1094,7 +1114,8 @@ class SeedColorScheme extends ThemeExtension<SeedColorScheme> {
       bg = const SeedBgColors.light(),
       stroke = const SeedStrokeColors.light(),
       mannerTemp = const SeedMannerTempColors.light(),
-      banner = const SeedBannerColors.light();
+      banner = const SeedBannerColors.light(),
+      _skeletonPalette = null;
 
   /// Creates a dark [SeedColorScheme] from the official dark semantic palettes.
   const SeedColorScheme.dark()
@@ -1103,10 +1124,45 @@ class SeedColorScheme extends ThemeExtension<SeedColorScheme> {
       bg = const SeedBgColors.dark(),
       stroke = const SeedStrokeColors.dark(),
       mannerTemp = const SeedMannerTempColors.dark(),
-      banner = const SeedBannerColors.dark();
+      banner = const SeedBannerColors.dark(),
+      _skeletonPalette = null;
 
   /// Whether [brightness] is [Brightness.dark].
   bool get isDark => brightness == Brightness.dark;
+
+  _SkeletonPalette get _effectiveSkeletonPalette =>
+      _skeletonPalette ??
+      (isDark ? _darkSkeletonPalette : _lightSkeletonPalette);
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SeedColorScheme &&
+          runtimeType == SeedColorScheme &&
+          other.runtimeType == SeedColorScheme &&
+          brightness == other.brightness &&
+          _effectiveSkeletonPalette == other._effectiveSkeletonPalette &&
+          (identical(fg, other.fg) || fg._values == other.fg._values) &&
+          (identical(bg, other.bg) || bg._values == other.bg._values) &&
+          (identical(stroke, other.stroke) ||
+              stroke._values == other.stroke._values) &&
+          (identical(mannerTemp, other.mannerTemp) ||
+              mannerTemp._values == other.mannerTemp._values) &&
+          (identical(banner, other.banner) ||
+              banner._values == other.banner._values);
+
+  @override
+  int get hashCode => runtimeType == SeedColorScheme
+      ? Object.hash(
+          brightness,
+          _effectiveSkeletonPalette,
+          fg._values,
+          bg._values,
+          stroke._values,
+          mannerTemp._values,
+          banner._values,
+        )
+      : super.hashCode;
 
   /// Returns a color scheme with specified roles replaced and omitted values retained.
   ///
@@ -1120,13 +1176,16 @@ class SeedColorScheme extends ThemeExtension<SeedColorScheme> {
     SeedMannerTempColors? mannerTemp,
     SeedBannerColors? banner,
   }) {
-    return SeedColorScheme(
+    return SeedColorScheme._(
       brightness: brightness ?? this.brightness,
       fg: fg ?? this.fg,
       bg: bg ?? this.bg,
       stroke: stroke ?? this.stroke,
       mannerTemp: mannerTemp ?? this.mannerTemp,
       banner: banner ?? this.banner,
+      skeletonPalette: brightness == null || brightness == this.brightness
+          ? _skeletonPalette
+          : null,
     );
   }
 
@@ -1136,13 +1195,207 @@ class SeedColorScheme extends ThemeExtension<SeedColorScheme> {
   @override
   SeedColorScheme lerp(ThemeExtension<SeedColorScheme>? other, double t) {
     if (other is! SeedColorScheme) return this;
-    return SeedColorScheme(
+    final from = _effectiveSkeletonPalette;
+    final to = other._effectiveSkeletonPalette;
+    final skeletonPalette = from == to || t == 0
+        ? from
+        : t == 1
+        ? to
+        : (
+            neutralBase: Color.lerp(from.neutralBase, to.neutralBase, t)!,
+            neutralShimmer: LinearGradient.lerp(
+              from.neutralShimmer,
+              to.neutralShimmer,
+              t,
+            )!,
+            magicShimmer: LinearGradient.lerp(
+              from.magicShimmer,
+              to.magicShimmer,
+              t,
+            )!,
+          );
+    return SeedColorScheme._(
       brightness: t < 0.5 ? brightness : other.brightness,
       fg: SeedFgColors.lerp(fg, other.fg, t),
       bg: SeedBgColors.lerp(bg, other.bg, t),
       stroke: SeedStrokeColors.lerp(stroke, other.stroke, t),
       mannerTemp: SeedMannerTempColors.lerp(mannerTemp, other.mannerTemp, t),
       banner: SeedBannerColors.lerp(banner, other.banner, t),
+      skeletonPalette: skeletonPalette,
     );
   }
+}
+
+typedef _SkeletonPalette = ({
+  Color neutralBase,
+  LinearGradient neutralShimmer,
+  LinearGradient magicShimmer,
+});
+
+final _lightSkeletonPalette = (
+  neutralBase: SeedPalette.gray200Light,
+  neutralShimmer: SeedGradients.shimmerNeutral(),
+  magicShimmer: SeedGradients.shimmerMagic(),
+);
+
+final _darkSkeletonPalette = (
+  neutralBase: SeedPalette.gray200Dark,
+  neutralShimmer: SeedGradients.shimmerNeutral(isDark: true),
+  magicShimmer: SeedGradients.shimmerMagic(isDark: true),
+);
+
+/// Internal access to interpolated recipe colors for `SeedSkeleton`.
+extension SeedSkeletonColorTokens on SeedColorScheme {
+  /// Returns the paint colors for the requested skeleton tone.
+  ({Color base, LinearGradient shimmer}) skeletonColors({required bool magic}) {
+    final palette = _effectiveSkeletonPalette;
+    return magic
+        ? (base: bg.magicWeak, shimmer: palette.magicShimmer)
+        : (base: palette.neutralBase, shimmer: palette.neutralShimmer);
+  }
+}
+
+// Compare the declared roles while preserving the public role classes' equality.
+// Custom role implementations can supply their own equality for additional state.
+
+extension _SeedMannerTempColorValues on SeedMannerTempColor {
+  Object get _values => runtimeType == SeedMannerTempColor ? (bg, text) : this;
+}
+
+extension _SeedFgColorsValues on SeedFgColors {
+  Object get _values => runtimeType == SeedFgColors
+      ? (
+          brand,
+          brandContrast,
+          critical,
+          criticalContrast,
+          disabled,
+          informative,
+          informativeContrast,
+          neutral,
+          neutralInverted,
+          neutralMuted,
+          neutralSubtle,
+          onBrandSolid,
+          onCriticalSolid,
+          onInformativeSolid,
+          onNeutralSolid,
+          onPositiveSolid,
+          onWarningSolid,
+          placeholder,
+          positive,
+          positiveContrast,
+          warning,
+          warningContrast,
+        )
+      : this;
+}
+
+extension _SeedBgColorsValues on SeedBgColors {
+  Object get _values => runtimeType == SeedBgColors
+      ? (
+          brandSolid,
+          brandSolidPressed,
+          brandWeak,
+          brandWeakPressed,
+          criticalSolid,
+          criticalSolidPressed,
+          criticalWeak,
+          criticalWeakPressed,
+          disabled,
+          informativeSolid,
+          informativeSolidPressed,
+          informativeWeak,
+          informativeWeakPressed,
+          layerBasement,
+          layerDefault,
+          layerDefaultPressed,
+          layerFloating,
+          layerFloatingPressed,
+          magicWeak,
+          neutralInverted,
+          neutralInvertedPressed,
+          neutralMuted,
+          neutralSolid,
+          neutralSolidPressed,
+          neutralSolidMuted,
+          neutralSolidMutedPressed,
+          neutralSubtle,
+          neutralWeak,
+          neutralWeakAlpha,
+          neutralWeakAlphaPressed,
+          neutralWeakPressed,
+          overlay,
+          overlayMuted,
+          positiveSolid,
+          positiveSolidPressed,
+          positiveWeak,
+          positiveWeakPressed,
+          transparent,
+          transparentPressed,
+          transparentSelected,
+          transparentSelectedPressed,
+          warningSolid,
+          warningSolidPressed,
+          warningWeak,
+          warningWeakPressed,
+        )
+      : this;
+}
+
+extension _SeedStrokeColorsValues on SeedStrokeColors {
+  Object get _values => runtimeType == SeedStrokeColors
+      ? (
+          brandSolid,
+          brandWeak,
+          criticalSolid,
+          criticalWeak,
+          focusRing,
+          informativeSolid,
+          informativeWeak,
+          neutralContrast,
+          neutralMuted,
+          neutralSolid,
+          neutralSubtle,
+          neutralWeak,
+          positiveSolid,
+          positiveWeak,
+          warningSolid,
+          warningWeak,
+        )
+      : this;
+}
+
+extension _SeedMannerTempColorsValues on SeedMannerTempColors {
+  Object get _values => runtimeType == SeedMannerTempColors
+      ? (
+          l1._values,
+          l2._values,
+          l3._values,
+          l4._values,
+          l5._values,
+          l6._values,
+          l7._values,
+          l8._values,
+          l9._values,
+          l10._values,
+        )
+      : this;
+}
+
+extension _SeedBannerColorsValues on SeedBannerColors {
+  Object get _values => runtimeType == SeedBannerColors
+      ? (
+          blue,
+          coolGray,
+          green,
+          orange,
+          pink,
+          purple,
+          red,
+          teal,
+          warmGray,
+          yellow,
+        )
+      : this;
 }

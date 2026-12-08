@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
 import 'support/official_spec.dart';
+import 'support/seed_test_host.dart';
 
 Map<String, TextStyle> _staticStyles(SeedTypography typography) => {
   't1StaticRegular': typography.t1StaticRegular,
@@ -106,6 +107,150 @@ Widget _host(Widget child, {double textScale = 2}) => MaterialApp(
 );
 
 void main() {
+  testWidgets('SeedText defaults to ellipsis only with maxLines', (
+    tester,
+  ) async {
+    Future<RenderParagraph> render({int? lines, TextOverflow? overflow}) async {
+      await tester.pumpWidget(
+        seedAppSized(
+          DefaultTextStyle.merge(
+            overflow: TextOverflow.fade,
+            child: SeedText(
+              'A long paragraph that wraps across many lines',
+              maxLines: lines,
+              overflow: overflow,
+            ),
+          ),
+          width: 80,
+        ),
+      );
+      return tester.renderObject<RenderParagraph>(find.byType(SeedText));
+    }
+
+    expect((await render()).overflow, TextOverflow.fade);
+    for (final lines in [1, 2]) {
+      final paragraph = await render(lines: lines);
+      expect(paragraph.didExceedMaxLines, isTrue);
+      expect(paragraph.overflow, TextOverflow.ellipsis);
+    }
+    expect(
+      (await render(lines: 1, overflow: TextOverflow.clip)).overflow,
+      TextOverflow.clip,
+    );
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'all 87 SEED styles render with zero default tracking in ${brightness.name}',
+      (tester) async {
+        final seed = brightness == Brightness.light
+            ? SeedThemeData.light()
+            : SeedThemeData.dark();
+        for (final theme in [
+          seed.toThemeData(),
+          ThemeData(brightness: brightness).withSeedDesign(),
+        ]) {
+          final typography = theme.extension<SeedTypography>()!;
+          final styles = {
+            ..._ordinaryStyles(typography),
+            ..._staticStyles(typography),
+            'screenTitle': typography.screenTitle,
+            'articleBody': typography.articleBody,
+            'articleNote': typography.articleNote,
+          };
+          expect(styles, hasLength(87));
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: theme,
+              themeAnimationDuration: Duration.zero,
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      for (final entry in styles.entries)
+                        Text(entry.key, style: entry.value),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+          final actual = {
+            for (final name in styles.keys)
+              name: tester
+                  .renderObject<RenderParagraph>(find.text(name))
+                  .text
+                  .style!
+                  .letterSpacing,
+          };
+          expect(actual.values, everyElement(0), reason: '$actual');
+        }
+      },
+    );
+  }
+
+  testWidgets('explicit SEED and inherited parent tracking still render', (
+    tester,
+  ) async {
+    final seed = SeedThemeData.light();
+    final typography = seed.typography.copyWith(
+      t4Regular: seed.typography.t4Regular.copyWith(letterSpacing: 1.75),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: seed.copyWith(typography: typography).toThemeData(),
+        home: Scaffold(
+          body: Column(
+            children: [
+              const Text('Mapped body'),
+              Text('Static style', style: typography.t4StaticRegular),
+              DefaultTextStyle.merge(
+                style: const TextStyle(letterSpacing: 2),
+                child: Text('Custom parent', style: typography.t5Regular),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    for (final (label, spacing) in [
+      ('Mapped body', 1.75),
+      ('Static style', 1.75),
+      ('Custom parent', 2.0),
+    ]) {
+      final paragraph = tester.renderObject<RenderParagraph>(find.text(label));
+      expect(paragraph.text.style!.letterSpacing, spacing, reason: label);
+    }
+  });
+
+  testWidgets('SEED field and input render without Material tracking', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        const SeedField(
+          label: 'Input label',
+          child: SeedTextInput(
+            placeholder: 'Input placeholder',
+            prefixText: '₩',
+          ),
+        ),
+        textScale: 1,
+      ),
+    );
+    for (final text in ['Input label', 'Input placeholder', '₩']) {
+      final paragraph = tester.renderObject<RenderParagraph>(find.text(text));
+      expect(paragraph.text.style!.letterSpacing, 0, reason: text);
+    }
+
+    final input = find.byType(EditableText);
+    await tester.enterText(input, 'Typed value');
+    await tester.pump();
+    final editable = tester.state<EditableTextState>(input).renderEditable;
+    expect(editable.text!.toPlainText(), 'Typed value');
+    expect(editable.text!.style!.letterSpacing, 0);
+  });
+
   test('all 42 static text styles use the official static tokens', () {
     final styles = _staticStyles(SeedTypography.base());
     expect(styles, hasLength(42));

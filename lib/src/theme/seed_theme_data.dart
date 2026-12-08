@@ -1,6 +1,10 @@
+import 'dart:math' as math;
+import 'dart:ui' show ColorSpace;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../foundations/colors/seed_color_scheme.dart';
+import '../foundations/colors/seed_palette.dart';
 import '../foundations/typography/seed_typography.dart';
 import '../foundations/elevation/seed_shadow.dart';
 import '../foundations/radius/seed_radius.dart';
@@ -9,10 +13,13 @@ import '../foundations/radius/seed_radius.dart';
 class SeedThemeData {
   /// Brightness used by the generated Material ColorScheme and dark-mode check.
   final Brightness brightness;
+
   /// SEED semantic foreground, background, stroke and manner-temperature colors.
   final SeedColorScheme colorScheme;
+
   /// SEED text scale and semantic styles.
   final SeedTypography typography;
+
   /// Three-level elevation shadow theme extension.
   final SeedShadows shadows;
 
@@ -76,20 +83,33 @@ class SeedThemeData {
 
   /// Generates a comprehensive Material 3 [ColorScheme] mapped to SEED Design color tokens.
   ColorScheme toColorScheme() {
+    final outline = colorScheme.stroke.neutralWeak;
     return ColorScheme(
       brightness: brightness,
       primary: colorScheme.fg.brand,
       onPrimary: colorScheme.fg.onBrandSolid,
       primaryContainer: colorScheme.bg.brandWeak,
       onPrimaryContainer: colorScheme.fg.brandContrast,
+      primaryFixed: SeedPalette.carrot200Light,
+      primaryFixedDim: SeedPalette.carrot400Light,
+      onPrimaryFixed: SeedPalette.carrot1000Light,
+      onPrimaryFixedVariant: SeedPalette.carrot900Light,
       secondary: colorScheme.bg.neutralSolid,
       onSecondary: colorScheme.fg.onNeutralSolid,
       secondaryContainer: colorScheme.bg.neutralWeak,
       onSecondaryContainer: colorScheme.fg.neutral,
+      secondaryFixed: SeedPalette.gray200Light,
+      secondaryFixedDim: SeedPalette.gray400Light,
+      onSecondaryFixed: SeedPalette.gray1000Light,
+      onSecondaryFixedVariant: SeedPalette.gray800Light,
       tertiary: colorScheme.fg.informative,
       onTertiary: colorScheme.fg.onInformativeSolid,
       tertiaryContainer: colorScheme.bg.informativeWeak,
       onTertiaryContainer: colorScheme.fg.informativeContrast,
+      tertiaryFixed: SeedPalette.blue200Light,
+      tertiaryFixedDim: SeedPalette.blue400Light,
+      onTertiaryFixed: SeedPalette.blue1000Light,
+      onTertiaryFixedVariant: SeedPalette.blue900Light,
       error: colorScheme.fg.critical,
       onError: colorScheme.fg.onCriticalSolid,
       errorContainer: colorScheme.bg.criticalWeak,
@@ -102,10 +122,10 @@ class SeedThemeData {
       surfaceContainer: colorScheme.bg.layerDefault,
       surfaceContainerHigh: colorScheme.bg.layerFloating,
       surfaceContainerHighest: colorScheme.bg.neutralWeak,
-      outline: colorScheme.stroke.neutralWeak,
-      outlineVariant: colorScheme.stroke.neutralWeak.withValues(alpha: 0.5),
+      outline: outline,
+      outlineVariant: outline.withValues(alpha: outline.a * .5),
       shadow: Colors.black26,
-      scrim: const Color(0x74000000),
+      scrim: colorScheme.bg.overlay,
       inverseSurface: colorScheme.bg.neutralInverted,
       onInverseSurface: colorScheme.fg.neutralInverted,
       inversePrimary: colorScheme.fg.brandContrast,
@@ -118,11 +138,23 @@ class SeedThemeData {
   /// Completely maps Material 3 color schemes, typography, and component themes
   /// (AppBar, Buttons, Inputs, Dialogs, BottomSheet, Switch, Checkbox, etc.)
   /// so that existing Material 3 apps immediately adopt SEED Design appearance.
+  /// The default Material [FilledButton] keeps its brand fill. Its enabled
+  /// label has at least 4.5:1 contrast at rest when the fill is opaque.
   ThemeData toThemeData() {
     final m3ColorScheme = toColorScheme();
     final m3TextTheme = typography.toTextTheme(
       defaultColor: colorScheme.fg.neutral,
     );
+    // Material lerps its component themes separately from SeedTypography.
+    TextStyle materialStyle(TextStyle style) =>
+        style.inherit ? style : style.copyWith(inherit: true);
+
+    final t2Regular = materialStyle(typography.t2Regular);
+    final t3Regular = materialStyle(typography.t3Regular);
+    final t3Bold = materialStyle(typography.t3Bold);
+    final t4Regular = materialStyle(typography.t4Regular);
+    final t4Bold = materialStyle(typography.t4Bold);
+    final t6Bold = materialStyle(typography.t6Bold);
 
     return ThemeData(
       useMaterial3: true,
@@ -143,9 +175,7 @@ class SeedThemeData {
         scrolledUnderElevation: 0.0,
         surfaceTintColor: Colors.transparent,
         centerTitle: true,
-        titleTextStyle: typography.t6Bold.copyWith(
-          color: colorScheme.fg.neutral,
-        ),
+        titleTextStyle: t6Bold.copyWith(color: colorScheme.fg.neutral),
         iconTheme: IconThemeData(color: colorScheme.fg.neutral, size: 24.0),
         actionsIconTheme: IconThemeData(
           color: colorScheme.fg.neutral,
@@ -157,12 +187,15 @@ class SeedThemeData {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           backgroundColor: colorScheme.bg.brandSolid,
-          foregroundColor: colorScheme.fg.onBrandSolid,
+          foregroundColor: _filledButtonForeground(
+            colorScheme.fg.onBrandSolid,
+            colorScheme.bg.brandSolid,
+          ),
           elevation: 0.0,
           shape: const RoundedRectangleBorder(
             borderRadius: SeedBorderRadius.r3,
           ),
-          textStyle: typography.t4Bold,
+          textStyle: t4Bold,
           padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
         ),
       ),
@@ -175,7 +208,7 @@ class SeedThemeData {
           shape: const RoundedRectangleBorder(
             borderRadius: SeedBorderRadius.r3,
           ),
-          textStyle: typography.t4Bold,
+          textStyle: t4Bold,
           padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
         ),
       ),
@@ -187,7 +220,7 @@ class SeedThemeData {
           shape: const RoundedRectangleBorder(
             borderRadius: SeedBorderRadius.r3,
           ),
-          textStyle: typography.t4Bold,
+          textStyle: t4Bold,
           padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
         ),
       ),
@@ -197,7 +230,7 @@ class SeedThemeData {
           shape: const RoundedRectangleBorder(
             borderRadius: SeedBorderRadius.r3,
           ),
-          textStyle: typography.t4Bold,
+          textStyle: t4Bold,
           padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0),
         ),
       ),
@@ -216,18 +249,10 @@ class SeedThemeData {
           horizontal: 16.0,
           vertical: 14.0,
         ),
-        hintStyle: typography.t4Regular.copyWith(
-          color: colorScheme.fg.placeholder,
-        ),
-        labelStyle: typography.t4Regular.copyWith(
-          color: colorScheme.fg.neutralSubtle,
-        ),
-        helperStyle: typography.t2Regular.copyWith(
-          color: colorScheme.fg.neutralSubtle,
-        ),
-        errorStyle: typography.t2Regular.copyWith(
-          color: colorScheme.fg.critical,
-        ),
+        hintStyle: t4Regular.copyWith(color: colorScheme.fg.placeholder),
+        labelStyle: t4Regular.copyWith(color: colorScheme.fg.neutralSubtle),
+        helperStyle: t2Regular.copyWith(color: colorScheme.fg.neutralSubtle),
+        errorStyle: t2Regular.copyWith(color: colorScheme.fg.critical),
         border: const OutlineInputBorder(
           borderRadius: SeedBorderRadius.r3,
           borderSide: BorderSide.none,
@@ -305,18 +330,18 @@ class SeedThemeData {
 
       // 5. Overlay Themes
       dialogTheme: DialogThemeData(
+        barrierColor: m3ColorScheme.scrim,
         backgroundColor: colorScheme.bg.layerFloating,
         surfaceTintColor: Colors.transparent,
         elevation: 8.0,
         shape: const RoundedRectangleBorder(borderRadius: SeedBorderRadius.r4),
-        titleTextStyle: typography.t6Bold.copyWith(
-          color: colorScheme.fg.neutral,
-        ),
-        contentTextStyle: typography.t4Regular.copyWith(
+        titleTextStyle: t6Bold.copyWith(color: colorScheme.fg.neutral),
+        contentTextStyle: t4Regular.copyWith(
           color: colorScheme.fg.neutralMuted,
         ),
       ),
       bottomSheetTheme: BottomSheetThemeData(
+        modalBarrierColor: m3ColorScheme.scrim,
         backgroundColor: colorScheme.bg.layerFloating,
         surfaceTintColor: Colors.transparent,
         elevation: 8.0,
@@ -347,8 +372,8 @@ class SeedThemeData {
         indicatorColor: colorScheme.fg.neutral,
         labelColor: colorScheme.fg.neutral,
         unselectedLabelColor: colorScheme.fg.neutralSubtle,
-        labelStyle: typography.t4Bold,
-        unselectedLabelStyle: typography.t4Regular,
+        labelStyle: t4Bold,
+        unselectedLabelStyle: t4Regular,
         dividerColor: colorScheme.stroke.neutralWeak,
       ),
 
@@ -372,13 +397,11 @@ class SeedThemeData {
           horizontal: 16.0,
           vertical: 4.0,
         ),
-        titleTextStyle: typography.t4Bold.copyWith(
-          color: colorScheme.fg.neutral,
-        ),
-        subtitleTextStyle: typography.t3Regular.copyWith(
+        titleTextStyle: t4Bold.copyWith(color: colorScheme.fg.neutral),
+        subtitleTextStyle: t3Regular.copyWith(
           color: colorScheme.fg.neutralMuted,
         ),
-        leadingAndTrailingTextStyle: typography.t3Regular.copyWith(
+        leadingAndTrailingTextStyle: t3Regular.copyWith(
           color: colorScheme.fg.neutralSubtle,
         ),
         iconColor: colorScheme.fg.neutral,
@@ -388,7 +411,7 @@ class SeedThemeData {
         selectedColor: colorScheme.bg.brandWeak,
         shape: const StadiumBorder(),
         side: BorderSide.none,
-        labelStyle: typography.t3Bold.copyWith(color: colorScheme.fg.neutral),
+        labelStyle: t3Bold.copyWith(color: colorScheme.fg.neutral),
         padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 4.0),
       ),
       snackBarTheme: SnackBarThemeData(
@@ -397,7 +420,7 @@ class SeedThemeData {
         behavior: SnackBarBehavior.floating,
         elevation: 4.0,
         shape: const RoundedRectangleBorder(borderRadius: SeedBorderRadius.r3),
-        contentTextStyle: typography.t3Regular.copyWith(
+        contentTextStyle: t3Regular.copyWith(
           color: colorScheme.fg.neutralInverted,
         ),
       ),
@@ -419,10 +442,14 @@ extension SeedMaterialThemeExtension on ThemeData {
   ///
   /// Set [preserveComponentThemes] to retain app-specific component overrides.
   /// SEED widget styling continues to come from SEED tokens and widget props.
+  /// In preservation mode, Material input decoration keeps its non-nullable
+  /// host fields. Set `filled: true` on the host input theme to use the SEED
+  /// fill color with existing input padding.
   ///
   /// An explicit [fontFamily] overrides both the host font and [seedTheme]'s
-  /// typography, preserving its fallback fonts. An explicit [seedTheme] supplies
-  /// the brightness; [brightness] is used only when creating a default SEED theme.
+  /// typography, including the Material primary text theme, preserving their
+  /// fallback fonts. An explicit [seedTheme] supplies the brightness;
+  /// [brightness] is used only when creating a default SEED theme.
   ThemeData withSeedDesign({
     SeedThemeData? seedTheme,
     Brightness? brightness,
@@ -437,15 +464,19 @@ extension SeedMaterialThemeExtension on ThemeData {
         (effectiveBrightness == Brightness.dark
             ? SeedThemeData.dark(fontFamily: resolvedFont)
             : SeedThemeData.light(fontFamily: resolvedFont));
-    if (seedTheme == null || fontFamily != null) {
+    if (seedTheme == null) {
+      final fallbacks = inheritedFont?.fontFamilyFallback;
+      if (fallbacks != null) {
+        effectiveSeedTheme = effectiveSeedTheme.copyWith(
+          typography: effectiveSeedTheme.typography.mapStyles(
+            (style) => style.copyWith(fontFamilyFallback: fallbacks),
+          ),
+        );
+      }
+    } else if (fontFamily != null) {
       effectiveSeedTheme = effectiveSeedTheme.copyWith(
         typography: effectiveSeedTheme.typography.mapStyles(
-          (style) => style.copyWith(
-            fontFamily: fontFamily,
-            fontFamilyFallback: seedTheme == null
-                ? inheritedFont?.fontFamilyFallback
-                : style.fontFamilyFallback,
-          ),
+          (style) => _withAppFont(style, fontFamily),
         ),
       );
     }
@@ -461,11 +492,19 @@ extension SeedMaterialThemeExtension on ThemeData {
     }
 
     final migratedText = seedThemeData.textTheme;
+    final hostDefaultIconColor = this.brightness == Brightness.dark
+        ? kDefaultIconLightColor
+        : kDefaultIconDarkColor;
     final migrated = copyWith(
       // ThemeData.copyWith is required to retain app-specific configuration.
       // ignore: deprecated_member_use
       useMaterial3: true,
       colorScheme: seedThemeData.colorScheme,
+      iconTheme:
+          this.brightness != seedThemeData.brightness &&
+              iconTheme.color == hostDefaultIconColor
+          ? iconTheme.copyWith(color: seedThemeData.iconTheme.color)
+          : iconTheme,
       textTheme: migratedText.copyWith(
         displayLarge: preserveFont(
           migratedText.displayLarge,
@@ -507,6 +546,9 @@ extension SeedMaterialThemeExtension on ThemeData {
         ),
         labelSmall: preserveFont(migratedText.labelSmall, textTheme.labelSmall),
       ),
+      primaryTextTheme: fontFamily == null
+          ? null
+          : _withPrimaryFont(primaryTextTheme, fontFamily),
       scaffoldBackgroundColor: seedThemeData.scaffoldBackgroundColor,
       canvasColor: seedThemeData.canvasColor,
       cardColor: seedThemeData.cardColor,
@@ -546,8 +588,7 @@ extension SeedMaterialThemeExtension on ThemeData {
     );
     if (!preserveComponentThemes) return migrated;
 
-    // Host values win field by field; SEED fills only the fields the host left
-    // null. Keep these lists in sync with the component themes in toThemeData.
+    // Host values win field by field. Keep these lists in sync with toThemeData.
     ButtonStyle? mergeButton(ButtonStyle? host, ButtonStyle? seed) {
       if (host == null) return seed;
       // styleFrom wraps an omitted textStyle as WidgetStatePropertyAll(null).
@@ -561,6 +602,19 @@ extension SeedMaterialThemeExtension on ThemeData {
 
     final seedAppBar = migrated.appBarTheme;
     final seedFab = migrated.floatingActionButtonTheme;
+    final hostFilledButton = filledButtonTheme.style;
+    var seedFilledButton = migrated.filledButtonTheme.style;
+    if (hostFilledButton?.backgroundColor != null) {
+      // Keep the former fallback for host palettes. A state-dependent host
+      // background need not match the brand color used to choose the new label.
+      final legacy = FilledButton.styleFrom(
+        foregroundColor: effectiveSeedTheme.colorScheme.fg.onBrandSolid,
+      );
+      seedFilledButton = seedFilledButton?.copyWith(
+        foregroundColor: legacy.foregroundColor,
+        overlayColor: legacy.overlayColor,
+      );
+    }
     final seedSwitch = migrated.switchTheme;
     final seedCheckbox = migrated.checkboxTheme;
     final seedDialog = migrated.dialogTheme;
@@ -621,6 +675,7 @@ extension SeedMaterialThemeExtension on ThemeData {
         fillColor: radioTheme.fillColor ?? migrated.radioTheme.fillColor,
       ),
       dialogTheme: dialogTheme.copyWith(
+        barrierColor: dialogTheme.barrierColor ?? seedDialog.barrierColor,
         backgroundColor:
             dialogTheme.backgroundColor ?? seedDialog.backgroundColor,
         surfaceTintColor:
@@ -632,6 +687,8 @@ extension SeedMaterialThemeExtension on ThemeData {
             dialogTheme.contentTextStyle ?? seedDialog.contentTextStyle,
       ),
       bottomSheetTheme: bottomSheetTheme.copyWith(
+        modalBarrierColor:
+            bottomSheetTheme.modalBarrierColor ?? seedSheet.modalBarrierColor,
         backgroundColor:
             bottomSheetTheme.backgroundColor ?? seedSheet.backgroundColor,
         surfaceTintColor:
@@ -728,10 +785,7 @@ extension SeedMaterialThemeExtension on ThemeData {
             seedProgress.linearTrackColor,
       ),
       filledButtonTheme: FilledButtonThemeData(
-        style: mergeButton(
-          filledButtonTheme.style,
-          migrated.filledButtonTheme.style,
-        ),
+        style: mergeButton(hostFilledButton, seedFilledButton),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: mergeButton(
@@ -753,4 +807,81 @@ extension SeedMaterialThemeExtension on ThemeData {
       ),
     );
   }
+}
+
+Color _filledButtonForeground(Color foreground, Color background) {
+  // A translucent button depends on the surface behind it.
+  if (background.a != 1) return foreground;
+
+  final bg = background.withValues(colorSpace: ColorSpace.sRGB);
+  final fg = foreground.withValues(colorSpace: ColorSpace.sRGB);
+  final bgLuminance = bg.computeLuminance() + .05;
+  final paintedForeground = fg.a == 1 ? fg : Color.alphaBlend(fg, bg);
+  final fgLuminance = paintedForeground.computeLuminance() + .05;
+  final contrast =
+      math.max(bgLuminance, fgLuminance) / math.min(bgLuminance, fgLuminance);
+  if (contrast >= 4.5) return foreground;
+
+  final blackContrast = bgLuminance / .05;
+  final whiteContrast = 1.05 / bgLuminance;
+  return blackContrast >= whiteContrast ? Colors.black : Colors.white;
+}
+
+TextTheme _withPrimaryFont(TextTheme theme, String fontFamily) {
+  TextStyle? replaceFont(TextStyle? style) =>
+      style == null ? null : _withAppFont(style, fontFamily);
+
+  return TextTheme(
+    displayLarge: replaceFont(theme.displayLarge),
+    displayMedium: replaceFont(theme.displayMedium),
+    displaySmall: replaceFont(theme.displaySmall),
+    headlineLarge: replaceFont(theme.headlineLarge),
+    headlineMedium: replaceFont(theme.headlineMedium),
+    headlineSmall: replaceFont(theme.headlineSmall),
+    titleLarge: replaceFont(theme.titleLarge),
+    titleMedium: replaceFont(theme.titleMedium),
+    titleSmall: replaceFont(theme.titleSmall),
+    bodyLarge: replaceFont(theme.bodyLarge),
+    bodyMedium: replaceFont(theme.bodyMedium),
+    bodySmall: replaceFont(theme.bodySmall),
+    labelLarge: replaceFont(theme.labelLarge),
+    labelMedium: replaceFont(theme.labelMedium),
+    labelSmall: replaceFont(theme.labelSmall),
+  );
+}
+
+TextStyle _withAppFont(TextStyle style, String fontFamily) {
+  if (style.fontFamily?.startsWith('packages/') != true) {
+    return style.copyWith(fontFamily: fontFamily);
+  }
+
+  // TextStyle.copyWith retains the package when no replacement is supplied.
+  // The getter has already resolved each fallback to its resource key.
+  return TextStyle(
+    inherit: style.inherit,
+    color: style.color,
+    backgroundColor: style.backgroundColor,
+    fontSize: style.fontSize,
+    fontWeight: style.fontWeight,
+    fontStyle: style.fontStyle,
+    letterSpacing: style.letterSpacing,
+    wordSpacing: style.wordSpacing,
+    textBaseline: style.textBaseline,
+    height: style.height,
+    leadingDistribution: style.leadingDistribution,
+    locale: style.locale,
+    foreground: style.foreground,
+    background: style.background,
+    shadows: style.shadows,
+    fontFeatures: style.fontFeatures,
+    fontVariations: style.fontVariations,
+    decoration: style.decoration,
+    decorationColor: style.decorationColor,
+    decorationStyle: style.decorationStyle,
+    decorationThickness: style.decorationThickness,
+    debugLabel: style.debugLabel,
+    fontFamily: fontFamily,
+    fontFamilyFallback: style.fontFamilyFallback,
+    overflow: style.overflow,
+  );
 }

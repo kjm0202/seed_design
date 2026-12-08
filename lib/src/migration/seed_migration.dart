@@ -28,10 +28,13 @@ import '../theme/seed_theme_data.dart';
 class SeedMaterialBridge extends StatelessWidget {
   /// Legacy Material or mixed SEED/Material subtree to style.
   final Widget child;
+
   /// Optional explicit [SeedThemeData]; when supplied its own brightness wins when constructing SEED tokens.
   final SeedThemeData? theme;
+
   /// Optional brightness used for generating default SEED tokens; null reads the parent Material Theme.
   final Brightness? brightness;
+
   /// Preserve explicit Material component theme overrides when true.
   ///
   /// Defaults to false; SEED ThemeExtensions are always supplied.

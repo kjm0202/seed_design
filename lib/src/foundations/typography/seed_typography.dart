@@ -6,72 +6,98 @@ class SeedFontSize {
 
   /// Type scale t1 font size: 11.0 logical pixels.
   static const double t1 = 11.0;
+
   /// Type scale t2 font size: 12.0 logical pixels.
   static const double t2 = 12.0;
+
   /// Type scale t3 font size: 13.0 logical pixels.
   static const double t3 = 13.0;
+
   /// Type scale t4 font size: 14.0 logical pixels.
   static const double t4 = 14.0;
+
   /// Type scale t5 font size: 16.0 logical pixels.
   static const double t5 = 16.0;
+
   /// Type scale t6 font size: 18.0 logical pixels.
   static const double t6 = 18.0;
+
   /// Type scale t7 font size: 20.0 logical pixels.
   static const double t7 = 20.0;
+
   /// Type scale t8 font size: 22.0 logical pixels.
   static const double t8 = 22.0;
+
   /// Type scale t9 font size: 24.0 logical pixels.
   static const double t9 = 24.0;
+
   /// Type scale t10 font size: 26.0 logical pixels.
   static const double t10 = 26.0;
+
   /// Type scale t11 font size: 28.0 logical pixels.
   static const double t11 = 28.0;
+
   /// Type scale t12 font size: 32.0 logical pixels.
   static const double t12 = 32.0;
+
   /// Type scale t13 font size: 40.0 logical pixels.
   static const double t13 = 40.0;
+
   /// Type scale t14 font size: 48.0 logical pixels.
   static const double t14 = 48.0;
 
   /// Static type scale t1 font size: 11.0 logical pixels
   /// (`$font-size.t1-static`). Pair with [SeedStaticTextScope].
   static const double t1Static = 11.0;
+
   /// Static type scale t2 font size: 12.0 logical pixels
   /// (`$font-size.t2-static`). Pair with [SeedStaticTextScope].
   static const double t2Static = 12.0;
+
   /// Static type scale t3 font size: 13.0 logical pixels
   /// (`$font-size.t3-static`). Pair with [SeedStaticTextScope].
   static const double t3Static = 13.0;
+
   /// Static type scale t4 font size: 14.0 logical pixels
   /// (`$font-size.t4-static`). Pair with [SeedStaticTextScope].
   static const double t4Static = 14.0;
+
   /// Static type scale t5 font size: 16.0 logical pixels
   /// (`$font-size.t5-static`). Pair with [SeedStaticTextScope].
   static const double t5Static = 16.0;
+
   /// Static type scale t6 font size: 18.0 logical pixels
   /// (`$font-size.t6-static`). Pair with [SeedStaticTextScope].
   static const double t6Static = 18.0;
+
   /// Static type scale t7 font size: 20.0 logical pixels
   /// (`$font-size.t7-static`). Pair with [SeedStaticTextScope].
   static const double t7Static = 20.0;
+
   /// Static type scale t8 font size: 22.0 logical pixels
   /// (`$font-size.t8-static`). Pair with [SeedStaticTextScope].
   static const double t8Static = 22.0;
+
   /// Static type scale t9 font size: 24.0 logical pixels
   /// (`$font-size.t9-static`). Pair with [SeedStaticTextScope].
   static const double t9Static = 24.0;
+
   /// Static type scale t10 font size: 26.0 logical pixels
   /// (`$font-size.t10-static`). Pair with [SeedStaticTextScope].
   static const double t10Static = 26.0;
+
   /// Static type scale t11 font size: 28.0 logical pixels
   /// (`$font-size.t11-static`). Pair with [SeedStaticTextScope].
   static const double t11Static = 28.0;
+
   /// Static type scale t12 font size: 32.0 logical pixels
   /// (`$font-size.t12-static`). Pair with [SeedStaticTextScope].
   static const double t12Static = 32.0;
+
   /// Static type scale t13 font size: 40.0 logical pixels
   /// (`$font-size.t13-static`). Pair with [SeedStaticTextScope].
   static const double t13Static = 40.0;
+
   /// Static type scale t14 font size: 48.0 logical pixels
   /// (`$font-size.t14-static`). Pair with [SeedStaticTextScope].
   static const double t14Static = 48.0;
@@ -83,72 +109,98 @@ class SeedLineHeight {
 
   /// Type scale t1 line height: 15.0 logical pixels.
   static const double t1 = 15.0;
+
   /// Type scale t2 line height: 16.0 logical pixels.
   static const double t2 = 16.0;
+
   /// Type scale t3 line height: 18.0 logical pixels.
   static const double t3 = 18.0;
+
   /// Type scale t4 line height: 19.0 logical pixels.
   static const double t4 = 19.0;
+
   /// Type scale t5 line height: 22.0 logical pixels.
   static const double t5 = 22.0;
+
   /// Type scale t6 line height: 24.0 logical pixels.
   static const double t6 = 24.0;
+
   /// Type scale t7 line height: 27.0 logical pixels.
   static const double t7 = 27.0;
+
   /// Type scale t8 line height: 30.0 logical pixels.
   static const double t8 = 30.0;
+
   /// Type scale t9 line height: 32.0 logical pixels.
   static const double t9 = 32.0;
+
   /// Type scale t10 line height: 35.0 logical pixels.
   static const double t10 = 35.0;
+
   /// Type scale t11 line height: 38.0 logical pixels.
   static const double t11 = 38.0;
+
   /// Type scale t12 line height: 42.0 logical pixels.
   static const double t12 = 42.0;
+
   /// Type scale t13 line height: 52.0 logical pixels.
   static const double t13 = 52.0;
+
   /// Type scale t14 line height: 60.0 logical pixels.
   static const double t14 = 60.0;
 
   /// Static type scale t1 line height: 15.0 logical pixels
   /// (`$line-height.t1-static`). Pair with [SeedStaticTextScope].
   static const double t1Static = 15.0;
+
   /// Static type scale t2 line height: 16.0 logical pixels
   /// (`$line-height.t2-static`). Pair with [SeedStaticTextScope].
   static const double t2Static = 16.0;
+
   /// Static type scale t3 line height: 18.0 logical pixels
   /// (`$line-height.t3-static`). Pair with [SeedStaticTextScope].
   static const double t3Static = 18.0;
+
   /// Static type scale t4 line height: 19.0 logical pixels
   /// (`$line-height.t4-static`). Pair with [SeedStaticTextScope].
   static const double t4Static = 19.0;
+
   /// Static type scale t5 line height: 22.0 logical pixels
   /// (`$line-height.t5-static`). Pair with [SeedStaticTextScope].
   static const double t5Static = 22.0;
+
   /// Static type scale t6 line height: 24.0 logical pixels
   /// (`$line-height.t6-static`). Pair with [SeedStaticTextScope].
   static const double t6Static = 24.0;
+
   /// Static type scale t7 line height: 27.0 logical pixels
   /// (`$line-height.t7-static`). Pair with [SeedStaticTextScope].
   static const double t7Static = 27.0;
+
   /// Static type scale t8 line height: 30.0 logical pixels
   /// (`$line-height.t8-static`). Pair with [SeedStaticTextScope].
   static const double t8Static = 30.0;
+
   /// Static type scale t9 line height: 32.0 logical pixels
   /// (`$line-height.t9-static`). Pair with [SeedStaticTextScope].
   static const double t9Static = 32.0;
+
   /// Static type scale t10 line height: 35.0 logical pixels
   /// (`$line-height.t10-static`). Pair with [SeedStaticTextScope].
   static const double t10Static = 35.0;
+
   /// Static type scale t11 line height: 38.0 logical pixels
   /// (`$line-height.t11-static`). Pair with [SeedStaticTextScope].
   static const double t11Static = 38.0;
+
   /// Static type scale t12 line height: 42.0 logical pixels
   /// (`$line-height.t12-static`). Pair with [SeedStaticTextScope].
   static const double t12Static = 42.0;
+
   /// Static type scale t13 line height: 52.0 logical pixels
   /// (`$line-height.t13-static`). Pair with [SeedStaticTextScope].
   static const double t13Static = 52.0;
+
   /// Static type scale t14 line height: 60.0 logical pixels
   /// (`$line-height.t14-static`). Pair with [SeedStaticTextScope].
   static const double t14Static = 60.0;
@@ -160,8 +212,10 @@ class SeedFontWeight {
 
   /// Regular text weight: FontWeight.w400.
   static const FontWeight regular = FontWeight.w400;
+
   /// Medium text weight: FontWeight.w500.
   static const FontWeight medium = FontWeight.w500;
+
   /// Bold text weight: FontWeight.w700.
   static const FontWeight bold = FontWeight.w700;
 }
@@ -173,99 +227,127 @@ class SeedFontWeight {
 class SeedTypography extends ThemeExtension<SeedTypography> {
   /// SEED type scale t1, regular weight: 11 px font size with 15 px line height in [SeedTypography.base].
   final TextStyle t1Regular;
+
   /// SEED type scale t1, medium weight: 11 px font size with 15 px line height in [SeedTypography.base].
   final TextStyle t1Medium;
+
   /// SEED type scale t1, bold weight: 11 px font size with 15 px line height in [SeedTypography.base].
   final TextStyle t1Bold;
 
   /// SEED type scale t2, regular weight: 12 px font size with 16 px line height in [SeedTypography.base].
   final TextStyle t2Regular;
+
   /// SEED type scale t2, medium weight: 12 px font size with 16 px line height in [SeedTypography.base].
   final TextStyle t2Medium;
+
   /// SEED type scale t2, bold weight: 12 px font size with 16 px line height in [SeedTypography.base].
   final TextStyle t2Bold;
 
   /// SEED type scale t3, regular weight: 13 px font size with 18 px line height in [SeedTypography.base].
   final TextStyle t3Regular;
+
   /// SEED type scale t3, medium weight: 13 px font size with 18 px line height in [SeedTypography.base].
   final TextStyle t3Medium;
+
   /// SEED type scale t3, bold weight: 13 px font size with 18 px line height in [SeedTypography.base].
   final TextStyle t3Bold;
 
   /// SEED type scale t4, regular weight: 14 px font size with 19 px line height in [SeedTypography.base].
   final TextStyle t4Regular;
+
   /// SEED type scale t4, medium weight: 14 px font size with 19 px line height in [SeedTypography.base].
   final TextStyle t4Medium;
+
   /// SEED type scale t4, bold weight: 14 px font size with 19 px line height in [SeedTypography.base].
   final TextStyle t4Bold;
 
   /// SEED type scale t5, regular weight: 16 px font size with 22 px line height in [SeedTypography.base].
   final TextStyle t5Regular;
+
   /// SEED type scale t5, medium weight: 16 px font size with 22 px line height in [SeedTypography.base].
   final TextStyle t5Medium;
+
   /// SEED type scale t5, bold weight: 16 px font size with 22 px line height in [SeedTypography.base].
   final TextStyle t5Bold;
 
   /// SEED type scale t6, regular weight: 18 px font size with 24 px line height in [SeedTypography.base].
   final TextStyle t6Regular;
+
   /// SEED type scale t6, medium weight: 18 px font size with 24 px line height in [SeedTypography.base].
   final TextStyle t6Medium;
+
   /// SEED type scale t6, bold weight: 18 px font size with 24 px line height in [SeedTypography.base].
   final TextStyle t6Bold;
 
   /// SEED type scale t7, regular weight: 20 px font size with 27 px line height in [SeedTypography.base].
   final TextStyle t7Regular;
+
   /// SEED type scale t7, medium weight: 20 px font size with 27 px line height in [SeedTypography.base].
   final TextStyle t7Medium;
+
   /// SEED type scale t7, bold weight: 20 px font size with 27 px line height in [SeedTypography.base].
   final TextStyle t7Bold;
 
   /// SEED type scale t8, regular weight: 22 px font size with 30 px line height in [SeedTypography.base].
   final TextStyle t8Regular;
+
   /// SEED type scale t8, medium weight: 22 px font size with 30 px line height in [SeedTypography.base].
   final TextStyle t8Medium;
+
   /// SEED type scale t8, bold weight: 22 px font size with 30 px line height in [SeedTypography.base].
   final TextStyle t8Bold;
 
   /// SEED type scale t9, regular weight: 24 px font size with 32 px line height in [SeedTypography.base].
   final TextStyle t9Regular;
+
   /// SEED type scale t9, medium weight: 24 px font size with 32 px line height in [SeedTypography.base].
   final TextStyle t9Medium;
+
   /// SEED type scale t9, bold weight: 24 px font size with 32 px line height in [SeedTypography.base].
   final TextStyle t9Bold;
 
   /// SEED type scale t10, regular weight: 26 px font size with 35 px line height in [SeedTypography.base].
   final TextStyle t10Regular;
+
   /// SEED type scale t10, medium weight: 26 px font size with 35 px line height in [SeedTypography.base].
   final TextStyle t10Medium;
+
   /// SEED type scale t10, bold weight: 26 px font size with 35 px line height in [SeedTypography.base].
   final TextStyle t10Bold;
 
   /// SEED type scale t11, regular weight: 28 px font size with 38 px line height in [SeedTypography.base].
   final TextStyle t11Regular;
+
   /// SEED type scale t11, medium weight: 28 px font size with 38 px line height in [SeedTypography.base].
   final TextStyle t11Medium;
+
   /// SEED type scale t11, bold weight: 28 px font size with 38 px line height in [SeedTypography.base].
   final TextStyle t11Bold;
 
   /// SEED type scale t12, regular weight: 32 px font size with 42 px line height in [SeedTypography.base].
   final TextStyle t12Regular;
+
   /// SEED type scale t12, medium weight: 32 px font size with 42 px line height in [SeedTypography.base].
   final TextStyle t12Medium;
+
   /// SEED type scale t12, bold weight: 32 px font size with 42 px line height in [SeedTypography.base].
   final TextStyle t12Bold;
 
   /// SEED type scale t13, regular weight: 40 px font size with 52 px line height in [SeedTypography.base].
   final TextStyle t13Regular;
+
   /// SEED type scale t13, medium weight: 40 px font size with 52 px line height in [SeedTypography.base].
   final TextStyle t13Medium;
+
   /// SEED type scale t13, bold weight: 40 px font size with 52 px line height in [SeedTypography.base].
   final TextStyle t13Bold;
 
   /// SEED type scale t14, regular weight: 48 px font size with 60 px line height in [SeedTypography.base].
   final TextStyle t14Regular;
+
   /// SEED type scale t14, medium weight: 48 px font size with 60 px line height in [SeedTypography.base].
   final TextStyle t14Medium;
+
   /// SEED type scale t14, bold weight: 48 px font size with 60 px line height in [SeedTypography.base].
   final TextStyle t14Bold;
 
@@ -534,24 +616,33 @@ class SeedTypography extends ThemeExtension<SeedTypography> {
   // Semantic shortcuts
   /// Screen-heading semantic style, equal to [t10Bold].
   TextStyle get screenTitle => t10Bold;
+
   /// Long-form article body style: [t5Regular] with a 24 px line height.
   TextStyle get articleBody =>
       t5Regular.copyWith(height: SeedLineHeight.t6 / SeedFontSize.t5);
+
   /// Long-form article note style: [t4Regular] with a 22 px line height.
   TextStyle get articleNote =>
       t4Regular.copyWith(height: SeedLineHeight.t5 / SeedFontSize.t4);
+
   /// Section-heading semantic style, equal to [t6Bold].
   TextStyle get sectionTitle => t6Bold;
+
   /// Default body text style, equal to [t5Regular].
   TextStyle get body => t5Regular;
+
   /// Medium-weight body style, equal to [t5Medium].
   TextStyle get bodyMedium => t5Medium;
+
   /// Bold body style, equal to [t5Bold].
   TextStyle get bodyBold => t5Bold;
+
   /// Caption style, equal to [t3Regular].
   TextStyle get caption => t3Regular;
+
   /// Medium-weight caption style, equal to [t3Medium].
   TextStyle get captionMedium => t3Medium;
+
   /// Footnote style, equal to [t2Regular].
   TextStyle get footnote => t2Regular;
 
@@ -847,6 +938,18 @@ class SeedTypography extends ThemeExtension<SeedTypography> {
     );
   }
 
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SeedTypography &&
+          runtimeType == SeedTypography &&
+          other.runtimeType == SeedTypography &&
+          _styles == other._styles;
+
+  @override
+  int get hashCode =>
+      runtimeType == SeedTypography ? _styles.hashCode : super.hashCode;
+
   /// Transforms every scale style, including styles used by component themes.
   SeedTypography mapStyles(TextStyle Function(TextStyle) transform) {
     return copyWith(
@@ -988,79 +1091,97 @@ class SeedTypography extends ThemeExtension<SeedTypography> {
   }
 
   /// Interpolates each type scale style toward [other] by [t], or returns this for an incompatible/null
-  /// theme.
+  /// theme. Styles with different inheritance switch at t = 0.5.
   @override
   SeedTypography lerp(ThemeExtension<SeedTypography>? other, double t) {
-    if (other is! SeedTypography) return this;
+    if (other is! SeedTypography || identical(this, other)) return this;
+
+    TextStyle lerpStyle(TextStyle from, TextStyle to) {
+      // Sparse styles with different inheritance can resolve against different
+      // defaults. Switching the whole style preserves each endpoint's rules.
+      if (from.inherit != to.inherit) return t < 0.5 ? from : to;
+      return TextStyle.lerp(from, to, t)!;
+    }
+
     return SeedTypography(
-      t1Regular: TextStyle.lerp(t1Regular, other.t1Regular, t)!,
-      t1Medium: TextStyle.lerp(t1Medium, other.t1Medium, t)!,
-      t1Bold: TextStyle.lerp(t1Bold, other.t1Bold, t)!,
-      t2Regular: TextStyle.lerp(t2Regular, other.t2Regular, t)!,
-      t2Medium: TextStyle.lerp(t2Medium, other.t2Medium, t)!,
-      t2Bold: TextStyle.lerp(t2Bold, other.t2Bold, t)!,
-      t3Regular: TextStyle.lerp(t3Regular, other.t3Regular, t)!,
-      t3Medium: TextStyle.lerp(t3Medium, other.t3Medium, t)!,
-      t3Bold: TextStyle.lerp(t3Bold, other.t3Bold, t)!,
-      t4Regular: TextStyle.lerp(t4Regular, other.t4Regular, t)!,
-      t4Medium: TextStyle.lerp(t4Medium, other.t4Medium, t)!,
-      t4Bold: TextStyle.lerp(t4Bold, other.t4Bold, t)!,
-      t5Regular: TextStyle.lerp(t5Regular, other.t5Regular, t)!,
-      t5Medium: TextStyle.lerp(t5Medium, other.t5Medium, t)!,
-      t5Bold: TextStyle.lerp(t5Bold, other.t5Bold, t)!,
-      t6Regular: TextStyle.lerp(t6Regular, other.t6Regular, t)!,
-      t6Medium: TextStyle.lerp(t6Medium, other.t6Medium, t)!,
-      t6Bold: TextStyle.lerp(t6Bold, other.t6Bold, t)!,
-      t7Regular: TextStyle.lerp(t7Regular, other.t7Regular, t)!,
-      t7Medium: TextStyle.lerp(t7Medium, other.t7Medium, t)!,
-      t7Bold: TextStyle.lerp(t7Bold, other.t7Bold, t)!,
-      t8Regular: TextStyle.lerp(t8Regular, other.t8Regular, t)!,
-      t8Medium: TextStyle.lerp(t8Medium, other.t8Medium, t)!,
-      t8Bold: TextStyle.lerp(t8Bold, other.t8Bold, t)!,
-      t9Regular: TextStyle.lerp(t9Regular, other.t9Regular, t)!,
-      t9Medium: TextStyle.lerp(t9Medium, other.t9Medium, t)!,
-      t9Bold: TextStyle.lerp(t9Bold, other.t9Bold, t)!,
-      t10Regular: TextStyle.lerp(t10Regular, other.t10Regular, t)!,
-      t10Medium: TextStyle.lerp(t10Medium, other.t10Medium, t)!,
-      t10Bold: TextStyle.lerp(t10Bold, other.t10Bold, t)!,
-      t11Regular: TextStyle.lerp(t11Regular, other.t11Regular, t)!,
-      t11Medium: TextStyle.lerp(t11Medium, other.t11Medium, t)!,
-      t11Bold: TextStyle.lerp(t11Bold, other.t11Bold, t)!,
-      t12Regular: TextStyle.lerp(t12Regular, other.t12Regular, t)!,
-      t12Medium: TextStyle.lerp(t12Medium, other.t12Medium, t)!,
-      t12Bold: TextStyle.lerp(t12Bold, other.t12Bold, t)!,
-      t13Regular: TextStyle.lerp(t13Regular, other.t13Regular, t)!,
-      t13Medium: TextStyle.lerp(t13Medium, other.t13Medium, t)!,
-      t13Bold: TextStyle.lerp(t13Bold, other.t13Bold, t)!,
-      t14Regular: TextStyle.lerp(t14Regular, other.t14Regular, t)!,
-      t14Medium: TextStyle.lerp(t14Medium, other.t14Medium, t)!,
-      t14Bold: TextStyle.lerp(t14Bold, other.t14Bold, t)!,
+      t1Regular: lerpStyle(t1Regular, other.t1Regular),
+      t1Medium: lerpStyle(t1Medium, other.t1Medium),
+      t1Bold: lerpStyle(t1Bold, other.t1Bold),
+      t2Regular: lerpStyle(t2Regular, other.t2Regular),
+      t2Medium: lerpStyle(t2Medium, other.t2Medium),
+      t2Bold: lerpStyle(t2Bold, other.t2Bold),
+      t3Regular: lerpStyle(t3Regular, other.t3Regular),
+      t3Medium: lerpStyle(t3Medium, other.t3Medium),
+      t3Bold: lerpStyle(t3Bold, other.t3Bold),
+      t4Regular: lerpStyle(t4Regular, other.t4Regular),
+      t4Medium: lerpStyle(t4Medium, other.t4Medium),
+      t4Bold: lerpStyle(t4Bold, other.t4Bold),
+      t5Regular: lerpStyle(t5Regular, other.t5Regular),
+      t5Medium: lerpStyle(t5Medium, other.t5Medium),
+      t5Bold: lerpStyle(t5Bold, other.t5Bold),
+      t6Regular: lerpStyle(t6Regular, other.t6Regular),
+      t6Medium: lerpStyle(t6Medium, other.t6Medium),
+      t6Bold: lerpStyle(t6Bold, other.t6Bold),
+      t7Regular: lerpStyle(t7Regular, other.t7Regular),
+      t7Medium: lerpStyle(t7Medium, other.t7Medium),
+      t7Bold: lerpStyle(t7Bold, other.t7Bold),
+      t8Regular: lerpStyle(t8Regular, other.t8Regular),
+      t8Medium: lerpStyle(t8Medium, other.t8Medium),
+      t8Bold: lerpStyle(t8Bold, other.t8Bold),
+      t9Regular: lerpStyle(t9Regular, other.t9Regular),
+      t9Medium: lerpStyle(t9Medium, other.t9Medium),
+      t9Bold: lerpStyle(t9Bold, other.t9Bold),
+      t10Regular: lerpStyle(t10Regular, other.t10Regular),
+      t10Medium: lerpStyle(t10Medium, other.t10Medium),
+      t10Bold: lerpStyle(t10Bold, other.t10Bold),
+      t11Regular: lerpStyle(t11Regular, other.t11Regular),
+      t11Medium: lerpStyle(t11Medium, other.t11Medium),
+      t11Bold: lerpStyle(t11Bold, other.t11Bold),
+      t12Regular: lerpStyle(t12Regular, other.t12Regular),
+      t12Medium: lerpStyle(t12Medium, other.t12Medium),
+      t12Bold: lerpStyle(t12Bold, other.t12Bold),
+      t13Regular: lerpStyle(t13Regular, other.t13Regular),
+      t13Medium: lerpStyle(t13Medium, other.t13Medium),
+      t13Bold: lerpStyle(t13Bold, other.t13Bold),
+      t14Regular: lerpStyle(t14Regular, other.t14Regular),
+      t14Medium: lerpStyle(t14Medium, other.t14Medium),
+      t14Bold: lerpStyle(t14Bold, other.t14Bold),
     );
   }
 
-  /// Converts this [SeedTypography] into standard Flutter [TextTheme]
-  /// for seamless Material 3 integration.
+  /// Converts this [SeedTypography] into an inheriting Material [TextTheme].
+  /// Material animates its text styles independently of the SEED extension.
+  /// Unspecified letter spacing maps to zero to override Material tracking.
   TextTheme toTextTheme({Color? defaultColor}) {
-    TextStyle applyColor(TextStyle style) {
-      return defaultColor != null ? style.copyWith(color: defaultColor) : style;
+    TextStyle materialStyle(TextStyle style) {
+      if (defaultColor == null &&
+          style.inherit &&
+          style.letterSpacing != null) {
+        return style;
+      }
+      return style.copyWith(
+        color: defaultColor,
+        inherit: true,
+        letterSpacing: style.letterSpacing ?? 0,
+      );
     }
 
     return TextTheme(
-      displayLarge: applyColor(t13Bold),
-      displayMedium: applyColor(t12Bold),
-      displaySmall: applyColor(t11Bold),
-      headlineLarge: applyColor(t10Bold),
-      headlineMedium: applyColor(t9Bold),
-      headlineSmall: applyColor(t8Bold),
-      titleLarge: applyColor(t7Bold),
-      titleMedium: applyColor(t6Bold),
-      titleSmall: applyColor(t5Bold),
-      bodyLarge: applyColor(t5Regular),
-      bodyMedium: applyColor(t4Regular),
-      bodySmall: applyColor(t3Regular),
-      labelLarge: applyColor(t4Bold),
-      labelMedium: applyColor(t3Bold),
-      labelSmall: applyColor(t2Bold),
+      displayLarge: materialStyle(t13Bold),
+      displayMedium: materialStyle(t12Bold),
+      displaySmall: materialStyle(t11Bold),
+      headlineLarge: materialStyle(t10Bold),
+      headlineMedium: materialStyle(t9Bold),
+      headlineSmall: materialStyle(t8Bold),
+      titleLarge: materialStyle(t7Bold),
+      titleMedium: materialStyle(t6Bold),
+      titleSmall: materialStyle(t5Bold),
+      bodyLarge: materialStyle(t5Regular),
+      bodyMedium: materialStyle(t4Regular),
+      bodySmall: materialStyle(t3Regular),
+      labelLarge: materialStyle(t4Bold),
+      labelMedium: materialStyle(t3Bold),
+      labelSmall: materialStyle(t2Bold),
     );
   }
 }
@@ -1102,4 +1223,51 @@ class SeedStaticTextScope extends StatelessWidget {
       child: child,
     );
   }
+}
+
+extension _SeedTypographyValues on SeedTypography {
+  Record get _styles => (
+    t1Regular,
+    t1Medium,
+    t1Bold,
+    t2Regular,
+    t2Medium,
+    t2Bold,
+    t3Regular,
+    t3Medium,
+    t3Bold,
+    t4Regular,
+    t4Medium,
+    t4Bold,
+    t5Regular,
+    t5Medium,
+    t5Bold,
+    t6Regular,
+    t6Medium,
+    t6Bold,
+    t7Regular,
+    t7Medium,
+    t7Bold,
+    t8Regular,
+    t8Medium,
+    t8Bold,
+    t9Regular,
+    t9Medium,
+    t9Bold,
+    t10Regular,
+    t10Medium,
+    t10Bold,
+    t11Regular,
+    t11Medium,
+    t11Bold,
+    t12Regular,
+    t12Medium,
+    t12Bold,
+    t13Regular,
+    t13Medium,
+    t13Bold,
+    t14Regular,
+    t14Medium,
+    t14Bold,
+  );
 }
