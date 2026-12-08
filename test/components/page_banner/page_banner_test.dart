@@ -1,60 +1,34 @@
-import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/rendering.dart'
+    show MatrixUtils, RenderBox, RenderParagraph;
+import 'package:flutter/semantics.dart' show SemanticsAction;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
-
-const _width = 400.0;
-const _prefixKey = Key('page-banner-prefix-icon');
-
-Future<void> _pump(
-  WidgetTester tester,
-  Widget banner, {
-  TextScaler textScaler = TextScaler.noScaling,
-  TextDirection textDirection = TextDirection.ltr,
-}) async {
-  await tester.pumpWidget(
-    MaterialApp(
-      theme: SeedThemeData.light(fontFamily: seedTestFontFamily).toThemeData(),
-      home: MediaQuery(
-        data: MediaQueryData.fromView(tester.view)
-            .copyWith(textScaler: textScaler),
-        child: Directionality(
-          textDirection: textDirection,
-          child: Scaffold(
-            body: Align(
-              alignment: AlignmentDirectional.topStart,
-              child: SizedBox(width: _width, child: banner),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-  await tester.pumpAndSettle();
-}
-
-Rect _banner(WidgetTester tester) =>
-    tester.getRect(find.byType(SeedPageBanner));
-
-Rect _prefix(WidgetTester tester) => tester.getRect(find.byKey(_prefixKey));
-
-Finder _linkPressable() => find
-    .ancestor(of: find.text('Action'), matching: find.byType(SeedPressable))
-    .first;
-
-Finder _closePressable() => find
-    .ancestor(
-      of: find.byIcon(Icons.close_rounded),
-      matching: find.byType(SeedPressable),
-    )
-    .first;
+import '../../support/official_spec.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 void main() {
   setUpAll(loadSeedTestFonts);
 
-  group('100% text, single line', () {
+  test('official 3.5.0 recipe has no banner root minimum height', () {
+    expect(officialSeed['tag'], '@seed-design/css@3.5.0');
+    expect(
+      officialSeed['revision'],
+      'c62593c16a87e1bed420745c9b037167435005eb',
+    );
+    final root =
+        officialSeed['components']['page-banner']['base']['enabled']['root'];
+    expect(root, isNot(contains('minHeight')));
+    expect(officialProp('page-banner', 'base', 'root', 'paddingY'), 10);
+    expect(
+      officialProp('page-banner', 'base', 'description', 'lineHeight'),
+      19,
+    );
+  });
+
+  group('Single-line layout', () {
     final cases = <(String, Widget)>[
       ('description only', const SeedPageBanner(description: 'Banner')),
       (
@@ -72,8 +46,9 @@ void main() {
       ('with chevron', SeedPageBanner(description: 'Banner', onTap: () {})),
     ];
     for (final (name, banner) in cases) {
-      testWidgets('is 39px tall ($name)', (tester) async {
+      testWidgets('lays out at 39dp ($name)', (tester) async {
         await _pump(tester, banner);
+        // The rendered text line and two block paddings determine the height.
         expect(_banner(tester).height, closeTo(39, 0.01));
       });
     }
@@ -98,6 +73,13 @@ void main() {
       final chevron = tester.getRect(find.byIcon(Icons.chevron_right_rounded));
       expect(chevron.center.dy, closeTo(text.center.dy, 0.5));
     });
+
+    testWidgets('chevron ends 16px inside the banner edge', (tester) async {
+      await _pump(tester, SeedPageBanner(description: 'Banner', onTap: () {}));
+      final banner = _banner(tester);
+      final chevron = tester.getRect(find.byIcon(Icons.chevron_right_rounded));
+      expect(banner.right - chevron.right, closeTo(16, 0.01));
+    });
   });
 
   group('prefix icon stays 16px and centers on the first line', () {
@@ -119,83 +101,6 @@ void main() {
         expect(icon.center.dy, closeTo(firstLineCenter, 0.5));
       });
     }
-  });
-
-  group('close button geometry', () {
-    for (final direction in TextDirection.values) {
-      testWidgets('sits 16px inside the banner end edge ($direction)', (
-        tester,
-      ) async {
-        await _pump(
-          tester,
-          const SeedPageBanner(description: 'Banner', dismissible: true),
-          textDirection: direction,
-        );
-        final banner = _banner(tester);
-        final icon = tester.getRect(find.byIcon(Icons.close_rounded));
-        if (direction == TextDirection.ltr) {
-          expect(banner.right - icon.right, closeTo(16, 0.01));
-        } else {
-          expect(icon.left - banner.left, closeTo(16, 0.01));
-        }
-      });
-    }
-
-    testWidgets('pressable is a 40x40 target centered on the first line', (
-      tester,
-    ) async {
-      await _pump(
-        tester,
-        const SeedPageBanner(description: 'Banner', dismissible: true),
-      );
-      final banner = _banner(tester);
-      final text = tester.getRect(find.text('Banner'));
-      final close = tester.getRect(_closePressable());
-      expect(close.size, const Size(40, 40));
-      expect(close.center.dx, closeTo(banner.right - 24, 0.01));
-      expect(close.center.dy, closeTo(text.center.dy, 0.01));
-    });
-
-    testWidgets('tapping the target center dismisses', (tester) async {
-      var dismissals = 0;
-      await _pump(
-        tester,
-        SeedPageBanner(
-          description: 'Banner',
-          dismissible: true,
-          onDismiss: () => dismissals++,
-        ),
-      );
-      await tester.tap(_closePressable());
-      await tester.pumpAndSettle();
-      expect(dismissals, 1);
-      expect(find.text('Banner'), findsNothing);
-    });
-  });
-
-  testWidgets('chevron ends 16px inside the banner edge', (tester) async {
-    await _pump(tester, SeedPageBanner(description: 'Banner', onTap: () {}));
-    final banner = _banner(tester);
-    final chevron = tester.getRect(find.byIcon(Icons.chevron_right_rounded));
-    expect(banner.right - chevron.right, closeTo(16, 0.01));
-  });
-
-  testWidgets('link still fires onLinkTap', (tester) async {
-    var links = 0;
-    await _pump(
-      tester,
-      SeedPageBanner(
-        description: 'Banner',
-        linkText: 'Action',
-        onLinkTap: () => links++,
-      ),
-    );
-    final link = _linkPressable();
-    // The target keeps its height although only the t3 line joins the layout.
-    expect(tester.getSize(link).height, closeTo(40, 0.01));
-    await tester.tap(link);
-    await tester.pump();
-    expect(links, 1);
   });
 
   group('first-line alignment on a wrapping banner', () {
@@ -239,7 +144,193 @@ void main() {
     });
   });
 
-  group('link bleeds its target 11px inline (css margin -11 / padding 11)', () {
+  group('Close button layout', () {
+    for (final direction in TextDirection.values) {
+      testWidgets('sits 16px inside the banner end edge ($direction)', (
+        tester,
+      ) async {
+        await _pump(
+          tester,
+          const SeedPageBanner(description: 'Banner', dismissible: true),
+          textDirection: direction,
+        );
+        final banner = _banner(tester);
+        final icon = tester.getRect(find.byIcon(Icons.close_rounded));
+        if (direction == TextDirection.ltr) {
+          expect(banner.right - icon.right, closeTo(16, 0.01));
+        } else {
+          expect(icon.left - banner.left, closeTo(16, 0.01));
+        }
+      });
+    }
+
+    testWidgets('pressable is a 40x40 target centered on the first line', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        const SeedPageBanner(description: 'Banner', dismissible: true),
+      );
+      final banner = _banner(tester);
+      final text = tester.getRect(find.text('Banner'));
+      final close = tester.getRect(_closePressable());
+      expect(close.size, const Size(40, 40));
+      expect(close.center.dx, closeTo(banner.right - 24, 0.01));
+      expect(close.center.dy, closeTo(text.center.dy, 0.01));
+    });
+  });
+
+  group('Dismissal', () {
+    testWidgets('controlled banner advertises a disabled close button', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(
+        seedAppTopLeft(
+          const SeedPageBanner(title: 'Message', open: true, dismissible: true),
+        ),
+      );
+
+      try {
+        expect(
+          tester.getSemantics(find.bySemanticsLabel('Close')),
+          isSemantics(
+            label: 'Close',
+            isButton: true,
+            hasEnabledState: true,
+            isEnabled: false,
+            isFocusable: false,
+            hasTapAction: false,
+          ),
+        );
+      } finally {
+        semantics.dispose();
+      }
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text('Message'), findsOneWidget);
+    });
+
+    testWidgets('close remains separate from the banner action', (
+      tester,
+    ) async {
+      var taps = 0;
+      var requests = 0;
+      Widget banner({VoidCallback? onDismiss, bool open = true}) =>
+          seedAppTopLeft(
+            SeedPageBanner(
+              title: 'Message',
+              open: open,
+              dismissible: onDismiss == null,
+              onTap: () => taps++,
+              onDismiss: onDismiss,
+            ),
+          );
+
+      await tester.pumpWidget(banner());
+      final close = find.byIcon(Icons.close_rounded);
+      final closeLabel = find.bySemanticsLabel('Close');
+      final closePosition = tester.getCenter(close);
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(taps, 0);
+      await tester.tap(find.text('Message'));
+      await tester.pumpAndSettle();
+      expect(taps, 1);
+
+      void requestDismissal() => requests++;
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(banner(onDismiss: requestDismissal));
+        expect(tester.getCenter(close), closePosition);
+        final closeNode = tester.getSemantics(closeLabel);
+        expect(
+          closeNode.getSemanticsData().hasAction(SemanticsAction.tap),
+          isTrue,
+        );
+        closeNode.owner!.performAction(closeNode.id, SemanticsAction.tap);
+      } finally {
+        semantics.dispose();
+      }
+      await tester.pumpAndSettle();
+      expect(requests, 1);
+      expect(taps, 1);
+      expect(find.text('Message'), findsOneWidget);
+
+      await tester.pumpWidget(banner(onDismiss: requestDismissal, open: false));
+      expect(close, findsNothing);
+      expect(find.text('Message'), findsNothing);
+      expect(requests, 1);
+    });
+
+    testWidgets('uncontrolled banner can still close without a callback', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        seedAppTopLeft(
+          const SeedPageBanner(title: 'Message', dismissible: true),
+        ),
+      );
+
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text('Message'), findsNothing);
+    });
+
+    testWidgets('pressing banner content leaves the close target in place', (
+      tester,
+    ) async {
+      var taps = 0, dismissals = 0;
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedPageBanner(
+            title: 'Notice',
+            prefixIcon: const Icon(Icons.info),
+            onTap: () => taps++,
+            onDismiss: () => dismissals++,
+          ),
+        ),
+      );
+      Rect painted(IconData icon) {
+        final box = tester.renderObject<RenderBox>(find.byIcon(icon));
+        return MatrixUtils.transformRect(
+          box.getTransformTo(null),
+          Offset.zero & box.size,
+        );
+      }
+
+      final prefix = painted(Icons.info);
+      final close = painted(Icons.close_rounded);
+      final press = await tester.startGesture(prefix.center);
+      await tester.pumpAndSettle();
+      expect(painted(Icons.info).width, lessThan(prefix.width));
+      expect(painted(Icons.close_rounded), close);
+      await press.up();
+      await tester.pumpAndSettle();
+      await tester.tapAt(close.center);
+      await tester.pumpAndSettle();
+      expect([taps, dismissals], [1, 1]);
+      expect(find.byIcon(Icons.close_rounded), findsNothing);
+    });
+
+    testWidgets('tapping the target center dismisses', (tester) async {
+      var dismissals = 0;
+      await _pump(
+        tester,
+        SeedPageBanner(
+          description: 'Banner',
+          dismissible: true,
+          onDismiss: () => dismissals++,
+        ),
+      );
+      await tester.tap(_closePressable());
+      await tester.pumpAndSettle();
+      expect(dismissals, 1);
+      expect(find.text('Banner'), findsNothing);
+    });
+  });
+
+  group('Link layout and hit testing', () {
     Widget linkBanner({bool dismissible = false, Widget? prefixIcon}) =>
         SeedPageBanner(
           description: 'Banner',
@@ -248,6 +339,24 @@ void main() {
           dismissible: dismissible,
           prefixIcon: prefixIcon,
         );
+
+    testWidgets('tapping the link invokes onLinkTap', (tester) async {
+      var links = 0;
+      await _pump(
+        tester,
+        SeedPageBanner(
+          description: 'Banner',
+          linkText: 'Action',
+          onLinkTap: () => links++,
+        ),
+      );
+      final link = _linkPressable();
+      // The target keeps its height although only the t3 line joins the layout.
+      expect(tester.getSize(link).height, closeTo(40, 0.01));
+      await tester.tap(link);
+      await tester.pump();
+      expect(links, 1);
+    });
 
     for (final direction in TextDirection.values) {
       testWidgets('text stays put while the target grows ($direction)', (
@@ -394,7 +503,10 @@ void main() {
       final paragraph = tester.renderObject<RenderParagraph>(find.text(label));
       final target = tester.getRect(
         find
-            .ancestor(of: find.text(label), matching: find.byType(SeedPressable))
+            .ancestor(
+              of: find.text(label),
+              matching: find.byType(SeedPressable),
+            )
             .first,
       );
       // Every line lays out: the paragraph is as tall as its three lines.
@@ -431,3 +543,49 @@ void main() {
     });
   });
 }
+
+const _width = 400.0;
+const _prefixKey = Key('page-banner-prefix-icon');
+
+Future<void> _pump(
+  WidgetTester tester,
+  Widget banner, {
+  TextScaler textScaler = TextScaler.noScaling,
+  TextDirection textDirection = TextDirection.ltr,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: SeedThemeData.light(fontFamily: seedTestFontFamily).toThemeData(),
+      home: MediaQuery(
+        data: MediaQueryData.fromView(tester.view)
+            .copyWith(textScaler: textScaler),
+        child: Directionality(
+          textDirection: textDirection,
+          child: Scaffold(
+            body: Align(
+              alignment: AlignmentDirectional.topStart,
+              child: SizedBox(width: _width, child: banner),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Rect _banner(WidgetTester tester) =>
+    tester.getRect(find.byType(SeedPageBanner));
+
+Rect _prefix(WidgetTester tester) => tester.getRect(find.byKey(_prefixKey));
+
+Finder _linkPressable() => find
+    .ancestor(of: find.text('Action'), matching: find.byType(SeedPressable))
+    .first;
+
+Finder _closePressable() => find
+    .ancestor(
+      of: find.byIcon(Icons.close_rounded),
+      matching: find.byType(SeedPressable),
+    )
+    .first;

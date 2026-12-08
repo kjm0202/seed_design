@@ -18,14 +18,19 @@ import '../layout/seed_safe_area_x.dart';
 enum SeedPageBannerTone {
   /// Neutral system message.
   neutral,
+
   /// Informational message.
   informative,
+
   /// Success or positive outcome.
   positive,
+
   /// Warning requiring caution.
   warning,
+
   /// Critical or destructive message.
   critical,
+
   /// Special gradient promotion or magic/AI message; weak variant only.
   magic,
 }
@@ -46,30 +51,40 @@ enum SeedPageBannerVariant {
 class SeedPageBanner extends StatefulWidget {
   /// Optional emphasized leading title, omitted when null.
   final String? title;
+
   /// Optional body text; shown after [title] when both are supplied.
   final String? description;
+
   /// Optional text action displayed beside the message.
   final String? linkText;
+
   /// Invoked when the [linkText] action is pressed.
   final VoidCallback? onLinkTap;
+
   /// Enables an actionable banner surface; tapping it invokes this callback.
   final VoidCallback? onTap;
+
   /// Invoked on dismissal; also enables the visible dismiss control.
   final VoidCallback? onDismiss;
 
   /// When supplied, visibility is owned by the parent.
   /// A parent must update this value after [onDismiss] to hide the banner.
   final bool? open;
+
   /// Initial visibility in internally managed mode (true by default).
   final bool defaultOpen;
 
   /// Shows a close button even when [onDismiss] is omitted.
+  /// With [open] set, the button requires [onDismiss] to be enabled.
   final bool dismissible;
+
   /// Optional leading icon, drawn at a fixed 16 logical pixels and vertically
   /// centered on the first text line.
   final Widget? prefixIcon;
+
   /// Semantic tone, default [SeedPageBannerTone.neutral].
   final SeedPageBannerTone tone;
+
   /// Color strength, default [SeedPageBannerVariant.weak].
   final SeedPageBannerVariant variant;
 
@@ -95,8 +110,9 @@ class SeedPageBanner extends StatefulWidget {
   ///
   /// [title] and [description] are independently optional. [onTap] makes the
   /// entire banner actionable; [linkText]/[onLinkTap] add a separate text action.
-  /// A dismiss control is shown for [dismissible] or [onDismiss]. The
-  /// `magic` tone cannot be combined with the solid variant.
+  /// A dismiss control is shown for [dismissible] or [onDismiss]. A controlled
+  /// banner needs [onDismiss] to enable that control. The `magic` tone cannot
+  /// be combined with the solid variant.
   /// [extendSafeAreaX] bleeds the background under the horizontal safe-area
   /// insets.
   const SeedPageBanner({
@@ -140,6 +156,19 @@ class SeedPageBanner extends StatefulWidget {
     final (bgColor, fgColor, iconColor) = _resolveColors(colors);
 
     final hasCloseButton = dismissible || onDismiss != null;
+    final dismissAction = open == null || onDismiss != null ? dismiss : null;
+
+    Widget independentCloseTarget(Widget child) {
+      if (dismissAction != null || !_isActionable) return child;
+      // Keep a pointer tap on the disabled close target from activating the
+      // surrounding banner. The close button has its own disabled semantics.
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTap: () {},
+        child: child,
+      );
+    }
 
     Widget content(bool isPressed) {
       final decoration = BoxDecoration(
@@ -208,12 +237,12 @@ class SeedPageBanner extends StatefulWidget {
         // below paints the background, so Container builds the same tree
         // whatever extendSafeAreaX is.
         decoration: extendSafeAreaX ? const BoxDecoration() : decoration,
-        child: _scaleContent(
-          Stack(
-            // The targets bleed past the content box; Flutter confines their
-            // hit testing to the banner anyway.
-            clipBehavior: Clip.none,
-            children: [
+        child: Stack(
+          // The targets bleed past the content box; Flutter confines their
+          // hit testing to the banner anyway.
+          clipBehavior: Clip.none,
+          children: [
+            _scaleContent(
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -293,8 +322,7 @@ class SeedPageBanner extends StatefulWidget {
                             // line padding joins the layout; the target bleeds
                             // the remaining 1px above and below.
                             _Bleed(
-                              vertical:
-                                  _linkTargetBleed - SeedDimension.x2_5,
+                              vertical: _linkTargetBleed - SeedDimension.x2_5,
                               child: SeedPressable(
                                 semanticsLabel: linkText,
                                 focusRingInside: true,
@@ -316,38 +344,49 @@ class SeedPageBanner extends StatefulWidget {
                       ),
                     ),
                   ),
-                  // The close and suffix targets are overlaid below; reserve
-                  // their layout width so text does not run underneath them.
                   if (hasCloseButton)
+                    // Reserve the independent close target's width.
                     const SizedBox(width: SeedDimension.x10 - SeedDimension.x1)
                   else if (_isActionable)
-                    const SizedBox(width: SeedDimension.x2 + SeedDimension.x4)
+                    Padding(
+                      padding: EdgeInsetsDirectional.only(
+                        start: SeedDimension.x2,
+                        top: firstLineCenter - SeedDimension.x4 / 2,
+                      ),
+                      child: Icon(
+                        Icons.chevron_right_rounded,
+                        size: SeedDimension.x4,
+                        color: iconColor,
+                      ),
+                    )
                   else
                     const SizedBox(width: _linkTargetBleed),
                 ],
               ),
-              if (hasCloseButton)
-                // React sets `margin: -12px` on the 40px target, which cancels
-                // the root's 16px inline padding down to its 4px icon overhang,
-                // so the target spans 4px to 44px inside the banner's end edge
-                // and its icon ends 16px inside it. The content box already
-                // ends 4px inside the banner, so the target sits flush with it.
-                PositionedDirectional(
-                  // css 3.4.1 (#2776) drops `align-self: center` and gives
-                  // the 40px target `marginTop: (lineHeight - 40) / 2`, so its
-                  // center sits on the first text line like the icons. A
-                  // single-line banner at 100% text is 1px shorter than the
-                  // target; it overflows by 0.5px, and taps outside the banner
-                  // are not hit tested anyway.
-                  top: firstLineCenter - SeedDimension.x10 / 2,
-                  end: 0,
-                  // Unlike css, where the later close target wins taps on the
-                  // 4px it overlaps the content box, only the 36px past the
-                  // content box hit tests, so the end of a link label stays
-                  // the link's. The target still paints all 40px.
-                  width: SeedDimension.x10 - SeedDimension.x1,
-                  height: SeedDimension.x10,
-                  child: OverflowBox(
+            ),
+            if (hasCloseButton)
+              // React sets `margin: -12px` on the 40px target, which cancels
+              // the root's 16px inline padding down to its 4px icon overhang,
+              // so the target spans 4px to 44px inside the banner's end edge
+              // and its icon ends 16px inside it. The content box already
+              // ends 4px inside the banner, so the target sits flush with it.
+              PositionedDirectional(
+                // css 3.4.1 (#2776) drops `align-self: center` and gives
+                // the 40px target `marginTop: (lineHeight - 40) / 2`, so its
+                // center sits on the first text line like the icons. A
+                // single-line banner at 100% text is 1px shorter than the
+                // target; it overflows by 0.5px, and taps outside the banner
+                // are not hit tested anyway.
+                top: firstLineCenter - SeedDimension.x10 / 2,
+                end: 0,
+                // Unlike css, where the later close target wins taps on the
+                // 4px it overlaps the content box, only the 36px past the
+                // content box hit tests, so the end of a link label stays
+                // the link's. The target still paints all 40px.
+                width: SeedDimension.x10 - SeedDimension.x1,
+                height: SeedDimension.x10,
+                child: independentCloseTarget(
+                  OverflowBox(
                     alignment: AlignmentDirectional.centerEnd,
                     minWidth: SeedDimension.x10,
                     maxWidth: SeedDimension.x10,
@@ -359,7 +398,7 @@ class SeedPageBanner extends StatefulWidget {
                       behavior: HitTestBehavior.opaque,
                       focusBorderRadius: SeedBorderRadius.r2,
                       focusRingInside: true,
-                      onTap: dismiss,
+                      onTap: dismissAction,
                       builder: (context, isClosePressed) => AnimatedContainer(
                         duration: SeedDuration.colorTransition,
                         curve: SeedCurves.easing,
@@ -381,23 +420,9 @@ class SeedPageBanner extends StatefulWidget {
                       ),
                     ),
                   ),
-                )
-              else if (_isActionable)
-                // css 3.4.1 (#2776) drops `alignSelf: center` and offsets the
-                // suffix icon like the prefix icon, so it centers on the first
-                // text line rather than the whole banner.
-                PositionedDirectional(
-                  top: firstLineCenter - SeedDimension.x4 / 2,
-                  end: 0,
-                  width: SeedDimension.x4,
-                  child: Icon(
-                    Icons.chevron_right_rounded,
-                    size: SeedDimension.x4,
-                    color: iconColor,
-                  ),
                 ),
-            ],
-          ),
+              ),
+          ],
         ),
       );
       // React paints a `::before` layer from -left to -right behind the

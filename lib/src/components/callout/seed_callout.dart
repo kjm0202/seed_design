@@ -44,6 +44,12 @@ class SeedCallout extends StatefulWidget {
   /// Optional inline text action, shown only when [onTap] is null.
   final String? linkText;
 
+  /// Optional destination exposed to accessibility services for [linkText].
+  ///
+  /// When omitted, the inline action has button semantics. Provide [onLinkTap]
+  /// to handle activation and open the destination.
+  final Uri? linkUrl;
+
   /// Action for [linkText] when the callout surface is not actionable.
   final VoidCallback? onLinkTap;
 
@@ -86,6 +92,7 @@ class SeedCallout extends StatefulWidget {
     this.title,
     required this.description,
     this.linkText,
+    this.linkUrl,
     this.onLinkTap,
     this.onTap,
     this.onDismiss,
@@ -119,6 +126,7 @@ class _SeedCalloutState extends State<SeedCallout> {
       :title,
       :description,
       :linkText,
+      :linkUrl,
       :onLinkTap,
       :onTap,
       :prefixIcon,
@@ -182,10 +190,15 @@ class _SeedCalloutState extends State<SeedCallout> {
                           WidgetSpan(
                             alignment: PlaceholderAlignment.middle,
                             child: SeedPressable(
+                              enableScale: false,
                               semanticsLabel: linkText,
+                              semanticsLinkUrl: linkUrl,
+                              semanticButton: linkUrl == null,
                               onTap: onLinkTap,
                               child: Text(
                                 linkText,
+                                // The paragraph's WidgetSpan scales this child.
+                                textScaler: TextScaler.noScaling,
                                 style: typography.t4Regular.copyWith(
                                   color: fgColor,
                                   decoration: underlineLink
