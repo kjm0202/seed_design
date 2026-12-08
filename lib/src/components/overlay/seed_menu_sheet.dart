@@ -1,6 +1,5 @@
-import '../../localization/seed_localizations.dart';
-
 import 'dart:math' as math;
+import 'dart:ui' show SemanticsRole;
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/rendering.dart' show RenderStack;
@@ -8,30 +7,38 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../foundations/colors/seed_color_scheme.dart';
 import '../../foundations/dimensions/seed_dimension.dart';
+import '../../foundations/feedback/seed_scale_feedback.dart';
 import '../../foundations/radius/seed_radius.dart';
 import '../../foundations/typography/seed_typography.dart';
+import '../../localization/seed_localizations.dart';
 import '../../theme/seed_theme.dart';
 import '../badge/seed_badge.dart';
+import 'seed_anchored_overlay.dart';
 import 'seed_bottom_sheet.dart';
 import 'seed_menu.dart';
-import 'seed_anchored_overlay.dart';
+import 'seed_sheet_drag.dart';
 
 /// Shows a grouped SEED Menu Sheet using a bottom-sheet Navigator route.
 ///
 /// [groups] supplies ordered actions and optional group labels. [title] and
-/// [description] supply optional introductory text; [cancelLabel] defaults to
-/// `닫기` and [showCancelButton] enables the cancel affordance. [closeOnSelect]
-/// requests dismissal before calling the selected item action, and defaults
-/// to true. [labelAlign] defaults to start; [groupLabelAlignments] overrides
-/// individual groups. [isDismissible] controls route dismissal; [enableDrag]
-/// enables dragging when dismissible; [showHandle] controls the visual handle.
+/// [description] supply optional introductory text. When [cancelLabel] is
+/// omitted, the close button uses the localized
+/// [SeedLabel.close] resolved by [SeedLocalizations].
+/// When [showCancelButton] is null or omitted, the button is hidden only if
+/// the sheet can be dragged closed. An explicit bool takes precedence.
+/// [closeOnSelect] defaults to true and requests dismissal before invoking the
+/// item's callback. Pass false to keep the sheet open for repeated selections.
+/// [labelAlign] defaults to start and [groupLabelAlignments] overrides it for
+/// individual groups. [isDismissible] controls route dismissal.
+/// [enableDrag] enables dragging when dismissible, and [showHandle] controls
+/// the visual handle.
 Future<T?> showSeedMenuSheet<T>({
   required BuildContext context,
   String? title,
   String? description,
   required List<SeedMenuGroupData> groups,
   String? cancelLabel,
-  bool showCancelButton = true,
+  bool? showCancelButton,
   bool closeOnSelect = true,
   TextAlign labelAlign = TextAlign.start,
   bool isDismissible = true,
@@ -47,7 +54,7 @@ Future<T?> showSeedMenuSheet<T>({
     description: description,
     groups: groups,
     cancelLabel: cancelLabel,
-    showCancelButton: showCancelButton,
+    showCancelButton: showCancelButton ?? !(enableDrag && isDismissible),
     closeOnSelect: closeOnSelect,
     labelAlign: labelAlign,
     showHandle: showHandle,
@@ -57,7 +64,10 @@ Future<T?> showSeedMenuSheet<T>({
   ),
 );
 
-/// A grouped action sheet with fixed header/footer and scrollable menu items.
+/// A grouped action sheet with scrollable menu items.
+///
+/// The header and close button stay fixed while space allows. They join the
+/// scrollable content if they would take up the space needed by the actions.
 ///
 /// This widget renders the sheet and relies on its overlay scope or Navigator
 /// for dismissal. [swipeable] and [handleDragDismissible] are Flutter-specific
@@ -66,9 +76,10 @@ class SeedMenuSheet extends StatelessWidget {
   /// Creates a menu-sheet surface from ordered [groups].
   ///
   /// [showCancelButton], [closeOnSelect], [showHandle], [swipeable] and
-  /// [handleDragDismissible] are true by default. [cancelLabel] defaults to
-  /// `닫기`. [labelAlign] is used unless an entry in [groupLabelAlignments]
-  /// overrides the corresponding group.
+  /// [handleDragDismissible] are true by default. Pass [closeOnSelect] as
+  /// false to allow repeated selections in the same sheet. An omitted
+  /// [cancelLabel] uses [SeedLocalizations] for the rendered close button.
+  /// [labelAlign] applies unless [groupLabelAlignments] overrides the group.
   const SeedMenuSheet({
     super.key,
     this.title,
@@ -88,20 +99,38 @@ class SeedMenuSheet extends StatelessWidget {
 
   /// Optional heading centered above the groups.
   final String? title;
+
   /// Optional supporting paragraph below [title].
   final String? description;
+
   /// Ordered groups of action rows.
   final List<SeedMenuGroupData> groups;
   final String? _cancelLabel;
-  /// Effective cancel action text; `닫기` when unspecified.
+
+  /// The supplied label, or the context-free compatibility default `닫기`.
+  ///
+  /// The visible and visually hidden buttons resolve [SeedLabel.close]
+  /// through [SeedLocalizations] when no label was supplied.
   String get cancelLabel => _cancelLabel ?? '닫기';
-  /// Whether a fixed cancel action appears below the list.
+
+  /// Whether to show the cancel action below the list.
+  ///
+  /// When false, the close action remains available to assistive technology
+  /// and becomes visible when it receives keyboard focus.
   final bool showCancelButton;
 
-  /// Keep the sheet open for multi-selection or asynchronous confirmation.
+  /// When true, requests dismissal before invoking the selected item's callback.
+  ///
+  /// When false, runs the callback without requesting dismissal so the user can
+  /// select actions repeatedly.
   final bool closeOnSelect;
+
   /// Default horizontal alignment for item labels.
+  ///
+  /// [TextAlign.center] centers the label, description, and any leading or
+  /// trailing content together within the full-width action row.
   final TextAlign labelAlign;
+
   /// Whether the top drag-handle indicator is visible.
   final bool showHandle;
 
@@ -118,10 +147,9 @@ class SeedMenuSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.seedColor;
-    final typography = context.seedTypography;
     final mediaQuery = MediaQuery.of(context);
 
-    return Align(
+    final surface = Align(
       alignment: Alignment.bottomCenter,
       widthFactor: 1,
       heightFactor: 1,
@@ -132,16 +160,7 @@ class SeedMenuSheet extends StatelessWidget {
           builder: (context, constraints) => ConstrainedBox(
             constraints: BoxConstraints(
               maxWidth: 480,
-              maxHeight: math.max(
-                0,
-                math.min(
-                  constraints.maxHeight,
-                  math.min(
-                    mediaQuery.size.height * 0.9,
-                    mediaQuery.size.height - mediaQuery.padding.top,
-                  ),
-                ),
-              ),
+              maxHeight: SeedSheetPositioner.maxHeightOf(context, constraints),
             ),
             child: SizedBox(
               width: double.infinity,
@@ -160,162 +179,22 @@ class SeedMenuSheet extends StatelessWidget {
                         16,
                         16 + mediaQuery.padding.bottom,
                       ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (title != null || description != null)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 16),
-                              child: Column(
-                                children: [
-                                  if (title != null)
-                                    Semantics(
-                                      header: true,
-                                      child: Text(
-                                        title!,
-                                        style: typography.t6Bold.copyWith(
-                                          color: colors.fg.neutral,
-                                        ),
-                                        textAlign: TextAlign.center,
-                                      ),
-                                    ),
-                                  if (description != null) ...[
-                                    if (title != null)
-                                      const SizedBox(height: 4),
-                                    Text(
-                                      description!,
-                                      style: typography.t4Regular.copyWith(
-                                        color: colors.fg.neutralMuted,
-                                      ),
-                                      textAlign: TextAlign.center,
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          Flexible(
-                            child: SingleChildScrollView(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  for (int g = 0; g < groups.length; g++) ...[
-                                    if (g > 0) const SizedBox(height: 10),
-                                    if (groups[g].label != null)
-                                      Padding(
-                                        padding: const EdgeInsets.fromLTRB(
-                                          4,
-                                          8,
-                                          4,
-                                          4,
-                                        ),
-                                        child: Text(
-                                          groups[g].label!,
-                                          style: typography.t3Bold.copyWith(
-                                            color: colors.fg.neutralSubtle,
-                                          ),
-                                        ),
-                                      ),
-                                    Material(
-                                      color: colors.bg.neutralWeak,
-                                      borderRadius: SeedBorderRadius.r4,
-                                      clipBehavior: Clip.antiAlias,
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
-                                          for (
-                                            int i = 0;
-                                            i < groups[g].items.length;
-                                            i++
-                                          ) ...[
-                                            if (i > 0)
-                                              Divider(
-                                                height: 1,
-                                                thickness: 1,
-                                                color:
-                                                    colors.stroke.neutralMuted,
-                                              ),
-                                            _buildSheetItem(
-                                              context,
-                                              groups[g].items[i],
-                                              colors,
-                                              typography,
-                                              groupLabelAlignments != null &&
-                                                      g <
-                                                          groupLabelAlignments!
-                                                              .length
-                                                  ? groupLabelAlignments![g]
-                                                  : labelAlign,
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ),
-                          if (showCancelButton)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 10),
-                              child: Material(
-                                color: colors.bg.neutralWeak,
-                                borderRadius: SeedBorderRadius.r3,
-                                clipBehavior: Clip.antiAlias,
-                                child: InkWell(
-                                  onTap: () => _close(
-                                    context,
-                                    SeedOverlayDismissReason.closeButton,
-                                  ),
-                                  child: Container(
-                                    constraints: const BoxConstraints(
-                                      minHeight: 52,
-                                    ),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 20,
-                                      vertical: 14,
-                                    ),
-                                    alignment: Alignment.center,
-                                    child: Text(
-                                      _cancelLabel ??
-                                          SeedLocalizations.label(
-                                            context,
-                                            SeedLabel.close,
-                                          ),
-                                      style: typography.t5Medium.copyWith(
-                                        color: colors.fg.neutral,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
+                      child: LayoutBuilder(builder: _buildContent),
                     ),
-                    // Official SwipeableMenuSheet keeps a VisuallyHidden
-                    // CloseButton for assistive technology when no visible
-                    // one is shown.
                     if (!showCancelButton)
-                      Positioned(
-                        left: 0,
+                      PositionedDirectional(
+                        start: 0,
+                        end: 0,
+                        top: 0,
                         bottom: 0,
-                        width: 1,
-                        height: 1,
-                        child: Semantics(
-                          button: true,
+                        child: _SeedMenuSheetHiddenClose(
                           label:
                               _cancelLabel ??
                               SeedLocalizations.label(context, SeedLabel.close),
-                          onTap: () => _close(
+                          onClose: () => _close(
                             context,
                             SeedOverlayDismissReason.closeButton,
                           ),
-                          child: const SizedBox.expand(),
                         ),
                       ),
                     if (showHandle)
@@ -339,6 +218,236 @@ class SeedMenuSheet extends StatelessWidget {
         ),
       ),
     );
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      role: SemanticsRole.dialog,
+      child: surface,
+    );
+  }
+
+  static const _rowMinHeight = 52.0;
+  static const _headerSpacing = 16.0;
+  static const _descriptionSpacing = 4.0;
+  static const _cancelSpacing = 10.0;
+  static const _cancelPadding = EdgeInsets.symmetric(
+    horizontal: 20,
+    vertical: 14,
+  );
+
+  Widget _buildContent(BuildContext context, BoxConstraints constraints) {
+    final colors = context.seedColor;
+    final typography = context.seedTypography;
+    final titleStyle = typography.t6Bold.copyWith(color: colors.fg.neutral);
+    final descriptionStyle = typography.t4Regular.copyWith(
+      color: colors.fg.neutralMuted,
+    );
+    final cancelStyle = typography.t5Medium.copyWith(color: colors.fg.neutral);
+    final cancelText = showCancelButton
+        ? _cancelLabel ?? SeedLocalizations.label(context, SeedLabel.close)
+        : null;
+
+    final hasHeader = title != null || description != null;
+    final listSpace = groups.isEmpty ? 0.0 : _rowMinHeight;
+    final fixedSpace = constraints.maxHeight - listSpace;
+    final width = constraints.maxWidth;
+
+    // Only measure the optional fixed text. Laying out the actions a second
+    // time would be expensive for a long menu.
+    final cancelHeight = cancelText == null
+        ? 0.0
+        : _cancelSpacing +
+              math.max(
+                _rowMinHeight,
+                _textHeight(
+                      context,
+                      cancelText,
+                      cancelStyle,
+                      math.max(0, width - _cancelPadding.horizontal),
+                    ) +
+                    _cancelPadding.vertical,
+              );
+    final scrollCancel = cancelText != null && cancelHeight > fixedSpace;
+    final headerHeight = hasHeader && !scrollCancel
+        ? _headerSpacing +
+              _textHeight(context, title, titleStyle, width) +
+              (title != null && description != null ? _descriptionSpacing : 0) +
+              _textHeight(context, description, descriptionStyle, width)
+        : 0.0;
+    final scrollHeader =
+        hasHeader && (scrollCancel || headerHeight + cancelHeight > fixedSpace);
+
+    final header = hasHeader
+        ? Padding(
+            padding: const EdgeInsets.only(bottom: _headerSpacing),
+            child: Column(
+              children: [
+                if (title != null)
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      title!,
+                      style: titleStyle,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                if (description != null) ...[
+                  if (title != null)
+                    const SizedBox(height: _descriptionSpacing),
+                  Text(
+                    description!,
+                    style: descriptionStyle,
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ],
+            ),
+          )
+        : null;
+    final cancel = cancelText == null
+        ? null
+        : Padding(
+            padding: const EdgeInsets.only(top: _cancelSpacing),
+            child: SeedPressable(
+              focusBorderRadius: SeedBorderRadius.r3,
+              onTap: () =>
+                  _close(context, SeedOverlayDismissReason.closeButton),
+              builder: (context, engaged) => Container(
+                decoration: BoxDecoration(
+                  color: engaged
+                      ? colors.bg.neutralWeakPressed
+                      : colors.bg.neutralWeak,
+                  borderRadius: SeedBorderRadius.r3,
+                ),
+                constraints: const BoxConstraints(minHeight: _rowMinHeight),
+                padding: _cancelPadding,
+                alignment: Alignment.center,
+                child: Text(cancelText, style: cancelStyle),
+              ),
+            ),
+          );
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (header != null && !scrollHeader) header,
+        Flexible(
+          key: const ValueKey('menu-sheet-scroll-body'),
+          child: SeedSheetDragDismiss.scrollBody(
+            enabled: swipeable,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (header != null && scrollHeader) header,
+                for (var g = 0; g < groups.length; g++) ...[
+                  if (g > 0) const SizedBox(height: 10),
+                  ..._buildGroup(context, groups[g], g, colors, typography),
+                ],
+                if (cancel != null && scrollCancel) cancel,
+              ],
+            ),
+          ),
+        ),
+        if (cancel != null && !scrollCancel) cancel,
+      ],
+    );
+  }
+
+  List<Widget> _buildGroup(
+    BuildContext context,
+    SeedMenuGroupData group,
+    int index,
+    SeedColorScheme colors,
+    SeedTypography typography,
+  ) {
+    final alignments = groupLabelAlignments;
+    final align = alignments != null && index < alignments.length
+        ? alignments[index]
+        : labelAlign;
+    final occurrences = Map<SeedMenuItemData, int>.identity();
+    return [
+      if (group.label != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
+          child: Text(
+            group.label!,
+            style: typography.t3Bold.copyWith(color: colors.fg.neutralSubtle),
+          ),
+        ),
+      Material(
+        key: ValueKey(index),
+        color: colors.bg.neutralWeak,
+        borderRadius: SeedBorderRadius.r4,
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (index, item) in group.items.indexed)
+              _buildSheetItem(
+                context,
+                item,
+                colors,
+                typography,
+                align,
+                key: ValueKey((
+                  ObjectKey(item),
+                  occurrences.update(
+                    item,
+                    (count) => count + 1,
+                    ifAbsent: () => 0,
+                  ),
+                )),
+                showDivider: index < group.items.length - 1,
+              ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  static double _textHeight(
+    BuildContext context,
+    String? text,
+    TextStyle style,
+    double width,
+  ) {
+    if (text == null) return 0;
+    final defaults = DefaultTextStyle.of(context);
+    final media = MediaQuery.of(context);
+    var effectiveStyle = defaults.style
+        .merge(style)
+        .copyWith(
+          height: media.lineHeightScaleFactorOverride,
+          letterSpacing: media.letterSpacingOverride,
+          wordSpacing: media.wordSpacingOverride,
+        );
+    if (media.boldText) {
+      effectiveStyle = effectiveStyle.copyWith(fontWeight: FontWeight.bold);
+    }
+    final overflow = effectiveStyle.overflow ?? defaults.overflow;
+    final painter =
+        TextPainter(
+          text: TextSpan(text: text, style: effectiveStyle),
+          textDirection: Directionality.of(context),
+          textScaler: media.textScaler,
+          locale: Localizations.maybeLocaleOf(context),
+          maxLines: defaults.maxLines,
+          ellipsis: overflow == TextOverflow.ellipsis ? '…' : null,
+          textWidthBasis: defaults.textWidthBasis,
+          textHeightBehavior:
+              defaults.textHeightBehavior ??
+              DefaultTextHeightBehavior.maybeOf(context),
+        )..layout(
+          maxWidth: defaults.softWrap || overflow == TextOverflow.ellipsis
+              ? width
+              : double.infinity,
+        );
+    final height = painter.height;
+    painter.dispose();
+    return height;
   }
 
   Widget _buildSheetItem(
@@ -346,8 +455,11 @@ class SeedMenuSheet extends StatelessWidget {
     SeedMenuItemData item,
     SeedColorScheme colors,
     SeedTypography typography,
-    TextAlign itemLabelAlign,
-  ) {
+    TextAlign itemLabelAlign, {
+    required LocalKey key,
+    required bool showDivider,
+  }) {
+    final centered = itemLabelAlign == TextAlign.center;
     Color labelColor;
     if (!item.enabled) {
       labelColor = colors.fg.disabled;
@@ -357,83 +469,158 @@ class SeedMenuSheet extends StatelessWidget {
       labelColor = colors.fg.neutral;
     }
 
-    return InkWell(
-      overlayColor: WidgetStatePropertyAll(colors.bg.neutralWeakPressed),
-      onTap: item.enabled
-          ? () {
-              if (closeOnSelect) {
-                _close(context, SeedOverlayDismissReason.action);
-              }
-              item.onTap?.call();
-            }
-          : null,
-      // Official menu-sheet item: min-height 52px with 14px vertical padding.
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 52),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: SeedDimension.x4,
-            vertical: SeedDimension.x3_5,
-          ),
-          child: Row(
-            children: [
-              if (item.prefixIcon != null) ...[
-                IconTheme(
-                  data: IconThemeData(
-                    size: 22,
-                    color: !item.enabled
-                        ? colors.fg.disabled
-                        : (item.isDestructive
-                              ? colors.fg.critical
-                              : colors.fg.neutral),
-                  ),
-                  child: item.prefixIcon!,
+    return SeedPressable(
+      key: key,
+      enabled: item.enabled,
+      enableScale: false,
+      focusRingInside: true,
+      onTap: () {
+        if (closeOnSelect) _close(context, SeedOverlayDismissReason.action);
+        item.onTap?.call();
+      },
+      builder: (context, engaged) => Container(
+        constraints: const BoxConstraints(minHeight: _rowMinHeight),
+        color: engaged ? colors.bg.neutralWeakPressed : colors.bg.neutralWeak,
+        foregroundDecoration: showDivider
+            ? BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: colors.stroke.neutralMuted),
                 ),
-                const SizedBox(width: SeedDimension.x3_5),
-              ],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: itemLabelAlign == TextAlign.center
-                      ? CrossAxisAlignment.center
-                      : CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      item.label,
-                      textAlign: itemLabelAlign,
-                      style: typography.t5Regular.copyWith(
-                        color: labelColor,
-                        fontWeight: FontWeight.w400,
-                      ),
-                    ),
-                    if (item.description != null) ...[
-                      const SizedBox(height: 2),
+              )
+            : null,
+        child: SeedContentScale(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: SeedDimension.x4,
+              vertical: SeedDimension.x3_5,
+            ),
+            child: Row(
+              mainAxisAlignment: centered
+                  ? MainAxisAlignment.center
+                  : MainAxisAlignment.start,
+              children: [
+                if (item.prefixIcon != null) ...[
+                  IconTheme(
+                    data: IconThemeData(size: 22, color: labelColor),
+                    child: item.prefixIcon!,
+                  ),
+                  const SizedBox(width: SeedDimension.x3_5),
+                ],
+                Flexible(
+                  fit: centered ? FlexFit.loose : FlexFit.tight,
+                  child: Column(
+                    crossAxisAlignment: centered
+                        ? CrossAxisAlignment.center
+                        : CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                       Text(
-                        item.description!,
+                        item.label,
                         textAlign: itemLabelAlign,
-                        style: typography.t3Medium.copyWith(
-                          color: item.enabled
-                              ? colors.fg.neutralSubtle
-                              : colors.fg.disabled,
+                        style: typography.t5Regular.copyWith(
+                          color: labelColor,
+                          fontWeight: FontWeight.w400,
                         ),
                       ),
+                      if (item.description != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          item.description!,
+                          textAlign: itemLabelAlign,
+                          style: typography.t3Medium.copyWith(
+                            color: item.enabled
+                                ? colors.fg.neutralSubtle
+                                : colors.fg.disabled,
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-              if (item.badge != null)
-                SeedBadge(
-                  label: item.badge!,
-                  tone: item.isDestructive
-                      ? SeedBadgeTone.critical
-                      : SeedBadgeTone.neutral,
-                ),
-            ],
+                if (item.badge != null)
+                  SeedBadge(
+                    label: item.badge!,
+                    tone: item.isDestructive
+                        ? SeedBadgeTone.critical
+                        : SeedBadgeTone.neutral,
+                  ),
+                if (item.suffixIcon != null) ...[
+                  const SizedBox(width: SeedDimension.x3_5),
+                  IconTheme(
+                    data: IconThemeData(size: 18, color: labelColor),
+                    child: item.suffixIcon!,
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+class _SeedMenuSheetHiddenClose extends StatefulWidget {
+  const _SeedMenuSheetHiddenClose({required this.label, required this.onClose});
+
+  final String label;
+  final VoidCallback onClose;
+
+  @override
+  State<_SeedMenuSheetHiddenClose> createState() =>
+      _SeedMenuSheetHiddenCloseState();
+}
+
+class _SeedMenuSheetHiddenCloseState extends State<_SeedMenuSheetHiddenClose> {
+  final _focusNode = FocusNode();
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _focusNode,
+    builder: (context, _) {
+      final focused = _focusNode.hasFocus;
+      return Align(
+        alignment: AlignmentDirectional.bottomStart,
+        child: Padding(
+          padding: focused ? const EdgeInsets.all(8) : EdgeInsets.zero,
+          child: SeedPressable(
+            focusNode: _focusNode,
+            behavior: HitTestBehavior.deferToChild,
+            enableScale: false,
+            focusRingInside: true,
+            semanticsLabel: widget.label,
+            onTap: widget.onClose,
+            child: focused
+                ? DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: context.seedColor.bg.neutralWeak,
+                      borderRadius: SeedBorderRadius.r1,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      child: Text(
+                        widget.label,
+                        style: context.seedTypography.t5Medium.copyWith(
+                          color: context.seedColor.fg.neutral,
+                        ),
+                      ),
+                    ),
+                  )
+                : const SizedBox(width: 1, height: 1),
+          ),
+        ),
+      );
+    },
+  );
 }
 
 /// The React swipeable sheet recognises a drag on the handle itself, including

@@ -1,12 +1,13 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kPressTimeout;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 Finder get surface => find.descendant(
   of: find.byType(SeedBottomSheet),
@@ -210,6 +211,56 @@ final menuGroups = [
   ),
 ];
 
+Future<void> _openPixelSnappingSheet(
+  WidgetTester tester, {
+  double min = 240,
+  bool handleOnly = false,
+  bool dismissible = true,
+  int index = 0,
+}) async {
+  await tester.pumpWidget(
+    seedApp(
+      Builder(
+        builder: (context) => TextButton(
+          onPressed: () => showSeedBottomSheet<void>(
+            context: context,
+            snapPoints: [
+              SeedSheetSnapPoint.pixels(min),
+              const SeedSheetSnapPoint.pixels(480),
+            ],
+            initialSnapIndex: index,
+            snapContentHeightFraction: 1,
+            handleOnly: handleOnly,
+            dragDismissible: dismissible,
+            child: SeedBottomSheet(
+              showHandle: handleOnly,
+              showCloseButton: false,
+              content: const SizedBox(height: 1800, width: double.infinity),
+            ),
+          ),
+          child: const Text('open'),
+        ),
+      ),
+    ),
+  );
+  await tester.tap(find.text('open'));
+  await tester.pumpAndSettle();
+}
+
+Finder get _bottomSheet => find.byType(SeedBottomSheet);
+Offset _snapDragStart(WidgetTester tester, {bool handle = false}) =>
+    tester.getRect(_bottomSheet).topCenter +
+    Offset(handle ? 0 : -60, handle ? 10 : 42);
+
+Widget _sheetLauncher(void Function(BuildContext) open) => seedApp(
+  Builder(
+    builder: (context) => TextButton(
+      onPressed: () => open(context),
+      child: const Text('Open sheet'),
+    ),
+  ),
+);
+
 void main() {
   setUpAll(loadSeedTestFonts);
 
@@ -340,6 +391,7 @@ void main() {
     final rect = tester.getRect(surface);
     expect(rect.bottom, 480);
     expect(rect.top, greaterThanOrEqualTo(44));
+    expect(rect.height, 432);
     expect(
       rect.bottom - tester.getRect(find.byKey(const Key('footer'))).bottom,
       16,
@@ -505,6 +557,216 @@ void main() {
     expect(handle, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  group('sheet height and safe area', () {
+    for (final menu in [false, true]) {
+      testWidgets(
+        '${menu ? 'menu' : 'bottom'} sheet respects the route safe top and keyboard inset',
+        (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = const Size(400, 800);
+          tester.view.padding = const FakeViewPadding(top: 44);
+          tester.view.viewPadding = const FakeViewPadding(top: 44);
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(
+            seedApp(
+              Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => menu
+                      ? showSeedMenuSheet<void>(
+                          context: context,
+                          groups: [
+                            SeedMenuGroupData(
+                              items: List.generate(
+                                25,
+                                (i) => SeedMenuItemData(label: 'item $i'),
+                              ),
+                            ),
+                          ],
+                        )
+                      : showSeedBottomSheet<void>(
+                          context: context,
+                          child: const SeedBottomSheet(
+                            content: SizedBox(height: 2000),
+                          ),
+                        ),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.text('open'));
+          await tester.pumpAndSettle();
+          final surface = find.byType(menu ? SeedMenuSheet : SeedBottomSheet);
+          expect(tester.getSize(surface).height, 720);
+          tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+          await tester.pumpAndSettle();
+          final keyboard = tester.getRect(surface);
+          expect(keyboard.height, 432);
+          expect(keyboard.top, 48);
+          expect(keyboard.bottom, 480);
+
+          tester.view.viewInsets = const FakeViewPadding();
+          tester.view.physicalSize = const Size(1024, 800);
+          tester.view.padding = const FakeViewPadding(top: 150);
+          tester.view.viewPadding = const FakeViewPadding(top: 150);
+          await tester.pumpAndSettle();
+          final wide = tester.getRect(surface);
+          expect(wide.height, 650);
+          expect(wide.top, 150);
+        },
+      );
+    }
+
+    testWidgets(
+      'counts the top inset once when the route SafeArea is disabled',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(400, 800);
+        tester.view.padding = const FakeViewPadding(top: 44);
+        tester.view.viewPadding = const FakeViewPadding(top: 44);
+        addTearDown(tester.view.reset);
+        for (final surface in [
+          const SeedBottomSheet(content: SizedBox(height: 2000)),
+          SeedMenuSheet(
+            groups: [
+              SeedMenuGroupData(
+                items: List.generate(20, (i) => SeedMenuItemData(label: '$i')),
+              ),
+            ],
+          ),
+        ]) {
+          await tester.pumpWidget(
+            seedApp(
+              Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => showSeedBottomSheet<void>(
+                    context: context,
+                    useSafeArea: false,
+                    child: surface,
+                  ),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.text('open'));
+          await tester.pumpAndSettle();
+          final sheet = find.byWidget(surface);
+          expect(tester.getSize(sheet).height, 720);
+          Navigator.pop(tester.element(sheet));
+          await tester.pumpAndSettle();
+        }
+      },
+    );
+
+    testWidgets('uses the nested Navigator height as the sheet layout layer', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.padding = const FakeViewPadding(top: 20);
+      tester.view.viewPadding = const FakeViewPadding(top: 20);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        seedApp(
+          SizedBox(
+            height: 300,
+            child: Navigator(
+              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                builder: (context) => Center(
+                  child: TextButton(
+                    onPressed: () => showSeedBottomSheet<void>(
+                      context: context,
+                      child: const SeedBottomSheet(
+                        content: SizedBox(height: 2000),
+                      ),
+                    ),
+                    child: const Text('open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(_bottomSheet).height, 270);
+    });
+
+    testWidgets(
+      'embedded bottom and menu sheets respect layer fraction and safe top',
+      (tester) async {
+        final menu = SeedMenuSheet(
+          groups: [
+            SeedMenuGroupData(
+              items: List.generate(20, (i) => SeedMenuItemData(label: '$i')),
+            ),
+          ],
+        );
+        for (final surface in [
+          const SeedBottomSheet(content: SizedBox(height: 1500)),
+          menu,
+        ]) {
+          for (final top in [0.0, 50.0]) {
+            await tester.pumpWidget(
+              seedApp(
+                Builder(
+                  builder: (context) => MediaQuery(
+                    data: MediaQuery.of(context)
+                        .copyWith(padding: EdgeInsets.only(top: top)),
+                    child: SizedBox(
+                      height: 300,
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: surface,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            expect(
+              tester.getSize(find.byWidget(surface)).height,
+              top == 0 ? 270 : 250,
+            );
+          }
+        }
+      },
+    );
+
+    testWidgets(
+      'expand and explicit maxHeight take precedence over the default cap',
+      (tester) async {
+        for (final (sheet, expected) in [
+          (const SeedBottomSheet(expand: true, content: SizedBox()), 300),
+          (
+            const SeedBottomSheet(
+              maxHeight: 285,
+              content: SizedBox(height: 1500),
+            ),
+            285,
+          ),
+        ]) {
+          await tester.pumpWidget(
+            seedApp(
+              Builder(
+                builder: (context) => MediaQuery(
+                  data: MediaQuery.of(context)
+                      .copyWith(padding: const EdgeInsets.only(top: 50)),
+                  child: SizedBox(height: 300, child: Align(child: sheet)),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.getSize(_bottomSheet).height, expected);
+        }
+      },
+    );
+  });
+
   group('compact screens and large text', () {
     for (final width in [320.0, 390.0]) {
       for (final scale in [1.0, 2.0]) {
@@ -671,6 +933,39 @@ void main() {
     }
   });
   group('drag dismissal', () {
+    testWidgets('an unsnapped sheet damps an upward drag and springs back', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        seedApp(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showSeedBottomSheet<void>(
+                context: context,
+                child: const SeedBottomSheet(
+                  title: 'drag here',
+                  content: SizedBox(height: 220),
+                ),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      final surface = find.text('drag here');
+      final origin = tester.getTopLeft(surface).dy;
+      final gesture = await tester.startGesture(tester.getCenter(surface));
+      await gesture.moveBy(const Offset(0, -20));
+      await gesture.moveBy(const Offset(0, -100));
+      await tester.pump();
+      expect(origin - tester.getTopLeft(surface).dy, inExclusiveRange(0, 100));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(surface).dy, origin);
+    });
+
     setUpAll(loadSeedTestFonts);
 
     testWidgets('return animation tolerates a pending sheet layout', (
@@ -775,6 +1070,168 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+  group('snap drag limits and dismissal', () {
+    testWidgets(
+      'handleless body dismisses after shrinking to the minimum snap point',
+      (tester) async {
+        await _openPixelSnappingSheet(tester, index: 1);
+        await tester.timedDragFrom(
+          _snapDragStart(tester),
+          const Offset(0, 200),
+          const Duration(seconds: 1),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.getSize(_bottomSheet).height, closeTo(240, .01));
+        await tester.timedDragFrom(
+          _snapDragStart(tester),
+          const Offset(0, 90),
+          const Duration(milliseconds: 500),
+        );
+        await tester.pumpAndSettle();
+        expect(_bottomSheet, findsNothing);
+      },
+    );
+
+    testWidgets(
+      'body drag can dismiss after reaching both the scroll and snap limits',
+      (tester) async {
+        await _openPixelSnappingSheet(tester, index: 1);
+        // Start at the largest stop, then scroll the body itself.
+        await tester.timedDragFrom(
+          _snapDragStart(tester),
+          const Offset(0, -220),
+          const Duration(seconds: 1),
+        );
+        await tester.pumpAndSettle();
+        final scroll = tester
+            .widget<SingleChildScrollView>(
+              find.descendant(
+                of: _bottomSheet,
+                matching: find.byType(SingleChildScrollView),
+              ),
+            )
+            .controller!;
+        expect(scroll.offset, greaterThan(100));
+        await tester.timedDragFrom(
+          _snapDragStart(tester),
+          const Offset(0, 100),
+          const Duration(milliseconds: 500),
+        );
+        await tester.pumpAndSettle();
+        expect(scroll.offset, greaterThan(0));
+        expect(tester.getSize(_bottomSheet).height, closeTo(480, .01));
+        // One continuous pull can scroll to the top, cross min and then dismiss.
+        await tester.timedDragFrom(
+          _snapDragStart(tester),
+          const Offset(0, 650),
+          const Duration(seconds: 2),
+        );
+        await tester.pumpAndSettle();
+        expect(_bottomSheet, findsNothing);
+      },
+    );
+
+    testWidgets(
+      'cancelling a handle pull clears distance before the next drag',
+      (tester) async {
+        await _openPixelSnappingSheet(tester, handleOnly: true);
+        final gesture = await tester.startGesture(
+          _snapDragStart(tester, handle: true),
+        );
+        await gesture.moveBy(const Offset(0, 20));
+        await gesture.moveBy(const Offset(0, 90));
+        await gesture.cancel();
+        await tester.pumpAndSettle();
+        expect(_bottomSheet, findsOneWidget);
+        await tester.timedDragFrom(
+          _snapDragStart(tester, handle: true),
+          const Offset(0, 35),
+          const Duration(milliseconds: 600),
+        );
+        await tester.pumpAndSettle();
+        expect(_bottomSheet, findsOneWidget);
+      },
+    );
+
+    for (final handleOnly in [false, true]) {
+      final dragSurface = handleOnly ? 'handle' : 'body';
+      testWidgets(
+        'slow $dragSurface drag uses a threshold based on the minimum snap height',
+        (tester) async {
+          await _openPixelSnappingSheet(
+            tester,
+            min: 360,
+            handleOnly: handleOnly,
+          );
+          Future<void> pull(double distance) async {
+            await tester.timedDragFrom(
+              _snapDragStart(tester, handle: handleOnly),
+              Offset(0, distance),
+              const Duration(milliseconds: 600),
+            );
+            await tester.pumpAndSettle();
+          }
+
+          await pull(72);
+          expect(_bottomSheet, findsOneWidget);
+          await pull(120);
+          expect(_bottomSheet, findsNothing);
+        },
+      );
+      testWidgets(
+        'a short, fast downward $dragSurface fling dismisses the sheet',
+        (tester) async {
+          await _openPixelSnappingSheet(tester, handleOnly: handleOnly);
+          await tester.flingFrom(
+            _snapDragStart(tester, handle: handleOnly),
+            const Offset(0, 42),
+            1000,
+          );
+          await tester.pumpAndSettle();
+          expect(_bottomSheet, findsNothing);
+        },
+      );
+    }
+    for (final handleOnly in [true, false]) {
+      final policy = handleOnly
+          ? 'handle-only dragging'
+          : 'disabled drag dismissal';
+      testWidgets('body fling keeps the sheet open with $policy', (
+        tester,
+      ) async {
+        await _openPixelSnappingSheet(
+          tester,
+          handleOnly: handleOnly,
+          dismissible: handleOnly,
+        );
+        await tester.flingFrom(
+          _snapDragStart(tester),
+          const Offset(0, 120),
+          1200,
+        );
+        await tester.pumpAndSettle();
+        expect(_bottomSheet, findsOneWidget);
+      });
+    }
+
+    testWidgets(
+      'upward handle drag stops at the largest snap point without rubber-banding',
+      (tester) async {
+        await _openPixelSnappingSheet(tester, handleOnly: true, index: 1);
+        final origin = tester.getTopLeft(_bottomSheet).dy;
+        final gesture = await tester.startGesture(
+          _snapDragStart(tester, handle: true),
+        );
+        await gesture.moveBy(const Offset(0, -20));
+        await gesture.moveBy(const Offset(0, -100));
+        await tester.pump();
+        expect(tester.getTopLeft(_bottomSheet).dy, origin);
+        await gesture.up();
+        await tester.pumpAndSettle();
+      },
+    );
+  });
+
   group('snap drag', () {
     testWidgets('a collapsed snap sheet expands again by its handle and body', (
       tester,
@@ -964,7 +1421,7 @@ void main() {
     for (final configuration in <(bool, bool, double)>[
       (false, true, 600),
       (false, false, 800),
-      (true, true, 800),
+      (true, true, 600),
       (true, false, 800),
     ]) {
       final (fixed, repositionInputs, expectedBottom) = configuration;
@@ -1353,6 +1810,8 @@ void main() {
               onPressed: () => showSeedMenuSheet<void>(
                 context: context,
                 title: '게시글 추가 옵션',
+                // This layout test measures the optional visible footer.
+                showCancelButton: true,
                 groups: menuGroups,
               ),
               child: const Text('Open'),
@@ -1426,6 +1885,84 @@ void main() {
         expect(find.text('닫기').hitTestable(), findsOneWidget);
       },
     );
+  });
+
+  group('bottom sheet transition callbacks', () {
+    testWidgets('reports entrance, pop result and overlay removal in order', (
+      tester,
+    ) async {
+      final events = <String>[];
+      final content = find.text('Sheet content');
+      await tester.pumpWidget(
+        _sheetLauncher((context) {
+          showSeedBottomSheet<int>(
+            context: context,
+            child: const SeedBottomSheet(content: Text('Sheet content')),
+            onAnimationEnd: (open) {
+              expect(content.evaluate().isNotEmpty, open);
+              events.add(open ? 'entered' : 'exited');
+            },
+          ).then((result) => events.add('pop:$result'));
+        }),
+      );
+
+      await tester.tap(find.text('Open sheet'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      final route = ModalRoute.of(tester.element(content))!;
+      expect(route.animation!.value, allOf(greaterThan(0), lessThan(1)));
+      expect(events, isEmpty);
+      await tester.pumpAndSettle();
+      expect(route.animation!.value, 1);
+      expect(events, ['entered']);
+
+      route.navigator!.pop(7);
+      await tester.pump();
+      expect(content, findsOneWidget);
+      expect(events, ['entered', 'pop:7']);
+      await tester.pumpAndSettle();
+      expect(events, ['entered', 'pop:7', 'exited']);
+    });
+
+    for (final skipAnimation in [true, false]) {
+      testWidgets(
+        'skipAnimation=$skipAnimation preserves completion order when popped immediately',
+        (tester) async {
+          final events = <String>[];
+          final content = find.text('Sheet content');
+          await tester.pumpWidget(
+            _sheetLauncher((context) {
+              showSeedBottomSheet<int>(
+                context: context,
+                skipAnimation: skipAnimation,
+                builder: (_) =>
+                    const SeedBottomSheet(content: Text('Sheet content')),
+                onAnimationEnd: (open) {
+                  expect(content.evaluate().isNotEmpty, open);
+                  events.add(open ? 'entered' : 'exited');
+                },
+              ).then((result) => events.add('pop:$result'));
+            }),
+          );
+
+          await tester.tap(find.text('Open sheet'));
+          await tester.pump();
+          final navigator = Navigator.of(tester.element(content));
+          if (skipAnimation) {
+            expect(events, ['entered']);
+            navigator.pop(7);
+            await tester.pumpAndSettle();
+            expect(events, ['entered', 'pop:7', 'exited']);
+          } else {
+            await tester.pump(const Duration(milliseconds: 30));
+            expect(events, isEmpty);
+            navigator.pop(7);
+            await tester.pumpAndSettle();
+            expect(events, ['pop:7', 'exited']);
+          }
+        },
+      );
+    }
   });
 
   group('modal toggle', () {
@@ -1691,5 +2228,104 @@ void main() {
       // bottom of the expanded sheet viewport.
       expect(footer.top - body.top, lessThan(80 + 60));
     });
+  });
+
+  group('Close button feedback', () {
+    testWidgets('close icon scales on press and stays full size on hover', (
+      tester,
+    ) async {
+      var closes = 0;
+      await tester.pumpWidget(
+        seedAppCentered(
+          SeedBottomSheet(
+            content: const SizedBox(height: 100),
+            onClosePressed: () => closes++,
+          ),
+        ),
+      );
+      final icon = find.byIcon(Icons.close_rounded);
+      final center = tester.getCenter(icon);
+      final width = tester.getRect(icon).width;
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(center);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(icon).width, closeTo(width, 0.01));
+      await mouse.down(center);
+      await tester.pump(kPressTimeout);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(icon).width, closeTo(width * 26 / 28, 0.01));
+      await mouse.up();
+      await tester.pumpAndSettle();
+      expect(tester.getRect(icon).width, closeTo(width, 0.01));
+      expect(closes, 1);
+    });
+  });
+
+  group('Sheet footer above the keyboard', () {
+    for (final snapping in [false, true]) {
+      testWidgets(
+        'fixed ${snapping ? 'snapping' : 'ordinary'} sheet footer stays usable above the iOS keyboard',
+        (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = const Size(402, 874);
+          tester.view.viewPadding = const FakeViewPadding(top: 54, bottom: 34);
+          tester.view.padding = tester.view.viewPadding;
+          addTearDown(tester.view.reset);
+          var actions = 0;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: ThemeData(platform: TargetPlatform.iOS),
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () => showSeedBottomSheet<void>(
+                      context: context,
+                      fixed: true,
+                      skipAnimation: true,
+                      snapPoints: snapping
+                          ? const [SeedSheetSnapPoint.fraction(.9)]
+                          : null,
+                      child: SeedBottomSheet(
+                        title: 'Keyboard layout',
+                        content: const Column(
+                          children: [TextField(), SizedBox(height: 560)],
+                        ),
+                        footer: TextButton(
+                          onPressed: () => actions++,
+                          child: const Text('Save'),
+                        ),
+                      ),
+                    ),
+                    child: const Text('Open'),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.text('Open'));
+          await tester.pumpAndSettle();
+          final footer = find.widgetWithText(TextButton, 'Save');
+          final closedBottom = tester.getBottomLeft(footer).dy;
+          expect(closedBottom, greaterThan(544));
+          final input = find.byType(TextField);
+          await tester.showKeyboard(input);
+          tester.view.padding = const FakeViewPadding(top: 54);
+          tester.view.viewInsets = const FakeViewPadding(bottom: 330);
+          await tester.pumpAndSettle();
+
+          expect(tester.getBottomLeft(footer).dy, lessThanOrEqualTo(544));
+          await tester.tap(footer);
+          await tester.pumpAndSettle();
+          expect(actions, 1);
+          tester.view.viewInsets = const FakeViewPadding();
+          tester.view.padding = tester.view.viewPadding;
+          await tester.pumpAndSettle();
+          expect(tester.getBottomLeft(footer).dy, closeTo(closedBottom, 1));
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
   });
 }

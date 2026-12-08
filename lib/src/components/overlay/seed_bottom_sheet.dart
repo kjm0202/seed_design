@@ -1,11 +1,14 @@
 import '../../localization/seed_localizations.dart';
 import 'seed_anchored_overlay.dart';
 import 'seed_sheet_drag.dart';
+import 'seed_sheet_exit_scope.dart';
 
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show listEquals, ValueListenable;
+import 'package:flutter/gestures.dart' show VelocityTracker;
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart' show SchedulerPhase, TickerFuture;
 import 'package:material_ui/material_ui.dart';
 
 import '../../foundations/colors/seed_palette.dart';
@@ -15,6 +18,16 @@ import '../../foundations/motion/seed_motion.dart';
 import '../../foundations/radius/seed_radius.dart';
 import '../../theme/seed_theme.dart';
 import '../layout/seed_scroll_fog.dart';
+
+const _defaultSnapPoints = [
+  SeedSheetSnapPoint.fraction(.1),
+  SeedSheetSnapPoint.fraction(.5),
+  SeedSheetSnapPoint.fraction(.9),
+];
+
+List<SeedSheetSnapPoint> _snapPointsOrDefault(
+  List<SeedSheetSnapPoint> points,
+) => points.isEmpty ? _defaultSnapPoints : points;
 
 /// Shows a standard SEED Bottom Sheet.
 ///
@@ -31,8 +44,12 @@ import '../layout/seed_scroll_fog.dart';
 /// [snapPoints] enables fractional/pixel snapping, [initialSnapIndex] chooses
 /// the initial stop, [fadeFromIndex] controls scrim fade, and [snapController]
 /// drives indices programmatically; [onSnapChanged] observes index changes.
+/// An empty [snapPoints] list uses the default snapping stops.
 /// [isScrollControlled] defaults true, [handleOnly] limits snap dragging to
 /// the handle, and [skipAnimation] disables the entrance/exit transition.
+/// [onAnimationEnd] reports `true` after the entrance frame is displayed and
+/// `false` after this route's overlay is removed. An interrupted entrance
+/// does not report `true`. The returned Future completes with the pop result.
 Future<T?> showSeedBottomSheet<T>({
   required BuildContext context,
   Widget? child,
@@ -59,7 +76,8 @@ Future<T?> showSeedBottomSheet<T>({
   /// snap transforms still use the full viewport height.
   double snapContentHeightFraction = .9,
 
-  /// Keep the sheet anchored while the keyboard reduces its usable height.
+  /// Constrain the usable height when the keyboard is open. With
+  /// [repositionInputs] enabled, the sheet is anchored above the keyboard.
   bool fixed = false,
 
   /// Allow input focus to move the sheet above the on-screen keyboard.
@@ -68,12 +86,17 @@ Future<T?> showSeedBottomSheet<T>({
   SeedSheetController? snapController,
   ValueChanged<int>? onSnapChanged,
   bool skipAnimation = false,
+  ValueChanged<bool>? onAnimationEnd,
 }) {
   assert(
     (child == null) != (builder == null),
     'Provide exactly one of child or builder.',
   );
   assert(snapContentHeightFraction > 0 && snapContentHeightFraction <= 1);
+  int? resolveFadeIndex() => snapPoints == null
+      ? null
+      : fadeFromIndex ?? _snapPointsOrDefault(snapPoints).length - 1;
+  final initialFadeIndex = resolveFadeIndex();
   final navigator = Navigator.of(context, rootNavigator: useRootNavigator);
   final localizations = MaterialLocalizations.of(context);
   final reduceMotion = skipAnimation || MediaQuery.disableAnimationsOf(context);
@@ -86,11 +109,11 @@ Future<T?> showSeedBottomSheet<T>({
     settings: routeSettings,
     requestFocus: requestFocus,
     anchorPoint: anchorPoint,
+    onAnimationEnd: onAnimationEnd,
     modal: modal,
     modalListenable: modalListenable,
     initialSnapFade:
-        snapPoints == null ||
-            initialSnapIndex >= (fadeFromIndex ?? snapPoints.length - 1)
+        initialFadeIndex == null || initialSnapIndex >= initialFadeIndex
         ? 1
         : 0,
     isDismissible: isDismissible,
@@ -117,8 +140,8 @@ Future<T?> showSeedBottomSheet<T>({
       final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
       return Padding(
         padding: EdgeInsets.only(
-          top: fixed ? keyboardInset : 0,
-          bottom: !fixed && repositionInputs ? keyboardInset : 0,
+          top: fixed && !repositionInputs ? keyboardInset : 0,
+          bottom: repositionInputs ? keyboardInset : 0,
         ),
         child: snapPoints == null
             ? (enableDrag && (dragDismissible ?? true)
@@ -139,7 +162,7 @@ Future<T?> showSeedBottomSheet<T>({
                 controller: snapController,
                 onSnapChanged: onSnapChanged,
                 handleOnly: handleOnly,
-                fadeFromIndex: fadeFromIndex ?? snapPoints.length - 1,
+                fadeFromIndex: resolveFadeIndex(),
                 contentHeightFraction: snapContentHeightFraction,
                 onFadeChanged: route.setSnapFade,
                 dismissible: dragDismissible ?? isDismissible,
@@ -147,7 +170,9 @@ Future<T?> showSeedBottomSheet<T>({
       );
     },
   );
-  return navigator.push(route);
+  final result = navigator.push(route);
+  SeedSheetExitScope.track(context, route);
+  return result;
 }
 
 class _SeedBottomSheetRoute<T> extends ModalBottomSheetRoute<T> {
@@ -158,6 +183,7 @@ class _SeedBottomSheetRoute<T> extends ModalBottomSheetRoute<T> {
     required this.modal,
     required double initialSnapFade,
     this.modalListenable,
+    this.onAnimationEnd,
     required super.builder,
     required super.isScrollControlled,
     super.capturedThemes,
@@ -178,8 +204,43 @@ class _SeedBottomSheetRoute<T> extends ModalBottomSheetRoute<T> {
 
   final bool modal;
   final ValueListenable<bool>? modalListenable;
+  final ValueChanged<bool>? onAnimationEnd;
   bool get _modal => modalListenable?.value ?? modal;
   void _modalChanged() => changedInternalState();
+
+  @override
+  TickerFuture didPush() {
+    final entrance = super.didPush();
+    final notify = onAnimationEnd;
+    if (notify != null) {
+      entrance.whenCompleteOrCancel(() async {
+        if (animation?.isCompleted != true) return;
+        // With zero duration the ticker can finish before the overlay builds.
+        await WidgetsBinding.instance.endOfFrame;
+        if (isActive && animation?.isCompleted == true) notify(true);
+      });
+      completed.then((_) => notify(false));
+    }
+    return entrance;
+  }
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) {
+    final page = super.buildPage(context, animation, secondaryAnimation);
+    final safeTop = MediaQuery.paddingOf(context).top;
+    return LayoutBuilder(
+      builder: (_, constraints) => SeedSheetPositioner(
+        height: constraints.maxHeight,
+        safeTop: safeTop,
+        consumedTop: useSafeArea ? safeTop : 0,
+        child: page,
+      ),
+    );
+  }
 
   @override
   Widget buildModalBarrier() =>
@@ -195,9 +256,14 @@ class _SeedBottomSheetRoute<T> extends ModalBottomSheetRoute<T> {
   void setSnapFade(double value) {
     if (value == _snapFade) return;
     _snapFade = value;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (isActive) changedInternalState();
-    });
+    final binding = WidgetsBinding.instance;
+    if (binding.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      binding.addPostFrameCallback((_) {
+        if (isActive) changedInternalState();
+      });
+    } else if (isActive) {
+      changedInternalState();
+    }
   }
 
   @override
@@ -421,7 +487,7 @@ class _SeedBottomSheetState extends State<SeedBottomSheet> {
                 ),
               ));
 
-    return Align(
+    final surface = Align(
       alignment: Alignment.bottomCenter,
       widthFactor: 1,
       heightFactor: 1,
@@ -430,18 +496,17 @@ class _SeedBottomSheetState extends State<SeedBottomSheet> {
         bottom: false,
         child: LayoutBuilder(
           builder: (context, constraints) {
-            final maxHeight = math.min(
-              constraints.maxHeight,
-              math.min(
-                widget.maxHeight ??
-                    (widget.expand
-                        ? double.infinity
-                        : mediaQuery.size.height * 0.9),
-                mediaQuery.size.height -
-                    mediaQuery.padding.top -
-                    mediaQuery.viewInsets.bottom,
-              ),
-            );
+            final viewport =
+                mediaQuery.size.height - mediaQuery.viewInsets.bottom;
+            final maxHeight = widget.expand || widget.maxHeight != null
+                ? math.min(
+                    constraints.maxHeight,
+                    math.min(
+                      widget.maxHeight ?? double.infinity,
+                      viewport - mediaQuery.padding.top,
+                    ),
+                  )
+                : SeedSheetPositioner.maxHeightOf(context, constraints);
             return ConstrainedBox(
               constraints: BoxConstraints(
                 maxHeight: math.max(0, maxHeight),
@@ -498,7 +563,7 @@ class _SeedBottomSheetState extends State<SeedBottomSheet> {
                                         );
                                     return false;
                                   },
-                                  child: SingleChildScrollView(
+                                  child: SeedSheetDragDismiss.scrollBody(
                                     controller: _scrollController,
                                     primary: false,
                                     padding: widget.contentPadding,
@@ -583,6 +648,12 @@ class _SeedBottomSheetState extends State<SeedBottomSheet> {
           },
         ),
       ),
+    );
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      role: SemanticsRole.dialog,
+      child: surface,
     );
   }
 }
@@ -746,14 +817,19 @@ class _SeedBottomSheetHandle extends StatefulWidget {
 class _SeedBottomSheetHandleState extends State<_SeedBottomSheetHandle> {
   bool _pressed = false;
 
+  void _setPressed(bool pressed) {
+    if (!mounted || pressed == _pressed) return;
+    setState(() => _pressed = pressed);
+  }
+
   @override
   Widget build(BuildContext context) {
     final dark = context.seedIsDark;
     return Listener(
       behavior: HitTestBehavior.opaque,
-      onPointerDown: (_) => setState(() => _pressed = true),
-      onPointerUp: (_) => setState(() => _pressed = false),
-      onPointerCancel: (_) => setState(() => _pressed = false),
+      onPointerDown: (_) => _setPressed(true),
+      onPointerUp: (_) => _setPressed(false),
+      onPointerCancel: (_) => _setPressed(false),
       child: SizedBox(
         width: 44,
         height: 44,
@@ -809,11 +885,13 @@ class _SeedBottomSheetCloseButton extends StatelessWidget {
           Navigator.of(context).pop();
         }
       },
-      builder: (context, pressed) => SizedBox.square(
+      builder: (context, highlighted) => SizedBox.square(
         dimension: 44,
         child: Center(
           child: AnimatedScale(
-            scale: pressed && !MediaQuery.disableAnimationsOf(context)
+            scale:
+                SeedInteractionState.maybeOf(context)!.pressed &&
+                    !MediaQuery.disableAnimationsOf(context)
                 ? 26 / 28
                 : 1,
             duration: SeedDuration.pressedScale,
@@ -822,7 +900,7 @@ class _SeedBottomSheetCloseButton extends StatelessWidget {
               width: 28,
               height: 28,
               decoration: BoxDecoration(
-                color: pressed
+                color: highlighted
                     ? colors.bg.neutralWeakPressed
                     : colors.bg.neutralWeak,
                 shape: BoxShape.circle,
@@ -905,11 +983,7 @@ class SeedSnappingBottomSheet extends StatefulWidget {
   const SeedSnappingBottomSheet({
     super.key,
     required this.sheet,
-    this.snapPoints = const [
-      SeedSheetSnapPoint.fraction(0.1),
-      SeedSheetSnapPoint.fraction(0.5),
-      SeedSheetSnapPoint.fraction(0.9),
-    ],
+    this.snapPoints = _defaultSnapPoints,
     this.initialSnapIndex = 0,
     this.controller,
     this.onSnapChanged,
@@ -923,7 +997,8 @@ class SeedSnappingBottomSheet extends StatefulWidget {
   /// Composed sheet surface to resize.
   final SeedBottomSheet sheet;
 
-  /// Nonempty ordered snap stops (fractions or positive pixel heights).
+  /// Ordered snap stops (fractions or positive pixel heights).
+  /// An empty list uses the default 10%, 50%, and 90% stops.
   final List<SeedSheetSnapPoint> snapPoints;
 
   /// Initially selected stop, index zero by default.
@@ -933,6 +1008,7 @@ class SeedSnappingBottomSheet extends StatefulWidget {
   final SeedSheetController? controller;
 
   /// Notified when the resolved snap stop changes.
+  /// A controller replacement that changes the index reports after layout.
   final ValueChanged<int>? onSnapChanged;
 
   /// Whether only the handle can resize the sheet.
@@ -949,7 +1025,7 @@ class SeedSnappingBottomSheet extends StatefulWidget {
   /// (fraction - .1) of the viewport.
   final double contentHeightFraction;
 
-  /// Receives a fade fraction from 0 to 1 as the sheet moves across stops.
+  /// Receives the initial fade fraction from 0 to 1 and subsequent changes.
   final ValueChanged<double>? onFadeChanged;
   @override
   State<SeedSnappingBottomSheet> createState() =>
@@ -963,17 +1039,19 @@ class _SeedSnappingBottomSheetState extends State<SeedSnappingBottomSheet> {
   double? _fraction;
   List<double> _points = [];
   List<double> _sortedPoints = [];
-  double _belowMin = 0;
+  PointerDownEvent? _press;
+  VelocityTracker? _velocity;
+  double _travelToMin = 0;
+  double _scrollBefore = 0;
+  bool _bodyDragging = false;
   bool _draggingHandle = false;
   bool _syncingController = false;
+  int? _indexBeforeControllerReplacement;
+  bool _fadeReportScheduled = false;
+  double? _lastReportedFade;
   int? _snappingTo;
   int _snapGeneration = 0;
   void _dismissDrag() {
-    _belowMin = 0;
-    if (!widget.dismissible) {
-      _snap(_points.indexOf(_sortedPoints.first));
-      return;
-    }
     final scope = SeedOverlayScope.maybeOf(context);
     if (scope != null) {
       scope.close(SeedOverlayDismissReason.drag);
@@ -985,7 +1063,6 @@ class _SeedSnappingBottomSheetState extends State<SeedSnappingBottomSheet> {
   @override
   void initState() {
     super.initState();
-    assert(widget.snapPoints.isNotEmpty);
     assert(
       widget.contentHeightFraction > 0 && widget.contentHeightFraction <= 1,
     );
@@ -993,7 +1070,11 @@ class _SeedSnappingBottomSheetState extends State<SeedSnappingBottomSheet> {
   }
 
   void _controllerChanged() {
-    if (mounted && !_syncingController) _snap(widget.controller!.index);
+    if (mounted &&
+        !_syncingController &&
+        _indexBeforeControllerReplacement == null) {
+      _snap(widget.controller!.index);
+    }
   }
 
   void _synchronizeController() {
@@ -1005,8 +1086,8 @@ class _SeedSnappingBottomSheetState extends State<SeedSnappingBottomSheet> {
     }
   }
 
-  void _setIndex(int index) {
-    final changed = _index != index;
+  void _setIndex(int index, {int? previousIndex}) {
+    final changed = (previousIndex ?? _index) != index;
     _index = index;
     _synchronizeController();
     if (changed) widget.onSnapChanged?.call(index);
@@ -1026,7 +1107,7 @@ class _SeedSnappingBottomSheetState extends State<SeedSnappingBottomSheet> {
     _snappingTo = null;
   }
 
-  void _snap(int index) async {
+  void _snap(int index, {int? previousIndex}) async {
     if (_points.isEmpty) return;
     final target = index.clamp(0, _points.length - 1);
     final generation = ++_snapGeneration;
@@ -1035,7 +1116,7 @@ class _SeedSnappingBottomSheetState extends State<SeedSnappingBottomSheet> {
       _draggingHandle = false;
       _fraction = _points[target];
     });
-    _setIndex(target);
+    _setIndex(target, previousIndex: previousIndex);
     _reportFade();
     if (!widget.handleOnly && _drag.isAttached) {
       await _drag.animateTo(
@@ -1054,21 +1135,104 @@ class _SeedSnappingBottomSheetState extends State<SeedSnappingBottomSheet> {
 
   void _reportFade() {
     final index = widget.fadeFromIndex;
-    if (index == null || _points.isEmpty || _fraction == null) return;
+    final onFadeChanged = widget.onFadeChanged;
+    if (index == null || onFadeChanged == null) {
+      _lastReportedFade = null;
+      return;
+    }
+    if (_points.isEmpty || _fraction == null) return;
     final target = _points[index.clamp(0, _points.length - 1)];
     final fraction = target <= _sortedPoints.first
         ? 1.0
         : ((_fraction! - _sortedPoints.first) / (target - _sortedPoints.first))
               .clamp(0.0, 1.0);
-    widget.onFadeChanged?.call(fraction);
+    if (fraction == _lastReportedFade) return;
+    final binding = WidgetsBinding.instance;
+    if (binding.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      if (_fadeReportScheduled) return;
+      _fadeReportScheduled = true;
+      binding.addPostFrameCallback((_) {
+        _fadeReportScheduled = false;
+        if (mounted) _reportFade();
+      });
+      return;
+    }
+    _lastReportedFade = fraction;
+    onFadeChanged(fraction);
+  }
+
+  // Listen on the surface without competing with its scrollable for the drag.
+  // Only a vertical drag won by the handle, body, or uncovered surface may
+  // dismiss; scrolling back to the top and shrinking to min consume travel first.
+  Widget _observeDrag(Widget child, double available) {
+    double extent() => _drag.isAttached ? _drag.size : _fraction!;
+    return Listener(
+      onPointerDown: (event) {
+        if (_press != null) return;
+        if (!widget.handleOnly) _interruptSnap();
+        _press = event;
+        _velocity = VelocityTracker.withKind(event.kind)
+          ..addPosition(event.timeStamp, event.position);
+        _travelToMin = (extent() - _sortedPoints.first) * available;
+        _bodyDragging = false;
+        _scrollBefore = 0;
+      },
+      onPointerMove: (event) {
+        if (event.pointer == _press?.pointer) {
+          _velocity?.addPosition(event.timeStamp, event.position);
+        }
+      },
+      onPointerUp: (event) {
+        final press = _press;
+        if (press == null || event.pointer != press.pointer) return;
+        final distance = event.position.dy - press.position.dy;
+        final dismiss =
+            widget.dismissible &&
+            (_draggingHandle || _bodyDragging) &&
+            extent() <= _sortedPoints.first + .000001 &&
+            shouldDismissSeedSheetDrag(
+              distance:
+                  distance -
+                  _travelToMin -
+                  (_draggingHandle ? 0 : _scrollBefore),
+              height: _sortedPoints.first * available,
+              gestureDistance: distance,
+              elapsed: event.timeStamp - press.timeStamp,
+              releaseVelocity: _velocity!.getVelocity().pixelsPerSecond.dy,
+            );
+        _press = null;
+        _velocity = null;
+        if (_draggingHandle) _finishDrag();
+        if (dismiss && mounted) _dismissDrag();
+      },
+      onPointerCancel: (event) {
+        if (event.pointer != _press?.pointer) return;
+        _press = null;
+        _velocity = null;
+        if (_draggingHandle) _finishDrag();
+      },
+      child: widget.handleOnly
+          ? child
+          : NotificationListener<ScrollStartNotification>(
+              onNotification: (event) {
+                if (event.depth == 0 &&
+                    event.metrics.axis == Axis.vertical &&
+                    event.dragDetails != null) {
+                  _bodyDragging = true;
+                  _scrollBefore = event.metrics.extentBefore;
+                }
+                return false;
+              },
+              child: GestureDetector(
+                excludeFromSemantics: true,
+                onVerticalDragStart: (_) => _bodyDragging = true,
+                child: child,
+              ),
+            ),
+    );
   }
 
   void _finishDrag() {
-    if (_belowMin > 48) {
-      _dismissDrag();
-      return;
-    }
-    _belowMin = 0;
     if (_fraction == null) return;
     var nearest = 0;
     for (var i = 1; i < _points.length; i++) {
@@ -1083,10 +1247,22 @@ class _SeedSnappingBottomSheetState extends State<SeedSnappingBottomSheet> {
   @override
   void didUpdateWidget(SeedSnappingBottomSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
+    final controller = widget.controller;
+    if (!identical(oldWidget.controller, controller)) {
       oldWidget.controller?.removeListener(_controllerChanged);
-      widget.controller?.addListener(_controllerChanged);
-      if (widget.controller != null) _controllerChanged();
+      _indexBeforeControllerReplacement = controller == null ? null : _index;
+      if (controller != null) {
+        controller.addListener(_controllerChanged);
+        // Resolve against the updated stops and let consumers update their
+        // own state once this frame's build and layout have finished.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && identical(widget.controller, controller)) {
+            final previousIndex = _indexBeforeControllerReplacement;
+            _indexBeforeControllerReplacement = null;
+            _snap(controller.index, previousIndex: previousIndex);
+          }
+        });
+      }
     }
   }
 
@@ -1106,14 +1282,13 @@ class _SeedSnappingBottomSheetState extends State<SeedSnappingBottomSheet> {
           : MediaQuery.sizeOf(context).height;
       // Public indices follow the caller's order. Only the physical snap sizes
       // passed to DraggableScrollableSheet must be sorted and unique.
-      final points = widget.snapPoints
+      final cap = widget.contentHeightFraction;
+      final floor = math.min(.01, cap);
+      final points = _snapPointsOrDefault(widget.snapPoints)
           .map(
-            (point) =>
-                (point.resolve(available) - (1 - widget.contentHeightFraction))
-                    .clamp(.01, widget.contentHeightFraction),
+            (point) => (point.resolve(available) - (1 - cap)).clamp(floor, cap),
           )
           .toList();
-      final sortedPoints = points.toSet().toList()..sort();
       // DraggableScrollableSheet treats a new snapSizes list as a configuration
       // change and starts a ballistic snap. Keep it stable during our own snaps.
       if (!listEquals(_points, points)) {
@@ -1125,35 +1300,48 @@ class _SeedSnappingBottomSheetState extends State<SeedSnappingBottomSheet> {
             _fraction != null &&
             (_fraction! - previousSnap).abs() < .001;
         _points = points;
+        final sortedPoints = points.toSet().toList()..sort();
+        if (!listEquals(_sortedPoints, sortedPoints)) {
+          _sortedPoints = sortedPoints;
+        }
         // React resolves pixel points against the current viewport on resize.
         // A settled sheet must follow its logical snap index, not retain the
         // fractional extent calculated for the previous viewport height.
         if (!_draggingHandle && (wasAtSnap || _snappingTo != null)) {
+          _interruptSnap();
           final next = _points[_index.clamp(0, _points.length - 1)];
           _fraction = next;
           if (!widget.handleOnly && _drag.isAttached) {
+            final generation = _snapGeneration;
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && _drag.isAttached && !_draggingHandle) {
+              if (mounted &&
+                  generation == _snapGeneration &&
+                  _drag.isAttached &&
+                  !_draggingHandle) {
                 _drag.jumpTo(next);
               }
             });
           }
+        } else if (_fraction case final fraction?) {
+          _fraction = fraction.clamp(_sortedPoints.first, _sortedPoints.last);
         }
-      }
-      if (!listEquals(_sortedPoints, sortedPoints)) {
-        _sortedPoints = sortedPoints;
       }
       _index = _index.clamp(0, _points.length - 1);
       _fraction ??= _points[_index];
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _synchronizeController();
-          _reportFade();
-        }
-      });
+      final controller = widget.controller;
+      if (controller != null &&
+          _indexBeforeControllerReplacement == null &&
+          controller.index != _index) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && identical(widget.controller, controller)) {
+            _synchronizeController();
+          }
+        });
+      }
+      _reportFade();
       Widget sheet(ScrollController controller) {
         final source = widget.sheet;
-        return SeedBottomSheet(
+        final surface = SeedBottomSheet(
           key: source.key,
           title: source.title,
           maxHeight: source.maxHeight,
@@ -1176,11 +1364,6 @@ class _SeedSnappingBottomSheetState extends State<SeedSnappingBottomSheet> {
             final current = !widget.handleOnly && _drag.isAttached
                 ? _drag.size
                 : _fraction!;
-            if (current <= _sortedPoints.first + .001 && delta > 0) {
-              _belowMin += delta;
-            } else {
-              _belowMin = 0;
-            }
             _draggingHandle = true;
             final next = (current - delta / available).clamp(
               _sortedPoints.first,
@@ -1196,7 +1379,7 @@ class _SeedSnappingBottomSheetState extends State<SeedSnappingBottomSheet> {
           },
           onHandleDragEnd: () {
             source.onHandleDragEnd?.call();
-            if (mounted) _finishDrag();
+            if (mounted && _press == null && _draggingHandle) _finishDrag();
           },
           onHandleTap: () {
             source.onHandleTap?.call();
@@ -1213,6 +1396,7 @@ class _SeedSnappingBottomSheetState extends State<SeedSnappingBottomSheet> {
             }
           },
         );
+        return _observeDrag(surface, available);
       }
 
       if (widget.handleOnly) {
@@ -1239,19 +1423,16 @@ class _SeedSnappingBottomSheetState extends State<SeedSnappingBottomSheet> {
             _settled();
             return false;
           },
-          child: Listener(
-            onPointerDown: (_) => _interruptSnap(),
-            child: DraggableScrollableSheet(
-              controller: _drag,
-              initialChildSize: _points[_index],
-              minChildSize: _sortedPoints.first,
-              maxChildSize: _sortedPoints.last,
-              snap: true,
-              snapSizes: _sortedPoints,
-              shouldCloseOnMinExtent: false,
-              expand: false,
-              builder: (context, controller) => sheet(controller),
-            ),
+          child: DraggableScrollableSheet(
+            controller: _drag,
+            initialChildSize: _points[_index],
+            minChildSize: _sortedPoints.first,
+            maxChildSize: _sortedPoints.last,
+            snap: true,
+            snapSizes: _sortedPoints,
+            shouldCloseOnMinExtent: false,
+            expand: false,
+            builder: (context, controller) => sheet(controller),
           ),
         ),
       );
