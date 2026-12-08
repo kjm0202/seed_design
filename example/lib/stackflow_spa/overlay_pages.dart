@@ -203,6 +203,14 @@ Widget _demoScroll(
   EdgeInsetsGeometry padding = const EdgeInsets.fromLTRB(20, 24, 20, 240),
 }) => ListView(padding: padding, children: children);
 
+Widget _launchContent(Widget child) => Align(
+  alignment: Alignment.topCenter,
+  child: ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 600),
+    child: child,
+  ),
+);
+
 void _notify(BuildContext context, String message) {
   if (context.mounted) {
     SeedSnackbarProvider.of(context).show(
@@ -495,6 +503,7 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
 
   Future<void> _openNameSheet() async {
     final nameController = TextEditingController();
+    ModalRoute<dynamic>? sheetRoute;
     // React drives this sheet with the activity's controlled isActive state.
     // When opened as the root URL, Stackflow pop() has no predecessor and
     // cannot dismiss the sheet on Escape, outside, drag, or submit.
@@ -506,8 +515,9 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
         context: context,
         isDismissible: canPopActivity,
         enableDrag: canPopActivity,
-        child: Builder(
-          builder: (sheetContext) => SeedOverlayScope(
+        builder: (sheetContext) {
+          sheetRoute = ModalRoute.of(sheetContext);
+          return SeedOverlayScope(
             side: SeedOverlaySide.bottom,
             close: (_) {
               if (canPopActivity &&
@@ -532,10 +542,12 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
                 }),
               ),
             ),
-          ),
-        ),
+          );
+        },
       );
     } finally {
+      // The show result resolves at pop. The editor still rebuilds during exit.
+      await sheetRoute?.completed;
       nameController.dispose();
     }
   }
@@ -550,6 +562,7 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
     String? selected;
     final controller = SeedSheetController();
     final messageFocus = FocusNode();
+    ModalRoute<dynamic>? sheetRoute;
     try {
       await showSeedBottomSheet<void>(
         context: context,
@@ -561,132 +574,140 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
         // React's viewport snap offsets are applied to a 90vh-capped surface.
         snapContentHeightFraction: .9,
         snapController: controller,
-        child: SeedBottomSheet(
-          title: '같이해요 공유',
-          showHandle: true,
-          expand: true,
-          content: StatefulBuilder(
-            builder: (sheetContext, refresh) {
-              void selectRoom(String name) {
-                refresh(() => selected = name);
-                controller.snapTo(1);
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (sheetContext.mounted) {
-                    messageFocus.requestFocus();
-                  }
-                });
-              }
+        builder: (routeContext) {
+          sheetRoute = ModalRoute.of(routeContext);
+          return SeedBottomSheet(
+            title: '같이해요 공유',
+            showHandle: true,
+            expand: true,
+            content: StatefulBuilder(
+              builder: (sheetContext, refresh) {
+                void selectRoom(String name) {
+                  refresh(() => selected = name);
+                  controller.snapTo(1);
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (sheetContext.mounted) {
+                      messageFocus.requestFocus();
+                    }
+                  });
+                }
 
-              return _column([
-                // React HStack gap=x3 with four flexGrow, flexShrink=0
-                // buttons. Intrinsic horizontal scrolling packed each room
-                // to the left and distorted room centers at 320/390px.
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (var index = 0; index < rooms.length; index++) ...[
-                      if (index > 0) const SizedBox(width: 12),
-                      Expanded(
-                        child: Builder(
-                          builder: (context) {
-                            final room = rooms[index];
-                            return Semantics(
-                              // Flutter Web maps `toggled` to role=switch even with
-                              // button=true. Keep React's button role and expose
-                              // current-room selection via its supported state.
-                              // Flutter Web currently lacks aria-pressed for buttons.
-                              button: true,
-                              selected: selected == room.$1,
-                              label: '${room.$1}, ${room.$2}',
-                              onTap: () => selectRoom(room.$1),
-                              child: ExcludeSemantics(
-                                child: InkWell(
-                                  onTap: () => selectRoom(room.$1),
-                                  child: Column(
-                                    children: [
-                                      SizedBox.square(
-                                        dimension: 64,
-                                        child: Center(
-                                          child: CircleAvatar(
-                                            radius: 28,
-                                            backgroundColor: switch ((
-                                              room.$1 == '잠실엘스',
-                                              context.seedColor.isDark,
-                                            )) {
-                                              (true, false) =>
-                                                SeedPalette.blue100Light,
-                                              (true, true) =>
-                                                SeedPalette.blue100Dark,
-                                              (false, false) =>
-                                                SeedPalette.purple100Light,
-                                              (false, true) =>
-                                                SeedPalette.purple100Dark,
-                                            },
-                                            child: Text(
-                                              room.$3,
-                                              style: context
-                                                  .seedTypography
-                                                  .t5Bold
-                                                  .copyWith(
-                                                    color: context
-                                                        .seedColor
-                                                        .fg
-                                                        .neutral,
-                                                  ),
+                return _column([
+                  // React HStack gap=x3 with four flexGrow, flexShrink=0
+                  // buttons. Intrinsic horizontal scrolling packed each room
+                  // to the left and distorted room centers at 320/390px.
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (var index = 0; index < rooms.length; index++) ...[
+                        if (index > 0) const SizedBox(width: 12),
+                        Expanded(
+                          child: Builder(
+                            builder: (context) {
+                              final room = rooms[index];
+                              return Semantics(
+                                // Flutter Web maps `toggled` to role=switch even with
+                                // button=true. Keep React's button role and expose
+                                // current-room selection via its supported state.
+                                // Flutter Web currently lacks aria-pressed for buttons.
+                                button: true,
+                                selected: selected == room.$1,
+                                label: '${room.$1}, ${room.$2}',
+                                onTap: () => selectRoom(room.$1),
+                                child: ExcludeSemantics(
+                                  child: InkWell(
+                                    onTap: () => selectRoom(room.$1),
+                                    child: Column(
+                                      children: [
+                                        SizedBox.square(
+                                          dimension: 64,
+                                          child: Center(
+                                            child: CircleAvatar(
+                                              radius: 28,
+                                              backgroundColor: switch ((
+                                                room.$1 == '잠실엘스',
+                                                context.seedColor.isDark,
+                                              )) {
+                                                (true, false) =>
+                                                  SeedPalette.blue100Light,
+                                                (true, true) =>
+                                                  SeedPalette.blue100Dark,
+                                                (false, false) =>
+                                                  SeedPalette.purple100Light,
+                                                (false, true) =>
+                                                  SeedPalette.purple100Dark,
+                                              },
+                                              child: Text(
+                                                room.$3,
+                                                style: context
+                                                    .seedTypography
+                                                    .t5Bold
+                                                    .copyWith(
+                                                      color: context
+                                                          .seedColor
+                                                          .fg
+                                                          .neutral,
+                                                    ),
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                      const SizedBox(height: 8),
-                                      Text(
-                                        room.$1,
-                                        textAlign: TextAlign.center,
-                                        style: context.seedTypography.t2Medium
-                                            .copyWith(
-                                              color:
-                                                  context.seedColor.fg.neutral,
-                                            ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        room.$2,
-                                        textAlign: TextAlign.center,
-                                        style: context.seedTypography.t2Regular
-                                            .copyWith(
-                                              color: context
-                                                  .seedColor
-                                                  .fg
-                                                  .neutralMuted,
-                                            ),
-                                      ),
-                                      // Selection is conveyed through the input panel, as in React.
-                                    ],
+                                        const SizedBox(height: 8),
+                                        Text(
+                                          room.$1,
+                                          textAlign: TextAlign.center,
+                                          style: context.seedTypography.t2Medium
+                                              .copyWith(
+                                                color: context
+                                                    .seedColor
+                                                    .fg
+                                                    .neutral,
+                                              ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          room.$2,
+                                          textAlign: TextAlign.center,
+                                          style: context
+                                              .seedTypography
+                                              .t2Regular
+                                              .copyWith(
+                                                color: context
+                                                    .seedColor
+                                                    .fg
+                                                    .neutralMuted,
+                                              ),
+                                        ),
+                                        // Selection is conveyed through the input panel, as in React.
+                                      ],
+                                    ),
                                   ),
                                 ),
-                              ),
-                            );
-                          },
+                              );
+                            },
+                          ),
                         ),
-                      ),
+                      ],
                     ],
-                  ],
-                ),
-                if (selected != null)
-                  SeedTextField(
-                    focusNode: messageFocus,
-                    label: '$selected에 보낼 메시지',
-                    placeholder: '메시지를 입력해 주세요. (선택)',
                   ),
-              ], gap: 24);
-            },
-          ),
-          footer: const Text(
-            '채팅방을 선택하면 더 큰 snap point로 확장됩니다.',
-            textAlign: TextAlign.center,
-          ),
-        ),
+                  if (selected != null)
+                    SeedTextField(
+                      focusNode: messageFocus,
+                      label: '$selected에 보낼 메시지',
+                      placeholder: '메시지를 입력해 주세요. (선택)',
+                    ),
+                ], gap: 24);
+              },
+            ),
+            footer: const Text(
+              '채팅방을 선택하면 더 큰 snap point로 확장됩니다.',
+              textAlign: TextAlign.center,
+            ),
+          );
+        },
       );
     } finally {
+      await sheetRoute?.completed;
       controller.dispose();
       messageFocus.dispose();
     }
@@ -1261,7 +1282,6 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
           builder: (ctx, refresh) => SeedBottomSheet(
             title: 'BottomSheet Modal Prop 테스트',
             description: '이 화면은 BottomSheet의 modal prop을 동적으로 변경할 때 애니메이션이 재실행되지 않는지 테스트하기 위한 화면입니다.',
-            headerAlign: SeedBottomSheetHeaderAlign.center,
             showHandle: true,
             showCloseButton: false,
             content: _column([
@@ -1373,7 +1393,6 @@ class _SheetDialogStepPage extends StatefulWidget {
 class _SheetDialogStepPageState extends State<_SheetDialogStepPage> {
   bool _sheetShowing = false;
   bool _alertShowing = false;
-  bool _alertDismissedLocally = false;
   Route<dynamic>? _sheetRoute;
   Route<dynamic>? _alertRoute;
   BuildContext? _sheetContext;
@@ -1381,6 +1400,34 @@ class _SheetDialogStepPageState extends State<_SheetDialogStepPage> {
   void _dismissRoute(Route<dynamic>? route) {
     if (route != null && route.isActive) {
       Navigator.of(context, rootNavigator: true).removeRoute(route);
+    }
+  }
+
+  void _closeLocally(
+    SpaHistoryDelegate history,
+    String key,
+    Route<dynamic>? route,
+  ) {
+    history.setStepClosedLocally(key, true);
+    if (route?.isCurrent == true) route!.navigator!.pop();
+  }
+
+  void _onModalDismissed(SpaHistoryDelegate history, String key) {
+    if (mounted &&
+        history.isActiveActivity(context) &&
+        history.isStepOpen(key) &&
+        !history.wasStepClosedLocally(key)) {
+      history.setStepClosedLocally(key, true);
+      history.popStep(key);
+    }
+  }
+
+  void _requestOpen(SpaHistoryDelegate history, String key) {
+    if (history.isStepOpen(key)) {
+      history.setStepClosedLocally(key, false);
+      _reconcile(history);
+    } else {
+      history.pushStep(key);
     }
   }
 
@@ -1400,7 +1447,10 @@ class _SheetDialogStepPageState extends State<_SheetDialogStepPage> {
               title: '제목',
               description:
                   'AlertDialog Backdrop 또는 Content 빈 영역을 클릭해 동작을 관찰해보세요.',
-              footer: _button('닫기', () => history.popStep('alert-dialog')),
+              footer: _button(
+                '닫기',
+                () => _closeLocally(history, 'alert-dialog', _alertRoute),
+              ),
             );
           },
         ),
@@ -1408,14 +1458,7 @@ class _SheetDialogStepPageState extends State<_SheetDialogStepPage> {
     } finally {
       _alertShowing = false;
       _alertRoute = null;
-      if (mounted && history.isStepOpen('alert-dialog')) {
-        // Dismissed by the barrier/Escape rather than the Step close action.
-        // Browser popstate arrives asynchronously. Keep the dismissed child
-        // closed while its old query is still present, as React's local
-        // useStepOverlay open state does, rather than reopening it mid-pop.
-        _alertDismissedLocally = true;
-        history.popStep('alert-dialog');
-      }
+      _onModalDismissed(history, 'alert-dialog');
     }
   }
 
@@ -1440,11 +1483,11 @@ class _SheetDialogStepPageState extends State<_SheetDialogStepPage> {
               description: '이 BottomSheet 위에 AlertDialog를 얹어볼 수 있어요.',
               content: _button(
                 'Open AlertDialog',
-                () => history.pushStep('alert-dialog'),
+                () => _requestOpen(history, 'alert-dialog'),
               ),
               footer: _button(
                 '닫기',
-                () => history.popStep('bottom-sheet'),
+                () => _closeLocally(history, 'bottom-sheet', _sheetRoute),
                 variant: SeedButtonVariant.neutralWeak,
               ),
             );
@@ -1455,25 +1498,24 @@ class _SheetDialogStepPageState extends State<_SheetDialogStepPage> {
       _sheetShowing = false;
       _sheetRoute = null;
       _sheetContext = null;
-      if (mounted && history.isStepOpen('bottom-sheet')) {
-        history.popStep('bottom-sheet');
-      }
+      _onModalDismissed(history, 'bottom-sheet');
     }
   }
 
   void _reconcile(SpaHistoryDelegate history) {
-    if (!mounted) return;
+    if (!mounted || !history.isActiveActivity(context)) return;
     final sheetOpen = history.isStepOpen('bottom-sheet');
     final alertOpen = history.isStepOpen('alert-dialog');
-    if (!alertOpen) _alertDismissedLocally = false;
-    if (!sheetOpen) {
+    if (!sheetOpen) history.setStepClosedLocally('bottom-sheet', false);
+    if (!alertOpen) history.setStepClosedLocally('alert-dialog', false);
+    if (!sheetOpen || history.wasStepClosedLocally('bottom-sheet')) {
       _dismissRoute(_alertRoute);
       _dismissRoute(_sheetRoute);
     } else {
       if (!_sheetShowing) _openSheet(history);
       if (alertOpen &&
           !_alertShowing &&
-          !_alertDismissedLocally &&
+          !history.wasStepClosedLocally('alert-dialog') &&
           _sheetRoute != null) {
         _openAlert(history);
       } else if (!alertOpen) {
@@ -1489,17 +1531,23 @@ class _SheetDialogStepPageState extends State<_SheetDialogStepPage> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: SeedCallout(
-            title: 'Step 패턴',
-            description:
-                ('useStepOverlay로 BottomSheet step과 AlertDialog step을 한 Activity 안에서 동시에 사용합니다. '
-                'BottomSheet 위에 AlertDialog를 얹은 상태에서 AlertDialog의 Backdrop이나 Content 빈 영역을 클릭해 동작을 관찰해보세요.'),
-          ),
+        _launchContent(
+          _column([
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: SeedCallout(
+                title: 'Step 패턴',
+                description:
+                    'useStepOverlay로 BottomSheet step과 AlertDialog step을 한 Activity 안에서 동시에 사용합니다. '
+                    'BottomSheet 위에 AlertDialog를 얹은 상태에서 AlertDialog의 Backdrop이나 Content 빈 영역을 클릭해 동작을 관찰해보세요.',
+              ),
+            ),
+            _button(
+              'Open BottomSheet',
+              () => _requestOpen(history, 'bottom-sheet'),
+            ),
+          ], gap: 16),
         ),
-        const SizedBox(height: 16),
-        _button('Open BottomSheet', () => history.pushStep('bottom-sheet')),
       ],
     );
   }
@@ -1521,12 +1569,7 @@ class _StepHistoryPage extends StatefulWidget {
 
 class _StepHistoryPageState extends State<_StepHistoryPage> {
   bool _showing = false;
-  // The React AlertDialog Step footer calls setOpen(false) directly, so the
-  // modal closes while its `alert-dialog=open` URL parameter is retained.
-  bool _alertClosedLocally = false;
-  // Menu Sheet actions call React's setOpen(false) directly, preserving the
-  // query Step until a separate user-originated onOpenChange(false) occurs.
-  bool _menuClosedLocally = false;
+  bool _closedLocally = false;
   Route<dynamic>? _modalRoute;
   Map<String, String>? _pendingDetail;
 
@@ -1547,37 +1590,19 @@ class _StepHistoryPageState extends State<_StepHistoryPage> {
   }
 
   void _close() {
-    if (widget.kind == _StepKind.alert) {
-      _alertClosedLocally = true;
-      final route = _modalRoute;
-      if (route != null && route.isActive) {
-        Navigator.of(context, rootNavigator: true).removeRoute(route);
-      }
-      return;
-    }
-    SpaHistoryDelegate.of(context).popStep(_stepKey);
-  }
-
-  void _closeMenuLocally() {
-    _menuClosedLocally = true;
+    // The controlled React actions call setOpen(false), retaining the Step.
+    _closedLocally = true;
     SpaHistoryDelegate.of(context).setStepClosedLocally(_stepKey, true);
     final route = _modalRoute;
-    if (route != null && route.isActive) {
-      Navigator.of(context, rootNavigator: true).removeRoute(route);
-    }
+    if (route?.isCurrent == true) route!.navigator!.pop();
   }
 
   void _openStep(SpaHistoryDelegate history) {
-    if ((widget.kind == _StepKind.alert && _alertClosedLocally ||
-            widget.kind == _StepKind.menu && _menuClosedLocally) &&
-        history.isStepOpen(_stepKey)) {
+    if (_closedLocally && history.isStepOpen(_stepKey)) {
       // React's controlled trigger calls setOpen(true) without pushing a new
-      // Step if the old URL still contains `alert-dialog=open`.
-      _alertClosedLocally = false;
-      _menuClosedLocally = false;
-      if (widget.kind == _StepKind.menu) {
-        history.setStepClosedLocally(_stepKey, false);
-      }
+      // Step if the old URL still contains the open query.
+      _closedLocally = false;
+      history.setStepClosedLocally(_stepKey, false);
       if (!_showing) _openModal(history);
       return;
     }
@@ -1586,11 +1611,7 @@ class _StepHistoryPageState extends State<_StepHistoryPage> {
 
   void _pushDetail(String title, String body) {
     _pendingDetail = {'title': title, 'body': body};
-    if (widget.kind == _StepKind.menu) {
-      _closeMenuLocally();
-    } else {
-      _close();
-    }
+    _close();
   }
 
   Future<void> _openModal(SpaHistoryDelegate history) async {
@@ -1703,7 +1724,7 @@ class _StepHistoryPageState extends State<_StepHistoryPage> {
                             isDestructive: action == 'delete',
                             onTap: () {
                               _notify(context, '선택한 액션: $action');
-                              _closeMenuLocally();
+                              _close();
                             },
                           ),
                       ],
@@ -1728,12 +1749,13 @@ class _StepHistoryPageState extends State<_StepHistoryPage> {
     } finally {
       _showing = false;
       _modalRoute = null;
-      if (mounted) {
+      if (mounted && history.isActiveActivity(context)) {
         // Escape, drag or outside tap closes the unnamed modal first. Mirror
         // React onOpenChange(false) once that exact route has gone away.
-        if (history.isStepOpen(_stepKey) &&
-            !_alertClosedLocally &&
-            !_menuClosedLocally) {
+        if (history.isStepOpen(_stepKey) && !_closedLocally) {
+          // Keep the modal closed while the browser delivers popstate.
+          _closedLocally = true;
+          history.setStepClosedLocally(_stepKey, true);
           history.popStep(_stepKey);
         }
         final pending = _pendingDetail;
@@ -1746,22 +1768,14 @@ class _StepHistoryPageState extends State<_StepHistoryPage> {
   }
 
   void _reconcile(SpaHistoryDelegate history) {
-    if (!mounted) return;
+    if (!mounted || !history.isActiveActivity(context)) return;
     final shouldOpen = history.isStepOpen(_stepKey);
-    if (widget.kind == _StepKind.menu) {
-      _menuClosedLocally = history.wasStepClosedLocally(_stepKey);
-    }
+    _closedLocally = history.wasStepClosedLocally(_stepKey);
     if (!shouldOpen) {
-      _alertClosedLocally = false;
-      _menuClosedLocally = false;
-      if (widget.kind == _StepKind.menu) {
-        history.setStepClosedLocally(_stepKey, false);
-      }
+      _closedLocally = false;
+      history.setStepClosedLocally(_stepKey, false);
     }
-    if (shouldOpen &&
-        !_showing &&
-        !_alertClosedLocally &&
-        !_menuClosedLocally) {
+    if (shouldOpen && !_showing && !_closedLocally) {
       _openModal(history);
     } else if (!shouldOpen && _showing) {
       final route = _modalRoute;
@@ -1778,7 +1792,9 @@ class _StepHistoryPageState extends State<_StepHistoryPage> {
     // Registers the _SpaStepScope dependency for browser Back/Forward updates.
     final history = SpaHistoryDelegate.of(context);
     WidgetsBinding.instance.addPostFrameCallback((_) => _reconcile(history));
-    return _demoScroll([_button(_launchLabel, () => _openStep(history))]);
+    return _demoScroll([
+      _launchContent(_button(_launchLabel, () => _openStep(history))),
+    ]);
   }
 }
 
@@ -1800,17 +1816,19 @@ class _ActivityLaunchPage extends StatelessWidget {
     padding: const EdgeInsets.all(20),
     // React Activity{AlertDialog,BottomSheet,SidePanel}Activity uses a
     // top-aligned VStack with two actions; the AppBar owns the Home action.
-    child: _column([
-      _button(
-        '$overlayActivity${overlayActivity == 'ActivityAlertDialog' ? '를' : '을'} Push',
-        () => navigate(overlayActivity),
-      ),
-      _button(
-        '지금 열린 이 Activity를 Push',
-        () => navigate(activity),
-        variant: SeedButtonVariant.neutralWeak,
-      ),
-    ], gap: 16),
+    child: _launchContent(
+      _column([
+        _button(
+          '$overlayActivity${overlayActivity == 'ActivityAlertDialog' ? '를' : '을'} Push',
+          () => navigate(overlayActivity),
+        ),
+        _button(
+          '지금 열린 이 Activity를 Push',
+          () => navigate(activity),
+          variant: SeedButtonVariant.neutralWeak,
+        ),
+      ], gap: 16),
+    ),
   );
 }
 
@@ -1962,25 +1980,14 @@ class _MenuDemoPageState extends State<_MenuDemoPage> {
           footer: SeedResponsivePair(
             gap: 8,
             children: [
-              _menuButton(
-                'Open Menu',
-                [
-                  const SeedMenuGroupData(
-                    items: [
-                      SeedMenuItemData(
-                        label: '추가',
-                        prefixIcon: Icon(Icons.add),
-                      ),
-                      SeedMenuItemData(
-                        label: '수정',
-                        prefixIcon: Icon(Icons.edit),
-                      ),
-                    ],
-                  ),
-                ],
-                variant: SeedButtonVariant.neutralWeak,
-                fullWidth: true,
-              ),
+              _menuButton('Open Menu', [
+                const SeedMenuGroupData(
+                  items: [
+                    SeedMenuItemData(label: '추가', prefixIcon: Icon(Icons.add)),
+                    SeedMenuItemData(label: '수정', prefixIcon: Icon(Icons.edit)),
+                  ],
+                ),
+              ], variant: SeedButtonVariant.neutralWeak),
               _button('확인', () => Navigator.pop(dialogContext)),
             ],
           ),
@@ -1995,16 +2002,10 @@ class _MenuDemoPageState extends State<_MenuDemoPage> {
     appBar: SeedTopNavigation(
       // React keeps an empty AppBarLeft at the root, reserving its 14px
       // additional title inset even when Back is hidden.
-      title: Padding(
-        padding: EdgeInsets.only(left: spaIsRootRoute(context) ? 14 : 0),
-        child: Text(
-          'Menu',
-          style: context.seedTypography.t6Bold.copyWith(
-            color: context.seedColor.fg.neutral,
-          ),
-        ),
-      ),
-      centerTitle: false,
+      title: spaHasEmptyAppBarLeft(context)
+          ? spaRootTitle(context, 'Menu')
+          : null,
+      titleText: spaHasEmptyAppBarLeft(context) ? null : 'Menu',
       actions: [
         SeedMenuTrigger(
           triggerBuilder: (ctx, open, toggle) => SeedTopNavigationIconButton(
@@ -2892,7 +2893,6 @@ class _PopoverDemoPageState extends State<_PopoverDemoPage> {
           ? spaRootTitle(context, 'Popover')
           : null,
       titleText: spaHasEmptyAppBarLeft(context) ? null : 'Popover',
-      centerTitle: false,
       actions: [
         SeedPopoverTrigger(
           align: SeedOverlayAlign.end,

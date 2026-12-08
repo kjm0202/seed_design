@@ -30,8 +30,12 @@ Future<NavigatorState> _open(
   return navigator;
 }
 
-Future<void> _openDirect(WidgetTester tester, String path) async {
-  tester.view.physicalSize = const Size(390, 844);
+Future<void> _openDirect(
+  WidgetTester tester,
+  String path, {
+  Size size = const Size(390, 844),
+}) async {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   tester.binding.platformDispatcher.defaultRouteNameTestValue = path;
@@ -1512,6 +1516,26 @@ void main() {
       await tester.tap(find.text('modal prop 토글'));
       await tester.pumpAndSettle();
       expect(find.text('현재 modal: true'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Help Bubble side anchor stays at the safe edge and opens inward',
+    (tester) async {
+      tester.view.padding = const FakeViewPadding(right: 36);
+      await _openDirect(tester, '/help-bubble', size: const Size(850, 460));
+      final anchor = find.text('Placement=left 테스트');
+      await tester.scrollUntilVisible(anchor, 220);
+      await Scrollable.ensureVisible(tester.element(anchor), alignment: .45);
+      await tester.pumpAndSettle();
+      final trigger = find.widgetWithText(SeedButton, 'Placement=left 테스트');
+      final button = tester.getRect(trigger);
+      expect(button.right, closeTo(850 - 36, 1));
+      await tester.tap(trigger);
+      await tester.pumpAndSettle();
+      final bubble = tester.getRect(find.byType(SeedHelpBubble));
+      expect(bubble.right, lessThanOrEqualTo(button.left + 1));
+      expect(tester.takeException(), isNull);
     },
   );
 }

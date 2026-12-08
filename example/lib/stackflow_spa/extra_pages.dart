@@ -224,9 +224,6 @@ class _CategorySheetContentState extends State<_CategorySheetContent> {
   Widget build(BuildContext context) => SeedBottomSheet(
     title: '카테고리 선택',
     showHandle: true,
-    // Official BottomSheetContent caps the surface at 90% of the viewport
-    // (and below the top safe inset); SeedBottomSheet applies the latter.
-    maxHeight: MediaQuery.sizeOf(context).height * .9,
     contentPadding: EdgeInsets.zero,
     content: ConstrainedBox(
       // React ActivityCategorySheet: maxHeight=400, not fixed height=400.
@@ -301,7 +298,8 @@ class _AppBarSlotPage extends StatelessWidget {
             child: Text(
               '검색어를 입력하세요',
               style: context.seedTypography.t4Medium.copyWith(
-                color: context.seedColor.fg.placeholder,
+                // Keep the example label readable on its neutralWeak surface.
+                color: context.seedColor.fg.neutralMuted,
               ),
             ),
           ),
@@ -394,12 +392,15 @@ class _DialogPageState extends State<_DialogPage> {
   Widget build(BuildContext context) => ListView(
     padding: const EdgeInsets.all(24),
     children: [
-      SeedSwitch(
-        label: '긴 본문 (오버플로)',
-        size: SeedSwitchSize.size16,
-        tone: SeedControlTone.neutral,
-        checked: overflow,
-        onCheckedChange: (next) => setState(() => overflow = next),
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: SeedSwitch(
+          label: '긴 본문 (오버플로)',
+          size: SeedSwitchSize.size16,
+          tone: SeedControlTone.neutral,
+          checked: overflow,
+          onCheckedChange: (next) => setState(() => overflow = next),
+        ),
       ),
       const SizedBox(height: 20),
       _button('다이얼로그 열기', _openDialog),

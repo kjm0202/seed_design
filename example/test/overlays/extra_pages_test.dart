@@ -41,25 +41,6 @@ Future<void> _direct(WidgetTester tester, String route) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> directCategory(WidgetTester tester) async {
-  await tester.pumpWidget(const StackflowSpaApp());
-  await tester.pumpAndSettle();
-  final done = Completer<void>();
-  tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-    SystemChannels.navigation.name,
-    SystemChannels.navigation.codec.encodeMethodCall(
-      const MethodCall('pushRouteInformation', {
-        'location': '/category-sheet',
-        'state': null,
-      }),
-    ),
-    (_) => done.complete(),
-  );
-  await tester.pump();
-  await done.future;
-  await tester.pumpAndSettle();
-}
-
 // Official sources: ActivityDemoHome.tsx:69-112,159-339,
 // ActivityDemoArticleDetail.tsx:81-169, ActivityCategorySheet.tsx:72-106,
 // ActivityDialog.tsx:53-92 and the CSS tabs.css:152-165.
@@ -297,6 +278,24 @@ void main() {
       expect(find.byIcon(Icons.chevron_left_rounded), findsOneWidget);
     },
   );
+  testWidgets('category sheet uses the default cap above the keyboard', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 640);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 250);
+    addTearDown(tester.view.reset);
+    await _direct(tester, '/category-sheet');
+
+    final sheetFinder = find.byType(SeedBottomSheet);
+    final sheet = tester.widget<SeedBottomSheet>(sheetFinder);
+    expect(tester.getSize(sheetFinder).height, 351);
+    expect(tester.getBottomLeft(sheetFinder).dy, 390);
+    expect(sheet.maxHeight, isNull);
+    expect((sheet.content as ConstrainedBox).constraints.maxHeight, 400);
+    expect(tester.takeException(), isNull);
+  });
+
   group('CategorySheet root retention', () {
     for (final viewport in [const Size(390, 844), const Size(800, 800)]) {
       testWidgets(
@@ -305,7 +304,7 @@ void main() {
           tester.view.physicalSize = viewport;
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.reset);
-          await directCategory(tester);
+          await _direct(tester, '/category-sheet');
           expect(find.byType(SeedBottomSheet), findsOneWidget);
           await tester.tap(find.text('패션/의류'));
           await tester.pumpAndSettle();
