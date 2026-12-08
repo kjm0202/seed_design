@@ -95,6 +95,11 @@ List<String> _collisions(WidgetTester tester, String path) {
   return found;
 }
 
+Future<void> _tapText(WidgetTester tester, String label) async {
+  await tester.tap(find.text(label));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   for (final entry in spaActivityPaths.entries) {
     testWidgets('${entry.value} keeps content out of system insets', (
@@ -170,4 +175,32 @@ void main() {
       },
     );
   }
+
+  testWidgets('safe-area toggle changes scroll viewport and tabs work', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(440, 960);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const StackflowSpaApp());
+    await tester.pumpAndSettle();
+    tester
+        .state<NavigatorState>(find.byType(Navigator))
+        .pushNamed('/extend-safe-area-x');
+    await tester.pumpAndSettle();
+    final tabs = find.byType(SeedTabs);
+    final viewport = find.descendant(
+      of: tabs,
+      matching: find.byType(Scrollable),
+    );
+    final extended = tester.getRect(viewport);
+    await _tapText(tester, '가로 확장 끄기');
+    expect(tester.getRect(viewport).left - extended.left, 36);
+    expect(extended.right - tester.getRect(viewport).right, 24);
+    await _tapText(tester, '탭 2');
+    expect(tester.widget<SeedTabs>(tabs).selectedIndex, 1);
+    await _tapText(tester, '가로 확장 켜기');
+    expect(tester.getRect(viewport), extended);
+  });
 }

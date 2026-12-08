@@ -16,7 +16,7 @@ class SpaSection {
   final List<SpaEntry> entries;
 }
 
-/// The twelve sections of React's ActivityHome, excluding its bug reproducers.
+/// The twelve sections of React's ActivityHome, with Flutter examples.
 const spaSections = <SpaSection>[
   SpaSection('AppScreen', Icons.layers_outlined, [
     SpaEntry('App Bar 슬롯과 긴 제목', 'ActivityLayerBar'),
@@ -25,7 +25,9 @@ const spaSections = <SpaSection>[
     SpaEntry('Search Bar', 'ActivitySearchBar'),
     SpaEntry('좌우 safe area와 bleed', 'ActivitySafeAreaBleed'),
     SpaEntry('@stackflow/plugin-basic-ui', 'ActivityPluginBasicUI'),
+    SpaEntry('중복 pop 가드', 'ActivityPopTest'),
     SpaEntry('스와이프백 키보드', 'ActivitySwipeBackKeyboard'),
+    SpaEntry('animate: false 밀림 버그', 'ActivityAnimateFalseTest'),
     SpaEntry('홈 다시 push', 'ActivityHome'),
     SpaEntry(
       '전환: slideFromRightIOS',
@@ -136,6 +138,7 @@ const spaSections = <SpaSection>[
     SpaEntry('Accordion', 'ActivityAccordion'),
     SpaEntry('Accordion 슬롯과 Fieldset 오류', 'ActivityAccordionFieldset'),
     SpaEntry('Result Section', 'ActivityResultSection'),
+    SpaEntry('Image Frame 로딩과 대체 이미지', 'ActivityE2EImageBehavior'),
   ]),
   SpaSection('Snackbar', Icons.message_outlined, [
     SpaEntry('기본', 'SnackbarDefault'),
@@ -147,7 +150,7 @@ const spaSections = <SpaSection>[
   SpaSection('Foundation', Icons.palette_outlined, [
     SpaEntry('텍스트 너비·로딩·고정 글자 크기', 'ActivityTextAndLoading'),
     SpaEntry('컴포넌트 가로 안전 영역', 'ActivityExtendSafeAreaX'),
-    SpaEntry('Box margin prop', 'ActivityMarginPlayground'),
+    SpaEntry('Box margin (EdgeInsets)', 'ActivityMarginPlayground'),
     SpaEntry('폰트 배율 레이아웃', 'ActivityFontMultiplierLayout'),
     SpaEntry('타이포그래피 스케일', 'ActivityTypographyScale'),
     SpaEntry('Scale Feedback', 'ActivityScaleFeedback'),
@@ -155,8 +158,30 @@ const spaSections = <SpaSection>[
   ]),
 ];
 
+const flutterExamplesTitle = 'Flutter 패키지 예제';
+
+const flutterExamples = <(SpaEntry, String)>[
+  (
+    SpaEntry('Scroll Area와 플로팅 버튼', 'ActivityFlutterScroll'),
+    'SeedScrollArea · SeedFloatingActionButton · SeedContextualFloatingButton',
+  ),
+  (
+    SpaEntry('알림 배지와 열고 닫는 패널', 'ActivityFlutterDisclosure'),
+    'SeedNotificationBadge · SeedCollapsible · SeedModalTrigger · SeedTextButton',
+  ),
+  (
+    SpaEntry('폼과 화면 레이아웃', 'ActivityFlutterLayout'),
+    'SeedSelectFormField · SeedBottomNavigation · SeedGrid · '
+        'SeedContentPlaceholder · SeedMiddleTruncate · SeedFooter',
+  ),
+];
+
 String spaActivityTitle(String activity) {
   const titles = {
+    'ActivityFlutterExamples': flutterExamplesTitle,
+    'ActivityAnimateFalseTest': 'animate: false Test',
+    'ActivityPopTest': 'Pop Test',
+    'ActivityE2EImageBehavior': 'E2E Image Behavior',
     'ActivityAlertDialogStep': 'Step',
     'ActivityBottomSheetStep': 'Step',
     'ActivityMenuSheetStep': 'Step',
@@ -194,6 +219,9 @@ String spaActivityTitle(String activity) {
   if (activity == 'ActivityHome') return 'Home';
   if (activity == 'ActivityDemoHome') return 'Demo';
   if (activity == 'ActivityDemoArticleDetail') return '';
+  for (final (entry, _) in flutterExamples) {
+    if (entry.activity == activity) return entry.title;
+  }
   for (final section in spaSections) {
     for (final entry in section.entries) {
       if (entry.activity == activity) return entry.title;

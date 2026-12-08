@@ -56,6 +56,25 @@ Future<NavigatorState> open(WidgetTester tester, String route) async {
   return navigator;
 }
 
+Future<void> _openHome(
+  WidgetTester tester, {
+  Size size = const Size(440, 960),
+  String? userAgent,
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    StackflowSpaApp(debugBrowserUserAgentOverride: userAgent),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _tapText(WidgetTester tester, String label) async {
+  await tester.tap(find.text(label));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   for (final width in [390.0, 800.0]) {
     testWidgets('Home Side Navigation replaces current Activity at $width', (
@@ -196,6 +215,12 @@ void main() {
       // underlying list. Only the actual sticky header footprint is inert.
       final item = find.text('전환: fadeIn');
       expect(item, findsOneWidget);
+      await Scrollable.ensureVisible(tester.element(item), alignment: 0.45);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('spa-pinned-section-title-0')),
+        findsOneWidget,
+      );
       await tester.tap(item);
       await tester.pumpAndSettle();
       expect(find.byType(CustomScrollView), findsNothing);
@@ -488,4 +513,82 @@ void main() {
       },
     );
   });
+
+  testWidgets('home lists Search Bar right after the transparent App Bar', (
+    tester,
+  ) async {
+    await _openHome(tester);
+    final order = [
+      'App Bar 슬롯과 긴 제목',
+      '투명 App Bar',
+      'Search Bar',
+      '좌우 safe area와 bleed',
+    ];
+    final tops = [
+      for (final title in order) tester.getTopLeft(find.text(title)).dy,
+    ];
+    for (var i = 1; i < tops.length; i++) {
+      expect(tops[i], greaterThan(tops[i - 1]), reason: order[i]);
+    }
+    // Search Bar directly follows the transparent App Bar.
+    final rowHeight = tops[3] - tops[2];
+    expect(tops[2] - tops[1], closeTo(rowHeight, 0.5));
+  });
+
+  testWidgets('Home opens the Search Bar and App Bar text-button demos', (
+    tester,
+  ) async {
+    await _openHome(tester);
+    await _tapText(tester, 'Search Bar');
+    expect(find.byType(SeedSearchInput), findsOneWidget);
+    await _tapText(tester, '닫기');
+    await _tapText(tester, 'App Bar 텍스트 버튼');
+    expect(find.text('작성하기'), findsOneWidget);
+    expect(find.text('마지막 액션: 없음'), findsOneWidget);
+    await _tapText(tester, '취소');
+    expect(find.text('마지막 액션: 취소'), findsOneWidget);
+    await _tapText(tester, '완료');
+    expect(find.text('마지막 액션: 완료'), findsOneWidget);
+  });
+
+  testWidgets(
+    'home chip overflow fades inside the Duo safe area and still scrolls',
+    (tester) async {
+      tester.view.padding = const FakeViewPadding(top: 26, right: 54);
+      tester.platformDispatcher.defaultRouteNameTestValue = '/';
+      addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
+      await _openHome(tester, size: const Size(640, 768), userAgent: 'iPhone');
+      final scroll = find.byWidgetPredicate(
+        (widget) =>
+            widget is SingleChildScrollView &&
+            widget.scrollDirection == Axis.horizontal,
+      );
+      final fog = find.ancestor(
+        of: scroll,
+        matching: find.byType(SeedScrollFogMask),
+      );
+      expect(fog, findsOneWidget);
+      final mask = tester.widget<SeedScrollFogMask>(fog);
+      expect(mask.placement, {
+        SeedScrollFogPlacement.left,
+        SeedScrollFogPlacement.right,
+      });
+      final viewport = tester.getRect(scroll);
+      expect(viewport.right, 586);
+      final controller = tester
+          .widget<SingleChildScrollView>(scroll)
+          .controller!;
+      expect(controller.position.maxScrollExtent, greaterThan(0));
+      final lastChip = find.widgetWithText(SeedChip, 'Foundation');
+      expect(tester.getRect(lastChip).right, greaterThan(viewport.right));
+      await tester.drag(scroll, Offset(-viewport.width * 3, 0));
+      await tester.pumpAndSettle();
+      expect(controller.offset, controller.position.maxScrollExtent);
+      expect(
+        tester.getRect(lastChip).right,
+        closeTo(viewport.right - mask.size, 1),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

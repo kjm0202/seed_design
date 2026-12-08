@@ -9,12 +9,15 @@ import 'package:flutter/gestures.dart'
         DragUpdateDetails,
         PointerScrollEvent;
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
+import 'diagnostic_pages.dart';
 import 'display_pages.dart';
 import 'extra_pages.dart';
+import 'flutter_example_pages.dart';
 import 'forms_pages.dart';
 import 'navigation_pages.dart';
 import 'overlay_pages.dart';
@@ -195,12 +198,18 @@ class _StackflowSpaAppState extends State<StackflowSpaApp> {
           controller: _snackbarController,
           strategy: SeedSnackbarStrategy.immediate,
           // Root modal Activities have no page beneath their backdrop.
-          child: ColoredBox(
-            color: context.seedColor.bg.layerDefault,
-            child: ScrollConfiguration(
-              behavior: ScrollConfiguration.of(context)
-                  .copyWith(scrollbars: false),
-              child: child ?? const SizedBox.shrink(),
+          child: AnnotatedRegion<SystemUiOverlayStyle>(
+            // Restore the app theme when a route with its own style leaves.
+            value: Theme.of(context).brightness == Brightness.dark
+                ? SystemUiOverlayStyle.light
+                : SystemUiOverlayStyle.dark,
+            child: ColoredBox(
+              color: context.seedColor.bg.layerDefault,
+              child: ScrollConfiguration(
+                behavior: ScrollConfiguration.of(context)
+                    .copyWith(scrollbars: false),
+                child: child ?? const SizedBox.shrink(),
+              ),
             ),
           ),
         ),
@@ -366,9 +375,12 @@ class _SpaActivityPage extends StatelessWidget {
             ),
           ],
         ),
-        body: const Align(
-          alignment: AlignmentDirectional.topStart,
-          child: Text('404 Not Found'),
+        body: SafeArea(
+          top: false,
+          child: const Padding(
+            padding: EdgeInsetsDirectional.symmetric(horizontal: 16),
+            child: Text('404 Not Found'),
+          ),
         ),
       );
     }
@@ -416,7 +428,9 @@ class _SpaActivityPage extends StatelessWidget {
           navigate: navigate,
           goBack: goBack,
           arguments: arguments,
-        );
+        ) ??
+        buildFlutterExamplePage(activity, navigate: navigate) ??
+        buildDiagnosticPage(activity);
 
     if (body is SpaOwnScaffold && activity == 'ActivityAppBarSlot') {
       // Official ActivityAppBarSlot renders `<AppScreen theme="cupertino">`
@@ -561,6 +575,18 @@ class _SpaActivityPage extends StatelessWidget {
           primaryActionLabel: '홈으로',
           onPrimaryAction: goHome,
         );
+    final insetBody = switch (activity) {
+      'ActivityTransitionStyle' ||
+      'ActivityDetail' ||
+      'ActivityTextAndLoading' => Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: actualBody,
+        ),
+      ),
+      _ => actualBody,
+    };
     // Stackflow renders the app bar after the content, so Tab reaches it last.
     return FocusTraversalGroup(
       policy: OrderedTraversalPolicy(),
@@ -576,7 +602,13 @@ class _SpaActivityPage extends StatelessWidget {
                       data: SeedThemeData.light(
                         fontFamily: context.seedTypography.t5Regular.fontFamily,
                       ),
-                      child: effectiveBar,
+                      child: AnnotatedRegion<SystemUiOverlayStyle>(
+                        value: const SystemUiOverlayStyle(
+                          statusBarIconBrightness: Brightness.dark,
+                          statusBarBrightness: Brightness.light,
+                        ),
+                        child: effectiveBar,
+                      ),
                     )
                   : effectiveBar,
             ),
@@ -598,7 +630,7 @@ class _SpaActivityPage extends StatelessWidget {
                       right: true,
                       top: false,
                       bottom: false,
-                      child: actualBody,
+                      child: insetBody,
                     ),
             ),
           ),
@@ -1235,6 +1267,15 @@ class _SpaHomePageState extends State<_SpaHomePage> {
               )
             : null,
         actions: [
+          Tooltip(
+            message: flutterExamplesTitle,
+            excludeFromSemantics: true,
+            child: SeedTopNavigationIconButton(
+              icon: const Icon(Icons.widgets_outlined),
+              semanticsLabel: flutterExamplesTitle,
+              onPressed: () => widget.navigate('ActivityFlutterExamples'),
+            ),
+          ),
           ValueListenableBuilder<ThemeMode>(
             valueListenable: widget.themeMode,
             builder: (context, selectedMode, _) => SeedMenuTrigger(
@@ -1429,24 +1470,32 @@ class _SpaChipBarDelegate extends SliverPersistentHeaderDelegate {
           onRowResized();
           return false;
         },
-        child: SingleChildScrollView(
-          controller: scrollController,
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: SizeChangedLayoutNotifier(
-            child: Row(
-              key: chipRowKey,
-              children: [
-                for (var i = 0; i < spaSections.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 8),
-                  SeedChip(
-                    key: chipKeys[i],
-                    label: spaSections[i].title,
-                    checked: index == i,
-                    onCheckedChange: (_) => onSelect(i),
-                  ),
+        child: SeedScrollFogMask(
+          // At either endpoint the matching 16px gutter takes the fade.
+          size: 16,
+          placement: const {
+            SeedScrollFogPlacement.left,
+            SeedScrollFogPlacement.right,
+          },
+          child: SingleChildScrollView(
+            controller: scrollController,
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: SizeChangedLayoutNotifier(
+              child: Row(
+                key: chipRowKey,
+                children: [
+                  for (var i = 0; i < spaSections.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 8),
+                    SeedChip(
+                      key: chipKeys[i],
+                      label: spaSections[i].title,
+                      checked: index == i,
+                      onCheckedChange: (_) => onSelect(i),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),

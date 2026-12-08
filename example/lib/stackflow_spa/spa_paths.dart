@@ -114,6 +114,11 @@ const spaActivityPaths = <String, String>{
   'ActivityPullToRefreshPreventPull': '/pull-to-refresh-prevent-pull',
   'ActivityDemoHome': '/demo/home',
   'ActivityDemoArticleDetail': '/demo/article-detail',
+  // Public Flutter widget examples linked from their own catalog.
+  'ActivityFlutterExamples': '/flutter',
+  'ActivityFlutterScroll': '/flutter/scroll',
+  'ActivityFlutterDisclosure': '/flutter/disclosure',
+  'ActivityFlutterLayout': '/flutter/layout',
 };
 
 final spaPathActivities = <String, String>{
