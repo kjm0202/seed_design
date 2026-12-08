@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_host.dart';
 
 Widget _collapsible({
   bool? open,
@@ -177,5 +177,71 @@ void main() {
       ),
     );
     expect(find.text('true'), findsOneWidget);
+  });
+
+  group('Child semantics during a closing animation', () {
+    for (final accordion in [true, false]) {
+      testWidgets(
+        '${accordion ? "Accordion" : "Collapsible"} hides closing content from semantics while retaining focus and hit testing',
+        (tester) async {
+          final focus = FocusNode();
+          addTearDown(focus.dispose);
+          final requests = <bool>[];
+          var taps = 0;
+          final body = Focus(
+            focusNode: focus,
+            child: GestureDetector(
+              onTap: () => taps++,
+              behavior: HitTestBehavior.opaque,
+              child: const SizedBox(height: 80, child: Text('Body action')),
+            ),
+          );
+          Future<void> render(bool open) => tester.pumpWidget(
+            seedAppSized(
+              accordion
+                  ? SeedAccordionItem(
+                      title: 'Toggle',
+                      content: body,
+                      expanded: open,
+                      onExpansionChanged: requests.add,
+                    )
+                  : SeedCollapsible(
+                      open: open,
+                      onOpenChange: requests.add,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const SeedCollapsibleTrigger(child: Text('Toggle')),
+                          SeedCollapsibleContent(child: body),
+                        ],
+                      ),
+                    ),
+            ),
+          );
+          await render(true);
+          await tester.tap(find.text('Toggle'));
+          await tester.pumpAndSettle();
+          expect(requests, [false]);
+          final accessibleBody = find.semantics.byLabel(RegExp('Body action'));
+          expect(
+            accessibleBody,
+            findsOneWidget,
+          ); // Controlled parent rejected the request.
+          focus.requestFocus();
+          await tester.pump();
+          await render(false);
+          expect(accessibleBody, findsNothing);
+          expect(focus.hasFocus, isTrue);
+          await tester.pump(const Duration(milliseconds: 30));
+          await tester.tapAt(
+            tester.getTopLeft(find.text('Body action')) + const Offset(4, 4),
+          );
+          expect(taps, 1);
+          await render(true); // Reverse the in-flight exit.
+          expect(accessibleBody, findsOneWidget);
+          await tester.pumpAndSettle();
+        },
+      );
+    }
   });
 }

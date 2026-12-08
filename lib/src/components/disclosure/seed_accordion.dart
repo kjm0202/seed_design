@@ -393,15 +393,15 @@ class _SeedAccordionItemState extends State<SeedAccordionItem>
             child: ExcludeFocusTraversal(
               excluding: hidden,
               child: ExcludeSemantics(
-                excluding: hidden,
+                excluding: !_isExpanded,
                 child: IgnorePointer(
                   ignoring: hidden,
                   child: Opacity(
                     opacity: _heightFactor.value,
                     child: Align(
-                      alignment: Alignment.centerLeft,
+                      alignment: AlignmentDirectional.topStart,
                       heightFactor: _heightFactor.value,
-                      child: child,
+                      child: TickerMode(enabled: !hidden, child: child!),
                     ),
                   ),
                 ),
@@ -413,16 +413,9 @@ class _SeedAccordionItemState extends State<SeedAccordionItem>
           container: true,
           explicitChildNodes: true,
           label: widget.title,
-          child: Container(
+          child: SizedBox(
             key: _contentKey,
             width: double.infinity,
-            color: colors.bg.layerDefault,
-            padding: EdgeInsets.fromLTRB(
-              size.padding.horizontal / 2,
-              0,
-              size.padding.horizontal / 2,
-              size.padding.vertical / 2,
-            ),
             child: widget.content,
           ),
         ),
@@ -435,9 +428,7 @@ class _SeedAccordionItemState extends State<SeedAccordionItem>
           color: colors.bg.layerDefault,
           borderRadius: SeedBorderRadius.r3,
         ),
-        // Keep the existing content inset, but paint the stroke above the
-        // opaque trigger/content so they cannot cover its rounded corners.
-        padding: const EdgeInsets.all(1),
+        // Paint the stroke above the opaque content without changing its insets.
         foregroundDecoration: BoxDecoration(
           borderRadius: SeedBorderRadius.r3,
           border: Border.all(color: colors.stroke.neutralWeak, width: 1.0),
@@ -551,6 +542,25 @@ class _SeedAccordionState extends State<SeedAccordion> {
     super.dispose();
   }
 
+  void _toggleItem(
+    String id,
+    bool proposedExpanded,
+    ValueChanged<bool>? onExpansionChanged,
+  ) {
+    final values = widget.values ?? _values;
+    final expanded = widget.multiple ? !values.contains(id) : proposedExpanded;
+    final next = widget.multiple ? Set<String>.of(values) : <String>{};
+    if (expanded) {
+      next.add(id);
+    } else {
+      next.remove(id);
+    }
+    if (!widget.collapsible && next.isEmpty) return;
+    if (widget.values == null) setState(() => _values = next);
+    widget.onValuesChanged?.call(Set.unmodifiable(next));
+    onExpansionChanged?.call(expanded);
+  }
+
   @override
   Widget build(BuildContext context) {
     final rawValues = widget.values ?? _values;
@@ -592,7 +602,12 @@ class _SeedAccordionState extends State<SeedAccordion> {
             ? (current - 1) % available.length
             : -1;
         if (next < 0) return KeyEventResult.ignored;
-        available[next].requestFocus();
+        final target = available[next];
+        target.requestFocus();
+        if (target.canRequestFocus) {
+          // Reveal only the header, leaving an already visible header in place.
+          target.context?.findRenderObject()?.showOnScreen();
+        }
         return KeyEventResult.handled;
       },
       child: Column(
@@ -625,20 +640,11 @@ class _SeedAccordionState extends State<SeedAccordion> {
                       i < widget.items.length - 1),
               expanded: values.contains(ids[i]),
               focusNode: nodes[i],
-              onExpansionChanged: (expanded) {
-                final next = widget.multiple
-                    ? Set<String>.of(values)
-                    : <String>{};
-                if (expanded) {
-                  next.add(ids[i]);
-                } else {
-                  next.remove(ids[i]);
-                }
-                if (!widget.collapsible && next.isEmpty) return;
-                if (widget.values == null) setState(() => _values = next);
-                widget.onValuesChanged?.call(Set.unmodifiable(next));
-                widget.items[i].onExpansionChanged?.call(expanded);
-              },
+              onExpansionChanged: (expanded) => _toggleItem(
+                ids[i],
+                expanded,
+                widget.items[i].onExpansionChanged,
+              ),
             ),
           ],
         ],

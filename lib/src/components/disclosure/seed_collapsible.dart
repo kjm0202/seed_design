@@ -5,7 +5,12 @@ import '../../foundations/feedback/seed_scale_feedback.dart';
 /// The official `useCollapsibleContext` value: the open state of the nearest
 /// [SeedCollapsible] and the means to change it.
 class SeedCollapsibleContextValue {
-  const SeedCollapsibleContextValue._(this.open, this.disabled, this._setOpen);
+  const SeedCollapsibleContextValue._(
+    this.open,
+    this.disabled,
+    this._setOpen,
+    this._toggle,
+  );
 
   /// Whether the content is shown.
   final bool open;
@@ -14,13 +19,14 @@ class SeedCollapsibleContextValue {
   final bool disabled;
 
   final ValueChanged<bool> _setOpen;
+  final VoidCallback _toggle;
 
   /// Requests the given open state. A parent-controlled collapsible only
   /// reports the request through `onOpenChange`.
   void setOpen(bool open) => _setOpen(open);
 
-  /// Requests the opposite of [open], as [SeedCollapsibleTrigger] does.
-  void toggle() => _setOpen(!open);
+  /// Requests the opposite of the current open state, as the trigger does.
+  void toggle() => _toggle();
 }
 
 class _SeedCollapsibleScope extends InheritedWidget {
@@ -107,9 +113,16 @@ class _SeedCollapsibleState extends State<SeedCollapsible> {
     widget.onOpenChange?.call(next);
   }
 
+  void _toggle() => _setOpen(!_open);
+
   @override
   Widget build(BuildContext context) => _SeedCollapsibleScope(
-    value: SeedCollapsibleContextValue._(_open, widget.disabled, _setOpen),
+    value: SeedCollapsibleContextValue._(
+      _open,
+      widget.disabled,
+      _setOpen,
+      _toggle,
+    ),
     child: widget.child,
   );
 }
@@ -159,13 +172,13 @@ class SeedCollapsibleTrigger extends StatelessWidget {
 /// Closed content stays mounted, like the official `hidden` content, so text
 /// fields and scroll positions inside it survive. It is left out of layout,
 /// focus traversal and the semantics tree while closed. With reduced motion
-/// it opens and closes at once.
+/// it opens and closes at once, including when the setting changes mid-transition.
 class SeedCollapsibleContent extends StatefulWidget {
   /// Creates the collapsible content.
   ///
-  /// The official primitive leaves the transition to each recipe; this
-  /// defaults to the 200ms ease-in-out of the official side navigation, its
-  /// styled use. [duration] and [curve] change it.
+  /// The official primitive leaves the transition to each recipe. This uses
+  /// the side navigation's 200ms duration with Flutter's [Curves.easeInOut]
+  /// by default. [duration] and [curve] change it.
   const SeedCollapsibleContent({
     super.key,
     required this.child,
@@ -179,7 +192,8 @@ class SeedCollapsibleContent extends StatefulWidget {
   /// Length of the open and close transition.
   final Duration duration;
 
-  /// Easing of the height and opacity transition.
+  /// Easing of the height and opacity transition. Height can overshoot the
+  /// open size, with a minimum of zero. Opacity is limited to 0 through 1.
   final Curve curve;
 
   @override
@@ -202,10 +216,11 @@ class _SeedCollapsibleContentState extends State<SeedCollapsibleContent>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final open = SeedCollapsible.of(context).open;
-    if (open == _open) return;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (open == _open && (!reduceMotion || !_controller.isAnimating)) return;
     final first = _open == null;
     _open = open;
-    if (first || MediaQuery.disableAnimationsOf(context)) {
+    if (first || reduceMotion) {
       _controller.value = open ? 1 : 0;
     } else if (open) {
       _controller.forward();
@@ -236,18 +251,19 @@ class _SeedCollapsibleContentState extends State<SeedCollapsibleContent>
     animation: _controller,
     builder: (context, child) {
       final hidden = _controller.isDismissed;
+      final factor = _animation.value;
       return Visibility(
         visible: !hidden,
         maintainState: true,
         child: ClipRect(
           child: Align(
             alignment: AlignmentDirectional.topStart,
-            heightFactor: _animation.value,
-            child: Opacity(opacity: _animation.value, child: child),
+            heightFactor: factor < 0 ? 0 : factor,
+            child: Opacity(opacity: factor.clamp(0.0, 1.0), child: child),
           ),
         ),
       );
     },
-    child: widget.child,
+    child: ExcludeSemantics(excluding: _open != true, child: widget.child),
   );
 }

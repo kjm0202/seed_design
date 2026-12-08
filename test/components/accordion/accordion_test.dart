@@ -6,8 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 void main() {
   testWidgets('separated accordion keeps its border visible at every corner', (
@@ -187,6 +187,71 @@ void main() {
       },
     );
   }
+
+  testWidgets('body stays anchored during expansion and collapse', (
+    tester,
+  ) async {
+    const bodyKey = Key('body');
+    await tester.pumpWidget(
+      seedAppTopLeft(
+        const SeedAccordionItem(
+          title: 'Details',
+          showDivider: false,
+          content: SizedBox(key: bodyKey, height: 100),
+        ),
+      ),
+    );
+    final item = find.byType(SeedAccordionItem);
+    final closedBottom = tester.getBottomLeft(item).dy;
+    Future<void> toggleToMidpoint() async {
+      await tester.tap(find.text('Details'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    await toggleToMidpoint();
+    final openingBottom = tester.getBottomLeft(item).dy;
+    expect(tester.getTopLeft(find.byKey(bodyKey)).dy, closedBottom);
+    await tester.pumpAndSettle();
+    final openBottom = tester.getBottomLeft(item).dy;
+    expect(openingBottom, inExclusiveRange(closedBottom, openBottom));
+    await toggleToMidpoint();
+    expect(
+      tester.getBottomLeft(item).dy,
+      inExclusiveRange(closedBottom, openBottom),
+    );
+    expect(tester.getTopLeft(find.byKey(bodyKey)).dy, closedBottom);
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(item).dy, closedBottom);
+  });
+
+  testWidgets('inline and separated headers have the same geometry', (
+    tester,
+  ) async {
+    for (final size in [SeedAccordionSize.medium, SeedAccordionSize.large]) {
+      Future<(Size, Offset)> measure(SeedAccordionVariant variant) async {
+        await tester.pumpWidget(
+          seedAppNarrow(
+            SeedAccordionItem(
+              title: 'Details',
+              size: size,
+              variant: variant,
+              showDivider: false,
+              content: const SizedBox(height: 48),
+            ),
+          ),
+        );
+        final item = tester.getRect(find.byType(SeedAccordionItem));
+        return (
+          item.size,
+          tester.getTopLeft(find.text('Details')) - item.topLeft,
+        );
+      }
+
+      final inline = await measure(SeedAccordionVariant.inline);
+      expect(await measure(SeedAccordionVariant.separated), inline);
+    }
+  });
 
   testWidgets('group keyboard navigation skips disabled items', (tester) async {
     await tester.pumpWidget(
@@ -562,6 +627,59 @@ void main() {
       expect(find.text('A 2'), findsOneWidget);
       expect(find.text('Body A').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Retained content animations', () {
+    testWidgets('Accordion mutes the retained body only while fully closed', (
+      tester,
+    ) async {
+      final skeletonKey = GlobalKey();
+      final header = find.text('Loading section');
+
+      Future<int> countScheduledFrames() async {
+        var scheduled = 0;
+        for (var frame = 0; frame < 30; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          if (tester.binding.hasScheduledFrame) scheduled++;
+        }
+        return scheduled;
+      }
+
+      await tester.pumpWidget(
+        seedAppTopLeft(
+          SeedAccordionItem(
+            title: 'Loading section',
+            content: SeedSkeleton(key: skeletonKey, width: 100, height: 30),
+          ),
+        ),
+      );
+      final bodyState = skeletonKey.currentState;
+      expect(bodyState, isNotNull);
+      expect(await countScheduledFrames(), 0, reason: 'Initially closed');
+      expect(tester.binding.transientCallbackCount, 0);
+
+      await tester.tap(header);
+      await tester.pump();
+      expect(TickerMode.valuesOf(skeletonKey.currentContext!).enabled, isTrue);
+      await tester.pump(const Duration(seconds: 1));
+      expect(await countScheduledFrames(), 30, reason: 'Open');
+
+      await tester.tap(header);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(TickerMode.valuesOf(skeletonKey.currentContext!).enabled, isTrue);
+      await tester.pump(const Duration(seconds: 1));
+      expect(await countScheduledFrames(), 0, reason: 'Exit complete');
+      expect(tester.binding.transientCallbackCount, 0);
+      expect(skeletonKey.currentState, same(bodyState));
+
+      await tester.tap(header);
+      await tester.pump();
+      expect(TickerMode.valuesOf(skeletonKey.currentContext!).enabled, isTrue);
+      await tester.pump(const Duration(seconds: 1));
+      expect(await countScheduledFrames(), 30, reason: 'Reopened');
+      expect(skeletonKey.currentState, same(bodyState));
     });
   });
 }
