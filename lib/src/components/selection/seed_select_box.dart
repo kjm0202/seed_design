@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart' show SemanticsValidationResult;
 
+import '../../foundations/colors/seed_color_scheme.dart';
+import '../../foundations/colors/seed_palette.dart';
 import '../../foundations/dimensions/seed_dimension.dart';
 import '../../foundations/radius/seed_radius.dart';
 import '../../foundations/feedback/seed_scale_feedback.dart';
@@ -69,7 +71,8 @@ class SeedSelectBox extends StatefulWidget {
   /// Initial selection for uncontrolled use, false by default.
   bool get defaultChecked => defaultSelected;
 
-  /// Callback for a proposed change of selection.
+  /// Optional callback for a proposed change of selection.
+  /// A controlled card remains operable when this is omitted.
   ValueChanged<bool>? get onCheckedChange => onSelected;
 
   /// Identifier for radio-mode selection within [SeedSelectBoxGroup].
@@ -93,8 +96,12 @@ class SeedSelectBox extends StatefulWidget {
   /// Marks the control invalid for accessible form semantics.
   final bool invalid;
 
-  /// Additional leading label, trailing decoration, and expandable footer.
-  final Widget? label, suffix, footer;
+  /// Additional leading label and trailing decoration.
+  final Widget? label, suffix;
+
+  /// Expandable footer. A conditional footer stays mounted when collapsed
+  /// and its descendant tickers are muted while fully collapsed.
+  final Widget? footer;
 
   /// Whether a hidden footer is removed from layout, true by default.
   final bool collapseFooter;
@@ -202,13 +209,10 @@ class _SeedSelectBoxState extends State<SeedSelectBox> {
         (group?.enabled ?? true) &&
         SeedControlScope.enabledOf(context);
     final readOnly = widget.readOnly || (group?.readOnly ?? false);
-    final canInteract =
-        enabled &&
-        !readOnly &&
-        (widget.onSelected != null || inRadioGroup || widget._selected == null);
+    final canChangeSelection = enabled && !readOnly;
 
     void selectRadio() {
-      if (!canInteract || !inRadioGroup || effectiveSelected) return;
+      if (!canChangeSelection || !inRadioGroup || effectiveSelected) return;
       group.onSelect(widget.value);
       widget.onSelected?.call(true);
     }
@@ -272,7 +276,10 @@ class _SeedSelectBoxState extends State<SeedSelectBox> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          widget.label ?? Text(widget.title, style: titleStyle),
+          DefaultTextStyle.merge(
+            style: titleStyle,
+            child: widget.label ?? Text(widget.title),
+          ),
           if (widget.description != null) ...[
             const SizedBox(height: SeedDimension.x0_5),
             Text(widget.description!, style: descStyle),
@@ -286,7 +293,7 @@ class _SeedSelectBoxState extends State<SeedSelectBox> {
           ? SemanticsValidationResult.invalid
           : SemanticsValidationResult.none,
       semanticsReadOnly: readOnly,
-      enabled: enabled && (readOnly || canInteract),
+      enabled: enabled,
       focusNode: inRadioGroup ? _radioFocusNode : null,
       semanticButton: false,
       activateOnEnter: false,
@@ -298,12 +305,12 @@ class _SeedSelectBoxState extends State<SeedSelectBox> {
       focusBorderRadius: SeedBorderRadius.r3,
       enableScale: false,
       onTap: () {
-        if (!canInteract) return;
+        if (!canChangeSelection) return;
         if (inRadioGroup) {
           selectRadio();
           return;
         }
-        final next = !effectiveSelected;
+        final next = !(widget._selected ?? _uncontrolledSelected);
         if (widget._selected == null) {
           setState(() => _uncontrolledSelected = next);
         }
@@ -382,28 +389,46 @@ class _SeedSelectBoxState extends State<SeedSelectBox> {
                     child: widget.footer,
                   )
                 else
-                  AnimatedSize(
+                  AnimatedOpacity(
+                    opacity: isFooterOpen ? 1.0 : 0.0,
                     duration: disableAnimations
                         ? Duration.zero
                         : (isFooterOpen
-                              ? const Duration(milliseconds: 400)
-                              : SeedDuration.d6),
+                              ? SeedDuration.d6
+                              : const Duration(milliseconds: 400)),
                     curve: SeedCurves.easing,
-                    alignment: Alignment.topCenter,
-                    child: AnimatedOpacity(
-                      opacity: isFooterOpen ? 1.0 : 0.0,
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween(end: isFooterOpen ? 1 : 0),
                       duration: disableAnimations
                           ? Duration.zero
                           : (isFooterOpen
-                                ? SeedDuration.d6
-                                : const Duration(milliseconds: 400)),
+                                ? const Duration(milliseconds: 400)
+                                : SeedDuration.d6),
                       curve: SeedCurves.easing,
-                      child: isFooterOpen
-                          ? Padding(
+                      builder: (context, heightFactor, child) => ClipRect(
+                        child: Align(
+                          alignment: AlignmentDirectional.topStart,
+                          widthFactor: 1,
+                          heightFactor: heightFactor,
+                          child: TickerMode(
+                            enabled: isFooterOpen || heightFactor > 0,
+                            child: child!,
+                          ),
+                        ),
+                      ),
+                      child: ExcludeFocus(
+                        excluding: !isFooterOpen,
+                        child: IgnorePointer(
+                          ignoring: !isFooterOpen,
+                          child: ExcludeSemantics(
+                            excluding: !isFooterOpen,
+                            child: Padding(
                               padding: const EdgeInsets.only(top: 12),
                               child: widget.footer,
-                            )
-                          : const SizedBox.shrink(),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
               if (widget.customContent != null) ...[
@@ -418,7 +443,7 @@ class _SeedSelectBoxState extends State<SeedSelectBox> {
   }
 
   Widget _buildControlMark(
-    dynamic colors, {
+    SeedColorScheme colors, {
     required bool enabled,
     required bool selected,
     required bool isPressed,
@@ -444,21 +469,23 @@ class _SeedSelectBoxState extends State<SeedSelectBox> {
         ),
       );
     } else {
-      // radiomark
+      final disabledMark = colors.isDark
+          ? SeedPalette.gray300Dark
+          : SeedPalette.gray300Light;
       return Container(
         width: 20.0,
         height: 20.0,
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: selected && enabled
+          color: !enabled && !selected
+              ? disabledMark
+              : selected && enabled
               ? colors.bg.neutralSolid
               : colors.bg.transparent,
           border: Border.all(
-            color: !enabled
-                ? colors.stroke.neutralWeak
-                : (selected
-                      ? colors.stroke.neutralContrast
-                      : colors.stroke.neutralWeak),
+            color: selected
+                ? (enabled ? colors.stroke.neutralContrast : disabledMark)
+                : colors.stroke.neutralWeak,
             width: selected && enabled ? 0 : 1,
           ),
         ),
@@ -469,9 +496,7 @@ class _SeedSelectBoxState extends State<SeedSelectBox> {
                 height: enabled ? 8 : 10,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: enabled
-                      ? colors.fg.onNeutralSolid
-                      : colors.fg.disabled,
+                  color: enabled ? colors.fg.onNeutralSolid : disabledMark,
                 ),
               )
             : null,

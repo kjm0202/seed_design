@@ -4,9 +4,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../../foundations/dimensions/seed_dimension.dart';
+import '../layout/equal_height_grid.dart';
 import 'seed_select_box.dart';
 
-/// Internal inherited scope for [SeedSelectBoxGroup].
+/// Legacy inherited scope for [SeedSelectBoxGroup].
+@Deprecated('Use SeedSelectBoxGroup.radio to configure radio cards.')
 class SeedSelectBoxGroupScope extends InheritedWidget {
   /// Passes group configuration and focus coordination to descendant cards.
   const SeedSelectBoxGroupScope({
@@ -57,8 +59,8 @@ class SeedSelectBoxGroupScope extends InheritedWidget {
       focusCoordinator != oldWidget.focusCoordinator;
 }
 
-/// Internal radio focus policy. Cards register themselves so wrappers such as
-/// Padding do not break group keyboard navigation.
+/// Legacy radio focus policy for [SeedSelectBoxGroup].
+@Deprecated('Use SeedSelectBoxGroup.radio for radio card keyboard navigation.')
 class SeedSelectBoxFocusCoordinator {
   /// Non-focusable root used to determine widget traversal order.
   final FocusNode root = FocusNode(canRequestFocus: false);
@@ -70,10 +72,39 @@ class SeedSelectBoxFocusCoordinator {
   bool _scheduled = false;
   bool _disposed = false;
 
-  List<FocusNode> get _ordered {
-    final nodes = _items.keys.where((node) => node.context != null).toList();
-    if (nodes.isEmpty) return nodes;
-    return WidgetOrderTraversalPolicy().sortDescendants(nodes, root).toList();
+  List<FocusNode> _enabledInWidgetOrder() {
+    final nodes = [
+      for (final entry in _items.entries)
+        if (entry.value.enabled && entry.key.context != null) entry.key,
+    ];
+    final rootContext = root.context;
+    if (rootContext == null || nodes.length < 2) return nodes;
+
+    // Keyed moves preserve both the card's focus node and its registration.
+    // Visit current widget children, pruning branches without eligible cards.
+    final paths = <BuildContext>{};
+    final cardsByContext = <BuildContext, List<FocusNode>>{};
+    for (final node in nodes) {
+      final context = node.context!;
+      (cardsByContext[context] ??= []).add(node);
+      if (paths.add(context)) {
+        context.visitAncestorElements(
+          (ancestor) => ancestor != rootContext && paths.add(ancestor),
+        );
+      }
+    }
+
+    final ordered = <FocusNode>[];
+    void visit(BuildContext context) {
+      if (!paths.contains(context)) return;
+      ordered.addAll(cardsByContext[context] ?? const []);
+      context.visitChildElements(visit);
+    }
+
+    paths.add(rootContext);
+    visit(rootContext);
+    // Legacy callers can register cards outside the coordinator's root.
+    return ordered.length == nodes.length ? ordered : nodes;
   }
 
   /// Registers a card's [node], its [value] and its activation callback.
@@ -114,12 +145,16 @@ class SeedSelectBoxFocusCoordinator {
         );
         return true;
       }());
-      final enabled = _ordered.where((node) => _items[node]!.enabled).toList();
-      final entry =
-          enabled
-              .where((node) => _items[node]!.value == selectedValue)
-              .firstOrNull ??
-          enabled.firstOrNull;
+      FocusNode? entry;
+      for (final item in _items.entries) {
+        if (item.value.enabled &&
+            item.value.value == selectedValue &&
+            item.key.context != null) {
+          entry = item.key;
+          break;
+        }
+      }
+      entry ??= _enabledInWidgetOrder().firstOrNull;
       for (final node in _items.keys) {
         node.skipTraversal = node != entry;
       }
@@ -134,36 +169,39 @@ class SeedSelectBoxFocusCoordinator {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
-    final nodes = _ordered.where((node) => _items[node]!.enabled).toList();
-    final current = nodes.indexWhere((node) => node.hasPrimaryFocus);
-    if (current < 0) return KeyEventResult.ignored;
-    final rtl = Directionality.of(node.context!) == TextDirection.rtl;
     final key = event.logicalKey;
-    final forward =
-        key == LogicalKeyboardKey.arrowDown ||
-        key ==
-            (rtl
-                ? LogicalKeyboardKey.arrowLeft
-                : LogicalKeyboardKey.arrowRight);
-    final backward =
-        key == LogicalKeyboardKey.arrowUp ||
-        key ==
-            (rtl
-                ? LogicalKeyboardKey.arrowRight
-                : LogicalKeyboardKey.arrowLeft);
-    final int next;
-    if (key == LogicalKeyboardKey.home) {
-      next = 0;
-    } else if (key == LogicalKeyboardKey.end) {
-      next = nodes.length - 1;
-    } else if (forward || backward) {
-      next = (current + (forward ? 1 : -1)) % nodes.length;
-    } else {
-      return KeyEventResult.ignored;
+    switch (key) {
+      case LogicalKeyboardKey.home ||
+          LogicalKeyboardKey.end ||
+          LogicalKeyboardKey.arrowDown ||
+          LogicalKeyboardKey.arrowUp ||
+          LogicalKeyboardKey.arrowLeft ||
+          LogicalKeyboardKey.arrowRight:
+        break;
+      default:
+        return KeyEventResult.ignored;
     }
-    nodes[next].requestFocus();
-    Scrollable.ensureVisible(nodes[next].context!);
-    _items[nodes[next]]!.select();
+
+    final nodes = _enabledInWidgetOrder();
+    final current = nodes.indexWhere((item) => item.hasPrimaryFocus);
+    if (current < 0) return KeyEventResult.ignored;
+
+    final rtl =
+        Directionality.of(node.context ?? nodes[current].context!) ==
+        TextDirection.rtl;
+    final forward = rtl
+        ? LogicalKeyboardKey.arrowLeft
+        : LogicalKeyboardKey.arrowRight;
+    final target = switch (key) {
+      LogicalKeyboardKey.home => nodes.first,
+      LogicalKeyboardKey.end => nodes.last,
+      LogicalKeyboardKey.arrowDown => nodes[(current + 1) % nodes.length],
+      LogicalKeyboardKey.arrowUp => nodes[(current - 1) % nodes.length],
+      _ => nodes[(current + (key == forward ? 1 : -1)) % nodes.length],
+    };
+    target.requestFocus();
+    Scrollable.ensureVisible(target.context!);
+    _items[target]!.select();
     return KeyEventResult.handled;
   }
 
@@ -189,7 +227,9 @@ class SeedSelectBoxGroup extends StatefulWidget {
   /// Layout axis, vertical by default.
   final Axis direction;
 
-  /// Optional number of wrap columns.
+  /// Optional number of columns. With multiple columns, every row uses the
+  /// height of the tallest card, including the last row.
+  /// Changing the column count preserves the state of retained cards.
   final int? columns;
 
   /// Alignment of wrapped rows along their cross axis.
@@ -320,63 +360,15 @@ class _SeedSelectBoxGroupState extends State<SeedSelectBoxGroup> {
               : SeedSelectBoxLayout.vertical);
 
     Widget content;
-    if (columns != null) {
-      assert(columns > 0);
-      content = LayoutBuilder(
-        builder: (context, constraints) {
-          final width = (constraints.maxWidth - 12 * (columns - 1)) / columns;
-          if (columns == 1) {
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (int i = 0; i < widget.children.length; i++) ...[
-                  if (i > 0) const SizedBox(height: 12),
-                  SizedBox(width: width, child: widget.children[i]),
-                ],
-              ],
-            );
-          }
-          final rows = <Widget>[];
-          for (int i = 0; i < widget.children.length; i += columns) {
-            if (rows.isNotEmpty) {
-              rows.add(const SizedBox(height: 12));
-            }
-            final end = (i + columns < widget.children.length)
-                ? i + columns
-                : widget.children.length;
-            rows.add(
-              IntrinsicHeight(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (int j = i; j < end; j++) ...[
-                      if (j > i) const SizedBox(width: 12),
-                      SizedBox(width: width, child: widget.children[j]),
-                    ],
-                  ],
-                ),
-              ),
-            );
-          }
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: rows,
-          );
-        },
-      );
-    } else if (widget.direction == Axis.vertical) {
-      content = Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (int i = 0; i < widget.children.length; i++) ...[
-            if (i > 0) const SizedBox(height: SeedSpacingY.componentDefault),
-            widget.children[i],
-          ],
-        ],
+    if (columns != null || widget.direction == Axis.vertical) {
+      final columnCount = columns ?? 1;
+      assert(columnCount > 0);
+      // Keep card elements under one parent when the column count changes.
+      content = EqualHeightGrid(
+        columns: columnCount,
+        gap: columns == null ? SeedSpacingY.componentDefault : SeedDimension.x3,
+        useColumnLayout: columnCount == 1,
+        children: widget.children,
       );
     } else {
       content = Wrap(

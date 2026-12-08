@@ -132,7 +132,11 @@ export 'src/components/selection/seed_checkbox.dart';
 export 'src/components/selection/seed_radio.dart';
 export 'src/components/selection/seed_switch.dart';
 export 'src/components/selection/seed_select_box.dart';
-export 'src/components/selection/seed_select_box_group.dart';
+export 'src/components/selection/seed_select_box_group.dart'
+    show
+        SeedSelectBoxGroup,
+        SeedSelectBoxFocusCoordinator,
+        SeedSelectBoxGroupScope;
 
 // Components - Input
 export 'src/components/input/seed_text_input.dart';
