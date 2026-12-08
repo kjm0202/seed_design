@@ -2,15 +2,18 @@
 // boundary changes from 31-day month to 28-day month and back. This is not a
 // React/Flutter browser parity result or an original INC resolution.
 
+import 'dart:ui' show ImageByteFormat, Tristate;
+
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 List<SemanticsNode> _nodes(WidgetTester tester) {
   final result = <SemanticsNode>[];
@@ -370,6 +373,45 @@ void main() {
         },
       );
     }
+
+    testWidgets('announced value changes only after the wheel settles', (
+      tester,
+    ) async {
+      final passed = <int>[], committed = <int>[];
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedWheelPicker(
+            columns: [
+              SeedWheelColumn.typed<int>(
+                items: [10, 20, 30],
+                semanticsLabel: 'Count',
+                onIndexChanged: passed.add,
+                onChanged: committed.add,
+              ),
+            ],
+          ),
+        ),
+      );
+      final wheel = tester.widget<ListWheelScrollView>(
+        find.byType(ListWheelScrollView).first,
+      );
+      final controller = wheel.controller! as FixedExtentScrollController;
+      final column = find.bySemanticsLabel('Count');
+      controller.animateToItem(
+        2,
+        duration: const Duration(seconds: 1),
+        curve: Curves.linear,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(passed, [1]);
+      expect(committed, isEmpty);
+      expect(tester.getSemantics(column).value, '10');
+      expect(tester.getSemantics(column).increasedValue, '20');
+      await tester.pumpAndSettle();
+      expect(tester.getSemantics(column).value, '30');
+      expect(committed, [2]);
+    });
   });
 
   group('settling and sizing', () {
@@ -732,6 +774,193 @@ void main() {
     );
   });
 
+  group('column identity', () {
+    SemanticsData column(WidgetTester tester, String label) =>
+        _nodes(tester)
+            .singleWhere((node) => node.label == label)
+            .getSemanticsData();
+
+    FixedExtentScrollController controllerAt(WidgetTester tester, int index) =>
+        tester
+                .widget<ListWheelScrollView>(
+                  find.byType(ListWheelScrollView).at(index),
+                )
+                .controller!
+            as FixedExtentScrollController;
+
+    Future<void> press(WidgetTester tester, LogicalKeyboardKey key) async {
+      await tester.sendKeyEvent(key);
+      await tester.pumpAndSettle();
+    }
+
+    for (final overlapping in [false, true]) {
+      testWidgets('reorder keeps selection and focus with '
+          '${overlapping ? 'overlapping' : 'identical'} options', (
+        tester,
+      ) async {
+        final changes = <String>[];
+        Widget picker(List<String> ids) => seedAppSized(
+          SeedWheelPicker(
+            columns: [
+              for (final id in ids)
+                SeedWheelColumn.value(
+                  id: id,
+                  items: overlapping && id == 'second'
+                      ? const ['X', 'B', 'C', 'Y']
+                      : const ['A', 'B', 'C', 'D'],
+                  semanticsLabel: id,
+                  onValueChange: (value, _) => changes.add('$id:$value'),
+                ),
+            ],
+          ),
+        );
+        await tester.pumpWidget(picker(['first', 'second']));
+        await press(tester, LogicalKeyboardKey.tab);
+        await press(tester, LogicalKeyboardKey.arrowDown);
+        await press(tester, LogicalKeyboardKey.tab);
+        await press(tester, LogicalKeyboardKey.arrowDown);
+        await press(tester, LogicalKeyboardKey.arrowDown);
+        expect(changes, ['first:B', 'second:B', 'second:C']);
+        final first = controllerAt(tester, 0);
+        final second = controllerAt(tester, 1);
+
+        await tester.pumpWidget(picker(['second', 'first']));
+        await tester.pumpAndSettle();
+        expect(
+          [
+            column(tester, 'first').value,
+            column(tester, 'second').value,
+            column(tester, 'second').flagsCollection.isFocused ==
+                Tristate.isTrue,
+            controllerAt(tester, 0).selectedItem,
+            controllerAt(tester, 1).selectedItem,
+          ],
+          ['B', 'C', true, 2, 1],
+        );
+        expect(controllerAt(tester, 0), same(second));
+        expect(controllerAt(tester, 1), same(first));
+        expect(changes, ['first:B', 'second:B', 'second:C']);
+        await press(tester, LogicalKeyboardKey.arrowDown);
+        expect(changes.last, overlapping ? 'second:Y' : 'second:D');
+        await press(tester, LogicalKeyboardKey.tab);
+        await press(tester, LogicalKeyboardKey.arrowDown);
+        expect(changes.last, 'first:C');
+      });
+    }
+
+    testWidgets('an active drag settles on the moved column', (tester) async {
+      final steps = <String>[];
+      final changes = <String>[];
+      Widget picker(List<String> ids) => seedAppSized(
+        SeedWheelPicker(
+          columns: [
+            for (final id in ids)
+              SeedWheelColumn.value(
+                id: id,
+                items: const ['A', 'B', 'C', 'D'],
+                semanticsLabel: id,
+                onIndexChange: (_, value) => steps.add('$id:$value'),
+                onValueChange: (value, _) => changes.add('$id:$value'),
+              ),
+          ],
+        ),
+      );
+      await tester.pumpWidget(picker(['dragged', 'other']));
+      final wheel = find.byType(ListWheelScrollView).first;
+      final controller = controllerAt(tester, 0);
+      final extent = tester.widget<ListWheelScrollView>(wheel).itemExtent;
+      final gesture = await tester.startGesture(tester.getCenter(wheel));
+      await gesture.moveBy(const Offset(0, -20));
+      await gesture.moveBy(Offset(0, -extent * 1.4));
+      await tester.pump();
+      final offset = controller.offset;
+      expect(offset, greaterThan(extent / 2));
+      expect(steps, isNotEmpty);
+      expect(changes, isEmpty);
+
+      await tester.pumpWidget(picker(['other', 'dragged']));
+      expect(controllerAt(tester, 1), same(controller));
+      expect(controller.offset, offset);
+      expect(column(tester, 'dragged').value, 'A');
+      expect(changes, isEmpty);
+      await tester.pump(const Duration(milliseconds: 200));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      final selected = column(tester, 'dragged').value;
+      expect(selected, isNot('A'));
+      expect(changes, ['dragged:$selected']);
+      expect(steps, everyElement(startsWith('dragged:')));
+      expect(controllerAt(tester, 0).selectedItem, 0);
+    });
+
+    testWidgets('inserted, deleted and controlled columns use their id', (
+      tester,
+    ) async {
+      final changes = <String>[];
+      final columns = <SeedWheelColumn>[];
+      Widget picker() => seedAppSized(SeedWheelPicker(columns: columns));
+      SeedWheelColumn wheel(String id, {int? index, int initialIndex = 0}) =>
+          SeedWheelColumn.typed(
+            id: id,
+            items: const ['A', 'B', 'C', 'D'],
+            initialIndex: initialIndex,
+            index: index,
+            semanticsLabel: id,
+            valueChangeBehavior: SeedWheelPickerValueChangeBehavior.smooth,
+            onChanged: (index) => changes.add('$id:$index'),
+          );
+      columns.addAll([wheel('local'), wheel('controlled', index: 1)]);
+      await tester.pumpWidget(picker());
+      await press(tester, LogicalKeyboardKey.tab);
+      await press(tester, LogicalKeyboardKey.end);
+      expect(changes, ['local:3']);
+      final local = controllerAt(tester, 0);
+      final controlled = controllerAt(tester, 1);
+
+      columns
+        ..clear()
+        ..addAll([
+          wheel('new', initialIndex: 2),
+          wheel('controlled', index: 2),
+          wheel('local'),
+        ]);
+      await tester.pumpWidget(picker());
+      await tester.pumpAndSettle();
+      expect(controllerAt(tester, 0).selectedItem, 2);
+      expect(controllerAt(tester, 1), same(controlled));
+      expect(controlled.selectedItem, 2);
+      expect(controllerAt(tester, 2), same(local));
+      expect(local.selectedItem, 3);
+      expect(
+        column(tester, 'local').flagsCollection.isFocused,
+        Tristate.isTrue,
+      );
+
+      columns
+        ..clear()
+        ..addAll([
+          wheel('controlled', index: 0),
+          wheel('new', initialIndex: 2),
+        ]);
+      await tester.pumpWidget(picker());
+      await tester.pumpAndSettle();
+      expect(controllerAt(tester, 0), same(controlled));
+      expect(controlled.selectedItem, 0);
+      expect(column(tester, 'controlled').value, 'A');
+      expect(controllerAt(tester, 1).selectedItem, 2);
+      expect(_nodes(tester).where((node) => node.label == 'local'), isEmpty);
+      columns.add(wheel('local', initialIndex: 1));
+      await tester.pumpWidget(picker());
+      await tester.pumpAndSettle();
+      expect(controllerAt(tester, 2).selectedItem, 1);
+      expect(
+        column(tester, 'local').flagsCollection.isFocused,
+        Tristate.isFalse,
+      );
+      expect(changes, ['local:3']);
+    });
+  });
+
   group('committed value across reorder and reduced motion', () {
     Widget host(Widget child, {bool reduceMotion = false}) => MaterialApp(
       theme: SeedThemeData.light().toThemeData(),
@@ -903,6 +1132,82 @@ void main() {
         await tester.pumpAndSettle();
         expect(selectedItem(tester), 0);
       });
+    }
+  });
+
+  group('selection band rendering', () {
+    for (final time in [false, true]) {
+      testWidgets(
+        '${time ? "TimePicker" : "WheelPicker"} changes glyph color at the selection band edge',
+        (tester) async {
+          final capture = GlobalKey();
+          await tester.pumpWidget(
+            seedAppSized(
+              RepaintBoundary(
+                key: capture,
+                child: time
+                    ? const SeedTimePicker(
+                        locale: Locale('en'),
+                        defaultValue: TimeOfDay(hour: 8, minute: 0),
+                      )
+                    : SeedWheelPicker(
+                        showFog: false,
+                        columns: [
+                          SeedWheelColumn.value(
+                            items: ['8', '9'],
+                            semanticsLabel: 'Hour',
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          );
+          final wheel = find.byType(ListWheelScrollView).first;
+          final left =
+              (tester.getTopLeft(wheel).dx -
+                      tester.getTopLeft(find.byKey(capture)).dx)
+                  .round();
+          final right = left + tester.getSize(wheel).width.round();
+          final controller =
+              tester.widget<ListWheelScrollView>(wheel).controller!
+                  as FixedExtentScrollController;
+          controller.animateTo(
+            controller.offset + 44,
+            duration: const Duration(seconds: 1),
+            curve: Curves.linear,
+          );
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 500));
+          expect(find.bySemanticsLabel('Hour'), findsOneWidget);
+          final boundary = tester.renderObject<RenderRepaintBoundary>(
+            find.byKey(capture),
+          );
+          await tester.runAsync(() async {
+            final image = await boundary.toImage();
+            try {
+              final pixels = (await image.toByteData(
+                format: ImageByteFormat.rawRgba,
+              ))!;
+              int darkest(int y) {
+                var min = 255;
+                for (var x = left; x < right; x++) {
+                  final ink = pixels.getUint8(4 * (image.width * y + x));
+                  if (ink < min) min = ink;
+                }
+                return min;
+              }
+
+              // At half a row of travel the same glyph crosses y=88, the top of
+              // the 44px band in a 220px viewport. Both samples must contain ink.
+              expect(darkest(86), inInclusiveRange(100, 230));
+              expect(darkest(90), lessThan(80));
+            } finally {
+              image.dispose();
+            }
+          });
+          await tester.pumpAndSettle();
+        },
+      );
     }
   });
 }

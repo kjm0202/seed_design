@@ -147,7 +147,8 @@ export 'src/components/input/seed_field.dart' hide availableFieldInputFocusNode;
 export 'src/components/input/seed_quantity_picker.dart';
 export 'src/components/input/seed_slider.dart';
 export 'src/components/input/seed_input_button.dart';
-export 'src/components/input/seed_wheel_picker.dart';
+export 'src/components/input/seed_wheel_picker.dart'
+    hide SeedWheelPickerIndicatorScope, TimePickerWheelColumn;
 export 'src/components/input/seed_time_picker.dart';
 export 'src/components/input/seed_date_picker.dart';
 export 'src/components/input/seed_attachment_input.dart';

@@ -77,29 +77,35 @@ class SeedTimePicker extends StatefulWidget {
 
   /// Interval between selectable minutes: 1, 5, 10, 15, or 30 (default 5).
   ///
-  /// Unaligned initial minutes are snapped to the nearest available step.
+  /// Rounds the initial local selection to the nearest step. Later interval
+  /// changes round the display without overwriting the stored time or calling
+  /// [onValueChange]. A user selection uses the displayed time as its basis.
   final int minuteStep;
 
   /// Deprecated callback for the selected time; use [onValueChange].
   @Deprecated('Use onValueChange instead.')
   final ValueChanged<TimeOfDay>? onChanged;
 
-  /// Reports the selected 24-hour time when a wheel selection changes.
+  /// Reports the proposed 24-hour time when a wheel selection changes.
+  /// With [value] set, each proposal is based on that value rounded to the
+  /// current [minuteStep]. The parent applies the proposal by updating [value].
   ValueChanged<TimeOfDay>? get onValueChange => onChanged;
 
   /// Overall height of the picker.
   final double height;
 
   /// Controlled 24-hour time; null uses [defaultValue] as the local seed.
+  /// Removing a controlled value keeps the last time supplied by the parent.
   final TimeOfDay? value;
 
   /// Whether interaction is enabled (default true), and whether the user may
   /// view but not change the time (default false).
   final bool enabled, readOnly;
 
-  /// Locale for numerals, period labels, and column order. Null follows the
-  /// app locale, with English (`en_US`) as the fallback when locale data is
-  /// unavailable.
+  /// Locale for numerals, period labels, and 12-hour column order. Null
+  /// follows the app locale. When the full locale is unavailable, the picker
+  /// tries the requested language and script before the region or language,
+  /// then falls back to English (`en_US`).
   final Locale? locale;
 
   /// Optional accessible name of the entire picker.
@@ -118,30 +124,74 @@ class SeedTimePicker extends StatefulWidget {
   State<SeedTimePicker> createState() => _SeedTimePickerState();
 }
 
-class _SeedTimePickerState extends State<SeedTimePicker> {
-  late SeedTimePeriod _period;
-  late int _hour; // 1 ~ 12
-  late int _minute; // 0 ~ 59
+// Day-period position in Intl.DateTimeFormat's h12 hour/minute output.
+// Dart Intl's jm skeleton uses the locale's preferred hour cycle, and its
+// pattern data does not expose the forced 12-hour hm skeleton. The remaining
+// locales in Dart Intl's date data put the period after the minute.
+const _localesWithLeadingDayPeriod = {
+  'as',
+  'hu',
+  'ja',
+  'ko',
+  'my',
+  'si',
+  'tr',
+  'zh',
+  'zh_CN',
+  'zh_HK',
+  'zh_TW',
+};
 
+typedef _TimeWheelMeasurementInput = ({
+  String locale,
+  int minuteStep,
+  TextStyle style,
+  TextDirection direction,
+  Locale? fontLocale,
+});
+
+typedef _MeasuredTimeColumn = ({List<String> labels, double width});
+typedef _MeasuredTimeWheels = ({
+  _MeasuredTimeColumn period,
+  _MeasuredTimeColumn hour,
+  _MeasuredTimeColumn minute,
+});
+
+class _SeedTimePickerState extends State<SeedTimePicker> {
+  late TimeOfDay _localTime;
   late List<int> _minutes;
+  ({_TimeWheelMeasurementInput input, _MeasuredTimeWheels wheels})?
+  _measuredWheels;
 
   @override
   void initState() {
     super.initState();
     initializeDateFormatting();
-    _initValues();
+    _configureMinutes();
+    _localTime = _normalizeTime(widget.defaultValue);
+    PaintingBinding.instance.systemFonts.addListener(_invalidateWidths);
+  }
+
+  @override
+  void dispose() {
+    PaintingBinding.instance.systemFonts.removeListener(_invalidateWidths);
+    super.dispose();
+  }
+
+  void _invalidateWidths() {
+    setState(() => _measuredWheels = null);
   }
 
   @override
   void didUpdateWidget(SeedTimePicker oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.minuteStep != widget.minuteStep ||
-        (widget.value != null && oldWidget.value != widget.value)) {
-      _initValues(widget.value ?? _currentTime);
+    if (oldWidget.minuteStep != widget.minuteStep) _configureMinutes();
+    if (oldWidget.value case final previous? when widget.value == null) {
+      _localTime = previous;
     }
   }
 
-  void _initValues([TimeOfDay? seed]) {
+  void _configureMinutes() {
     if (!const {1, 5, 10, 15, 30}.contains(widget.minuteStep)) {
       throw ArgumentError.value(
         widget.minuteStep,
@@ -149,67 +199,107 @@ class _SeedTimePickerState extends State<SeedTimePicker> {
         'Must be one of 1, 5, 10, 15, 30',
       );
     }
-    _minutes = [];
-    for (int i = 0; i < 60; i += widget.minuteStep) {
-      _minutes.add(i);
-    }
+    _minutes = [for (var i = 0; i < 60; i += widget.minuteStep) i];
+  }
 
-    final source = seed ?? widget.value ?? widget.defaultValue;
+  TimeOfDay _normalizeTime(TimeOfDay source) {
+    final step = widget.minuteStep;
+    if (source.minute % step == 0) return source;
     // React's normalizeValueToMinuteStep: ties round up, across the hour and day.
     final totalMinutes = source.hour * 60 + source.minute;
-    final rounded =
-        (totalMinutes / widget.minuteStep).round() *
-        widget.minuteStep %
-        (24 * 60);
-    final h = rounded ~/ 60;
-    _period = h >= 12 ? SeedTimePeriod.pm : SeedTimePeriod.am;
-    _hour = h % 12 == 0 ? 12 : h % 12;
-    _minute = rounded % 60;
+    final rounded = (totalMinutes / step).round() * step % (24 * 60);
+    return TimeOfDay(hour: rounded ~/ 60, minute: rounded % 60);
   }
 
-  TimeOfDay get _currentTime {
-    int hour24;
-    if (_period == SeedTimePeriod.am) {
-      hour24 = _hour == 12 ? 0 : _hour;
-    } else {
-      hour24 = _hour == 12 ? 12 : _hour + 12;
-    }
-    return TimeOfDay(hour: hour24, minute: _minute);
+  TimeOfDay get _displayTime => _normalizeTime(widget.value ?? _localTime);
+
+  void _selectTime(TimeOfDay nextTime) {
+    if (nextTime == _displayTime) return;
+    if (widget.value == null) setState(() => _localTime = nextTime);
+    widget.onValueChange?.call(nextTime);
   }
 
-  void _notifyChange() {
-    widget.onChanged?.call(_currentTime);
-  }
+  _MeasuredTimeWheels _measureWheels(_TimeWheelMeasurementInput input) {
+    final locale = input.locale;
+    final language = Intl.shortLocale(locale);
+    final periodFormatter = DateFormat('a', locale);
+    final hourFormatter = NumberFormat('0', locale);
+    final minuteFormatter = NumberFormat('00', locale);
+    final painter = TextPainter(
+      textDirection: input.direction,
+      locale: input.fontLocale,
+      // The wheel uses SEED's static t10 typography and fixed row height.
+      textScaler: TextScaler.noScaling,
+      maxLines: 1,
+    );
 
-  bool _periodFollowsMinute(String locale) {
-    try {
-      final pattern = DateFormat.jm(locale).pattern ?? '';
-      final aIndex = pattern.indexOf('a');
-      final mIndex = pattern.indexOf('m');
-      if (aIndex < 0 || mIndex < 0) {
-        final language = Intl.shortLocale(locale);
-        return language != 'ko' && language != 'ja' && language != 'zh';
+    // Keep the localized columns at their intrinsic widths. The script-aware
+    // floor gives late-loading web fonts room when fallback glyphs are narrower.
+    _MeasuredTimeColumn measure(List<String> labels, double minGlyphRatio) {
+      var widest = 0.0;
+      final minGlyphWidth = (input.style.fontSize ?? 26.0) * minGlyphRatio;
+      for (final label in labels) {
+        painter.text = TextSpan(text: label, style: input.style);
+        painter.layout();
+        if (painter.width > widest) widest = painter.width;
+        final textFloor = label.runes.length * minGlyphWidth;
+        if (textFloor > widest) widest = textFloor;
       }
-      return aIndex >= 0 && mIndex >= 0 && aIndex > mIndex;
-    } catch (_) {
-      final language = Intl.shortLocale(locale);
-      return language != 'ko' && language != 'ja';
+      return (labels: labels, width: widest + SeedDimension.x4 * 2);
     }
+
+    try {
+      return (
+        period: measure([
+          periodFormatter.format(DateTime.utc(2020, 1, 1)),
+          periodFormatter.format(DateTime.utc(2020, 1, 1, 12)),
+        ], language == 'ko' || language == 'ja' ? 1.0 : 0.65),
+        hour: measure([
+          for (var i = 0; i < 12; i++) hourFormatter.format(i == 0 ? 12 : i),
+        ], 0.65),
+        minute: measure(_minutes.map(minuteFormatter.format).toList(), 0.65),
+      );
+    } finally {
+      painter.dispose();
+    }
+  }
+
+  _MeasuredTimeWheels _wheelsForLocale(BuildContext context, String locale) {
+    var style = context.seedTypography.t10Medium.copyWith(
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    // Match the Text widgets in the wheel, including inherited glyph metrics.
+    if (style.inherit) style = DefaultTextStyle.of(context).style.merge(style);
+    style = style.copyWith(
+      fontWeight: MediaQuery.boldTextOf(context) ? FontWeight.bold : null,
+      letterSpacing: MediaQuery.maybeLetterSpacingOverrideOf(context),
+      wordSpacing: MediaQuery.maybeWordSpacingOverrideOf(context),
+    );
+    final input = (
+      locale: locale,
+      minuteStep: widget.minuteStep,
+      style: style,
+      direction: Directionality.of(context),
+      fontLocale: Localizations.maybeLocaleOf(context),
+    );
+    final cached = _measuredWheels;
+    if (cached != null && cached.input == input) return cached.wheels;
+    final wheels = _measureWheels(input);
+    _measuredWheels = (input: input, wheels: wheels);
+    return wheels;
   }
 
   @override
   Widget build(BuildContext context) {
-    if (widget.value != null) _initValues();
     final locale = resolveSeedPickerLocale(context, widget.locale);
     final lang = Intl.shortLocale(locale);
     final korean = lang == 'ko';
     final japanese = lang == 'ja';
-    final colors = context.seedColor;
-    final typography = context.seedTypography;
 
-    final periodIndex = _period == SeedTimePeriod.am ? 0 : 1;
-    final hourIndex = _hour % 12; // 12, 1, …, 11
-    final minuteIndex = _minutes.indexOf(_minute).clamp(0, _minutes.length - 1);
+    final displayed = _displayTime;
+    final periodIndex = displayed.hour ~/ 12;
+    final hourIndex = displayed.hour % 12; // 12, 1, …, 11
+    final minuteIndex = displayed.minute ~/ widget.minuteStep;
 
     final defaultRootLabel = korean
         ? '시간 선택'
@@ -232,155 +322,53 @@ class _SeedTimePickerState extends State<SeedTimePicker> {
         ? '分'
         : 'Minute';
 
-    TextStyle itemStyle(bool isSelected) => typography.t10Medium.copyWith(
-      color: isSelected ? colors.fg.neutral : colors.fg.disabled,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
-
-    // React's time-picker columns are `flex: 0 0 auto` / `width: max-content`,
-    // while the root and selection indicator still fill 100% of the parent.
-    // Measure the widest localized value instead of distributing three equal
-    // fractions of the available width (which separates labels on desktop).
-    double intrinsicColumnWidth(
-      Iterable<String> labels, {
-      required double minimumGlyphWidthRatio,
-    }) {
-      var widest = 0.0;
-      for (final label in labels) {
-        final painter = TextPainter(
-          text: TextSpan(text: label, style: itemStyle(true)),
-          textDirection: Directionality.of(context),
-          textScaler: TextScaler.noScaling,
-          maxLines: 1,
-        )..layout();
-        if (painter.width > widest) widest = painter.width;
-        // On Flutter Web a downloadable font may not be ready during the
-        // first build. Its initial fallback glyph advances are often narrower
-        // than the final font, leaving a one-character wheel label wrapped.
-        // A script-aware floor preserves the CSS max-content intent until the
-        // actual font finishes loading, without expanding all three columns.
-        final textFloor =
-            label.runes.length *
-            (itemStyle(true).fontSize ?? 26.0) *
-            minimumGlyphWidthRatio;
-        if (textFloor > widest) widest = textFloor;
-      }
-      return widest + SeedDimension.x4 * 2;
-    }
-
-    final periodFormatter = DateFormat('a', locale);
-    final hourFormatter = NumberFormat('0', locale);
-    final minuteFormatter = NumberFormat('00', locale);
-
-    final periodColumn = SeedWheelColumn.typed<SeedTimePeriod>(
-      items: SeedTimePeriod.values,
+    final wheels = _wheelsForLocale(context, locale);
+    final periodColumn = TimePickerWheelColumn(
+      items: wheels.period.labels,
       semanticsLabel: widget.periodSemanticsLabel ?? defaultPeriodLabel,
-      semanticsValueFormatter: (item) => DateFormat(
-        'a',
-        locale,
-      ).format(DateTime(2020, 1, 1, item == SeedTimePeriod.am ? 0 : 12)),
       initialIndex: periodIndex,
       index: widget.value == null ? null : periodIndex,
-      width: intrinsicColumnWidth([
-        for (final period in SeedTimePeriod.values)
-          periodFormatter.format(
-            DateTime(2020, 1, 1, period == SeedTimePeriod.am ? 0 : 12),
-          ),
-      ], minimumGlyphWidthRatio: korean || japanese ? 1.0 : 0.65),
+      width: wheels.period.width,
       onChanged: (idx) {
-        setState(() {
-          _period = SeedTimePeriod.values[idx];
-        });
-        _notifyChange();
-      },
-      itemBuilder: (context, item, isSelected) {
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: SeedDimension.x4),
-          child: Text(
-            DateFormat(
-              'a',
-              locale,
-            ).format(DateTime(2020, 1, 1, item == SeedTimePeriod.am ? 0 : 12)),
-            textScaler: TextScaler.noScaling,
-            maxLines: 1,
-            softWrap: false,
-            style: itemStyle(isSelected),
-          ),
+        final current = _displayTime;
+        _selectTime(
+          TimeOfDay(hour: current.hour % 12 + 12 * idx, minute: current.minute),
         );
       },
     );
 
-    final hourColumn = SeedWheelColumn.typed<int>(
-      items: List.generate(12, (i) => i == 0 ? 12 : i),
+    final hourColumn = TimePickerWheelColumn(
+      items: wheels.hour.labels,
+      isHour: true,
       semanticsLabel: widget.hourSemanticsLabel ?? defaultHourLabel,
       initialIndex: hourIndex,
       index: widget.value == null ? null : hourIndex,
       looping: true,
-      width: intrinsicColumnWidth([
-        for (var hour = 1; hour <= 12; hour++) hourFormatter.format(hour),
-      ], minimumGlyphWidthRatio: 0.65),
+      width: wheels.hour.width,
       // React 3.4.0 sets the hour column's item justify-content to flex-end,
       // so one-digit hours share a trailing edge with "10".."12". centerEnd
       // is the inline end, flipping to the left in RTL like the CSS recipe.
       alignment: AlignmentDirectional.centerEnd,
-      onStepChanged: (idx, stepDelta) {
-        final prevHourIdx = _hour % 12;
-        final newScrollIndex = prevHourIdx + stepDelta;
-        final cycleDelta = (newScrollIndex / 12).floor();
-        setState(() {
-          if (cycleDelta.isOdd) {
-            _period = _period == SeedTimePeriod.am
-                ? SeedTimePeriod.pm
-                : SeedTimePeriod.am;
-          }
-          _hour = idx == 0 ? 12 : idx;
-        });
-        _notifyChange();
-      },
-      itemBuilder: (context, item, isSelected) {
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: SeedDimension.x4),
-          child: Text(
-            NumberFormat('0', locale).format(item),
-            textScaler: TextScaler.noScaling,
-            maxLines: 1,
-            softWrap: false,
-            style: itemStyle(isSelected),
-          ),
-        );
+      onStepChanged: (_, stepDelta) {
+        final current = _displayTime;
+        final hour = (current.hour + stepDelta) % 24;
+        _selectTime(TimeOfDay(hour: hour, minute: current.minute));
       },
     );
 
-    final minuteColumn = SeedWheelColumn.typed<int>(
-      items: _minutes,
+    final minuteColumn = TimePickerWheelColumn(
+      items: wheels.minute.labels,
       semanticsLabel: widget.minuteSemanticsLabel ?? defaultMinuteLabel,
       initialIndex: minuteIndex,
       index: widget.value == null ? null : minuteIndex,
       looping: _minutes.length > 1,
-      width: intrinsicColumnWidth([
-        for (final minute in _minutes) minuteFormatter.format(minute),
-      ], minimumGlyphWidthRatio: 0.65),
+      width: wheels.minute.width,
       onChanged: (idx) {
-        setState(() {
-          _minute = _minutes[idx];
-        });
-        _notifyChange();
-      },
-      itemBuilder: (context, item, isSelected) {
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: SeedDimension.x4),
-          child: Text(
-            NumberFormat('00', locale).format(item),
-            textScaler: TextScaler.noScaling,
-            maxLines: 1,
-            softWrap: false,
-            style: itemStyle(isSelected),
-          ),
-        );
+        _selectTime(TimeOfDay(hour: _displayTime.hour, minute: _minutes[idx]));
       },
     );
 
-    final periodFollowsMinute = _periodFollowsMinute(locale);
+    final periodFollowsMinute = !_localesWithLeadingDayPeriod.contains(locale);
     final orderedColumns = periodFollowsMinute
         ? [hourColumn, minuteColumn, periodColumn]
         : [periodColumn, hourColumn, minuteColumn];
