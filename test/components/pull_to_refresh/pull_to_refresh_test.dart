@@ -1,11 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_host.dart';
 
 SeedProgressCircle indicator(WidgetTester tester) =>
     tester.widget<SeedProgressCircle>(find.byType(SeedProgressCircle));
@@ -20,6 +21,8 @@ Future<TestGesture> startPull(
   await tester.pump();
   return gesture;
 }
+
+Widget _pullList() => ListView(children: const [SizedBox(height: 1200)]);
 
 void main() {
   for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
@@ -330,6 +333,95 @@ void main() {
     await tester.pumpAndSettle();
     expect(refreshes, 0);
     expect(indicator(tester).value, 0);
+  });
+
+  for (final threshold in [60.0, 88.0, 120.0]) {
+    testWidgets('indicator travel is independent of threshold $threshold', (
+      tester,
+    ) async {
+      final pending = Completer<void>();
+      var ready = 0;
+      var refreshes = 0;
+      await tester.pumpWidget(
+        seedApp(
+          SeedPullToRefresh(
+            threshold: threshold,
+            displacementMultiplier: 1,
+            onReady: () => ready++,
+            onRefresh: () {
+              refreshes++;
+              return pending.future;
+            },
+            child: ListView(children: const [SizedBox(height: 1200)]),
+          ),
+        ),
+      );
+
+      final circle = find.byType(SeedProgressCircle);
+      expect(tester.getCenter(circle).dy, -44);
+      final gesture = await startPull(tester);
+      await gesture.moveBy(const Offset(0, 60));
+      await tester.pump();
+      expect(tester.getCenter(circle).dy, 16);
+      expect(indicator(tester).value, 60 / threshold);
+      expect(ready, 0, reason: 'equality does not make the pull ready');
+      if (threshold > 60) {
+        await gesture.moveBy(Offset(0, threshold - 60));
+        await tester.pump();
+        expect(ready, 0);
+        expect(tester.getCenter(circle).dy, 44);
+      }
+      await gesture.moveBy(const Offset(0, 1));
+      await tester.pump();
+      expect(ready, 1);
+      expect(refreshes, 0);
+
+      await gesture.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(refreshes, 1);
+      expect(indicator(tester).value, isNull);
+      final loadingCenter = threshold == 60 ? 16.0 : 44.0;
+      expect(tester.getCenter(circle).dy, loadingCenter);
+      pending.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(
+        tester.getCenter(circle).dy,
+        closeTo(
+          loadingCenter + (-44 - loadingCenter) * Curves.ease.transform(0.5),
+          0.001,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(circle).dy, -44);
+    });
+  }
+
+  testWidgets('explicit displacement and edgeOffset position a custom circle', (
+    tester,
+  ) async {
+    const circle = Key('custom-circle');
+    await tester.pumpWidget(
+      seedApp(
+        SeedPullToRefresh(
+          displacement: 40,
+          edgeOffset: 12,
+          displacementMultiplier: 1,
+          onRefresh: () async {},
+          indicatorBuilder: (_) => const SizedBox(key: circle, height: 32),
+          child: ListView(children: const [SizedBox(height: 1200)]),
+        ),
+      ),
+    );
+    expect(tester.getCenter(find.byKey(circle)).dy, -36);
+    final gesture = await startPull(tester);
+    await gesture.moveBy(const Offset(0, 100));
+    await tester.pump();
+    expect(tester.getCenter(find.byKey(circle)).dy, 52);
+    await gesture.cancel();
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(find.byKey(circle)).dy, -36);
   });
 
   testWidgets('configured threshold and multiplier work with short content', (
@@ -1236,7 +1328,300 @@ void main() {
     }
   });
 
+  group('pull cancellation and consecutive contacts', () {
+    for (final surface in [const Size(390, 844), const Size(800, 800)]) {
+      testWidgets('READY pointer cancel then new full contact $surface', (
+        tester,
+      ) async {
+        await tester.binding.setSurfaceSize(surface);
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final starts = <SeedPullToRefreshDetails>[];
+        final ends = <SeedPullToRefreshDetails>[];
+        var ready = 0;
+        var refreshes = 0;
+        await tester.pumpWidget(
+          seedApp(
+            SeedPullToRefresh(
+              onPullStart: starts.add,
+              onPullEnd: ends.add,
+              onReady: () => ready++,
+              onRefresh: () async => refreshes++,
+              child: ListView(children: const [SizedBox(height: 1200)]),
+            ),
+          ),
+        );
+
+        final x = surface.width / 2;
+        final cancelled = await tester.startGesture(Offset(x, 100));
+        await cancelled.moveTo(Offset(x, 130));
+        await cancelled.moveTo(Offset(x, 260));
+        await tester.pump();
+        expect(starts.single.originY, 130);
+        expect(ready, 1);
+        await cancelled.cancel();
+        await tester.pumpAndSettle();
+        expect(ends.single.originY, isNull);
+        expect(ends.single.positionY, isNull);
+        expect(ends.single.displacement, 0);
+        expect(refreshes, 0);
+        expect(indicator(tester).value, 0);
+
+        final fresh = await tester.startGesture(Offset(x, 180));
+        await fresh.moveTo(Offset(x, 210));
+        await fresh.moveTo(Offset(x, 340));
+        await tester.pump();
+        expect(starts.last.originY, 210);
+        expect(ready, 2);
+        expect(refreshes, 0);
+        await fresh.up();
+        await tester.pumpAndSettle();
+        expect(ends.length, 2);
+        expect(ends.last.originY, 210);
+        expect(ends.last.positionY, 340);
+        expect(ends.last.displacement, 97.5);
+        expect(refreshes, 1);
+      });
+
+      testWidgets('third allowed row oscillates around threshold $surface', (
+        tester,
+      ) async {
+        await tester.binding.setSurfaceSize(surface);
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        const allowed = Key('third allowed row');
+        final starts = <SeedPullToRefreshDetails>[];
+        final moves = <SeedPullToRefreshDetails>[];
+        final ends = <SeedPullToRefreshDetails>[];
+        var ready = 0;
+        var refreshes = 0;
+        await tester.pumpWidget(
+          seedApp(
+            SeedPullToRefresh(
+              onPullStart: starts.add,
+              onPullMove: moves.add,
+              onPullEnd: ends.add,
+              onReady: () => ready++,
+              onRefresh: () async => refreshes++,
+              child: ListView(
+                children: const [
+                  SizedBox(height: 96),
+                  SeedPullToRefreshPreventPull(child: SizedBox(height: 96)),
+                  SizedBox(key: allowed, height: 96),
+                  SeedPullToRefreshPreventPull(child: SizedBox(height: 96)),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        final down = tester.getCenter(find.byKey(allowed));
+        final first = await tester.startGesture(down);
+        for (final offset in [4.0, 12.0, kTouchSlop]) {
+          await first.moveTo(down.translate(0, offset));
+          await tester.pump();
+          expect(starts, isEmpty);
+        }
+        await first.moveTo(down.translate(0, 25));
+        await tester.pump();
+        expect(starts.single.originY, down.dy + 25);
+        expect(starts.single.displacement, 0);
+
+        for (final offset in [90.0, 111.0, 117.0, 123.0, 132.0, 105.0, 150.0]) {
+          await first.moveTo(down.translate(0, offset));
+          await tester.pump();
+          final displacement = (offset - 25) * 0.75;
+          expect(moves.last.originY, down.dy + 25);
+          expect(moves.last.positionY, down.dy + offset);
+          expect(moves.last.displacement, displacement);
+          expect(indicator(tester).value, (displacement / 88).clamp(0, 1));
+          expect(ready, offset == 150 ? 1 : 0);
+          expect(refreshes, 0);
+        }
+        await first.moveTo(down.translate(0, 132));
+        await tester.pump();
+        expect(moves.last.displacement, 80.25);
+        await first.up();
+        await tester.pumpAndSettle();
+        expect(ends.single.displacement, 80.25);
+        expect(refreshes, 0);
+
+        final fresh = await tester.startGesture(down);
+        await fresh.moveTo(down.translate(0, 25));
+        await fresh.moveTo(down.translate(0, 150));
+        await tester.pump();
+        expect(starts.length, 2);
+        expect(starts.last.originY, down.dy + 25);
+        expect(moves.last.displacement, 93.75);
+        expect(ready, 2);
+        await fresh.up();
+        await tester.pumpAndSettle();
+        expect(ends.last.displacement, 93.75);
+        expect(refreshes, 1);
+      });
+
+      testWidgets(
+        'tab switch before old pointer-up preserves one refresh $surface',
+        (tester) async {
+          await tester.binding.setSurfaceSize(surface);
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+          const secondPanel = Key('second panel');
+          final firstRefresh = Completer<void>();
+          final starts = <SeedPullToRefreshDetails>[];
+          final moves = <SeedPullToRefreshDetails>[];
+          final ends = <SeedPullToRefreshDetails>[];
+          var selected = 0;
+          var ready = 0;
+          var refreshes = 0;
+          await tester.pumpWidget(
+            seedApp(
+              StatefulBuilder(
+                builder: (context, setState) => Column(
+                  children: [
+                    SeedTabs(
+                      items: const [
+                        SeedTabItem(label: 'Tab 1', value: '1'),
+                        SeedTabItem(label: 'Tab 2', value: '2'),
+                      ],
+                      selectedIndex: selected,
+                      onTabSelected: (next) => setState(() => selected = next),
+                      fill: true,
+                    ),
+                    Expanded(
+                      child: IndexedStack(
+                        index: selected,
+                        children: [
+                          SeedPullToRefresh(
+                            onPullStart: starts.add,
+                            onPullMove: moves.add,
+                            onPullEnd: ends.add,
+                            onReady: () => ready++,
+                            onRefresh: () async {
+                              if (++refreshes == 1) await firstRefresh.future;
+                            },
+                            child: ListView(
+                              children: const [SizedBox(height: 1200)],
+                            ),
+                          ),
+                          const ColoredBox(
+                            key: secondPanel,
+                            color: Colors.white,
+                            child: SizedBox.expand(),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+
+          final down = Offset(surface.width / 2, 140);
+          final held = await tester.startGesture(down);
+          await held.moveTo(down.translate(0, 25));
+          await held.moveTo(down.translate(0, 160));
+          await tester.pump();
+          expect(starts.single.originY, down.dy + 25);
+          expect(moves.single.displacement, 101.25);
+          expect(ready, 1);
+
+          await tester.tap(find.text('Tab 2'), kind: PointerDeviceKind.mouse);
+          await tester.pump();
+          expect(find.byKey(secondPanel).hitTestable(), findsOneWidget);
+          expect(refreshes, 0);
+          await held.up();
+          await tester.pump();
+          expect(ends.single.displacement, 101.25);
+          expect(refreshes, 1);
+          await tester.tap(find.text('Tab 1'), kind: PointerDeviceKind.mouse);
+          await tester.pump();
+          expect(indicator(tester).value, isNull);
+
+          final whileLoading = await tester.startGesture(down);
+          await whileLoading.moveTo(down.translate(0, 25));
+          await whileLoading.moveTo(down.translate(0, 160));
+          await whileLoading.up();
+          await tester.pump();
+          expect(starts.length, 1);
+          expect(ready, 1);
+          expect(refreshes, 1);
+          firstRefresh.complete();
+          await tester.pumpAndSettle();
+
+          final afterLoad = await tester.startGesture(down);
+          await afterLoad.moveTo(down.translate(0, 32));
+          await afterLoad.moveTo(down.translate(0, 142));
+          await tester.pump();
+          expect(starts.last.originY, down.dy + 32);
+          expect(moves.last.displacement, 82.5);
+          expect(indicator(tester).value, 82.5 / 88);
+          await afterLoad.up();
+          await tester.pumpAndSettle();
+          expect(ends.last.displacement, 82.5);
+          expect(refreshes, 1);
+
+          final fresh = await tester.startGesture(down);
+          await fresh.moveTo(down.translate(0, 25));
+          await fresh.moveTo(down.translate(0, 160));
+          await tester.pump();
+          expect(starts.length, 3);
+          expect(starts.last.originY, down.dy + 25);
+          expect(ready, 2);
+          await fresh.up();
+          await tester.pumpAndSettle();
+          expect(refreshes, 2);
+        },
+      );
+    }
+  });
+
   group('release timing', () {
+    testWidgets(
+      'short release returns content and indicator along CSS ease over 300ms',
+      (tester) async {
+        await tester.pumpWidget(
+          seedApp(
+            MediaQuery(
+              data: const MediaQueryData(),
+              child: Center(
+                child: SeedPullToRefresh(
+                  onRefresh: () async => fail('A short pull must not refresh'),
+                  child: _pullList(),
+                ),
+              ),
+            ),
+          ),
+        );
+        final content = find.byType(ListView);
+        final indicator = find.byType(SeedProgressCircle);
+        final rest = [
+          for (final f in [content, indicator]) tester.getTopLeft(f).dy,
+        ];
+        final gesture = await startPull(tester);
+        await gesture.moveBy(const Offset(0, 80));
+        await tester.pumpAndSettle();
+        final pulled = [
+          for (final f in [content, indicator]) tester.getTopLeft(f).dy,
+        ];
+        await gesture.up();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 150));
+        for (final (i, f) in [content, indicator].indexed) {
+          expect(pulled[i], greaterThan(rest[i]));
+          expect(
+            tester.getTopLeft(f).dy,
+            closeTo(
+              pulled[i] + (rest[i] - pulled[i]) * Curves.ease.transform(0.5),
+              0.1,
+            ),
+          );
+        }
+        await tester.pump(const Duration(milliseconds: 150));
+        expect([
+          for (final f in [content, indicator]) tester.getTopLeft(f).dy,
+        ], rest);
+      },
+    );
+
     for (final surface in const [Size(800, 800), Size(390, 844)]) {
       testWidgets('release timeline, overlapping retry blocked $surface', (
         tester,
@@ -1468,5 +1853,173 @@ void main() {
       await tester.pumpAndSettle();
       expect(refreshes, 1);
     });
+  });
+
+  group('pull gesture callbacks', () {
+    testWidgets('short release reports pull start, move and end details', (
+      tester,
+    ) async {
+      final events = <String>[];
+      final samples = <SeedPullToRefreshDetails>[];
+      ValueChanged<SeedPullToRefreshDetails> observe(String phase) =>
+          (details) {
+            events.add(phase);
+            samples.add(details);
+          };
+      await tester.pumpWidget(
+        seedApp(
+          SeedPullToRefresh(
+            onPullStart: observe('start'),
+            onPullMove: observe('move'),
+            onPullEnd: observe('end'),
+            onReady: () => events.add('ready'),
+            onRefresh: () async => events.add('refresh'),
+            child: _pullList(),
+          ),
+        ),
+      );
+
+      final pull = await startPull(tester);
+      expect(events, ['start']);
+      await pull.moveBy(const Offset(0, 30));
+      await tester.pump();
+      final circle = tester.widget<SeedProgressCircle>(
+        find.byType(SeedProgressCircle),
+      );
+      expect(circle.size, 24);
+      expect(circle.value, closeTo(22.5 / 88, .00001));
+      await pull.up();
+      await tester.pumpAndSettle();
+      expect(events, ['start', 'move', 'end']);
+      expect(samples.map((sample) => sample.originY), [130, 130, 130]);
+      expect(samples.map((sample) => sample.positionY), [130, 160, 160]);
+      expect(samples.map((sample) => sample.displacement), [0, 22.5, 22.5]);
+      expect(samples.map((sample) => sample.displacementRatio), [
+        0,
+        22.5 / 88,
+        22.5 / 88,
+      ]);
+
+      events.clear();
+      final startOnly = await startPull(tester);
+      await startOnly.up();
+      await tester.pumpAndSettle();
+      expect(events, ['start', 'end']);
+      expect(samples.last.displacement, 0);
+      expect(samples.last.positionY, 130);
+    });
+
+    for (final abort in ['pointer cancel', 'second pointer', 'disable']) {
+      testWidgets('$abort ends a ready pull once and resets its details', (
+        tester,
+      ) async {
+        final ends = <SeedPullToRefreshDetails>[];
+        var refreshes = 0;
+        Widget host({bool enabled = true}) => seedApp(
+          SeedPullToRefresh(
+            enabled: enabled,
+            onPullEnd: ends.add,
+            onRefresh: () async => refreshes++,
+            child: _pullList(),
+          ),
+        );
+        await tester.pumpWidget(host());
+        final pull = await startPull(tester);
+        await pull.moveBy(const Offset(0, 140));
+        await tester.pump();
+        expect(ends, isEmpty);
+
+        switch (abort) {
+          case 'pointer cancel':
+            await pull.cancel();
+          case 'second pointer':
+            final other = await tester.startGesture(const Offset(300, 260));
+            await other.up();
+            await pull.up();
+          case 'disable':
+            await tester.pumpWidget(host(enabled: false));
+            await pull.up();
+        }
+        await tester.pumpAndSettle();
+        expect(ends, hasLength(1));
+        expect(ends.single.displacement, 0);
+        expect(ends.single.displacementRatio, 0);
+        expect(ends.single.originY, isNull);
+        expect(ends.single.positionY, isNull);
+        expect(refreshes, 0);
+      });
+    }
+  });
+
+  testWidgets('custom indicator tracks pull progress, loading and reset', (
+    tester,
+  ) async {
+    const indicator = Key('custom pull indicator');
+    final events = <String>[];
+    final pending = Completer<void>();
+    await tester.pumpWidget(
+      seedApp(
+        SeedPullToRefresh(
+          onPullStart: (_) => events.add('start'),
+          onPullMove: (details) => events.add('move:${details.displacement}'),
+          onPullEnd: (details) => events.add('end:${details.displacement}'),
+          onReady: () => events.add('ready'),
+          onRefresh: () {
+            events.add('refresh');
+            return pending.future;
+          },
+          edgeOffset: 10,
+          displacement: 50,
+          indicatorBuilder: (value) => SizedBox(
+            key: indicator,
+            width: 64,
+            height: 36,
+            child: Text(
+              value == null ? 'Loading' : '${(value * 100).round()}%',
+            ),
+          ),
+          child: _pullList(),
+        ),
+      ),
+    );
+
+    final visual = find.byKey(indicator);
+    expect(find.byType(SeedProgressCircle), findsNothing);
+    expect(find.text('0%'), findsOneWidget);
+    final pull = await startPull(tester);
+    await pull.moveBy(const Offset(0, 60));
+    await tester.pump();
+    expect(find.text('51%'), findsOneWidget);
+    expect(
+      tester.getCenter(visual, warnIfMissed: false),
+      const Offset(400, 17),
+    );
+    await pull.moveBy(const Offset(0, 80));
+    await tester.pump();
+    expect(find.text('100%'), findsOneWidget);
+    expect(
+      tester.getCenter(visual, warnIfMissed: false),
+      const Offset(400, 60),
+    );
+    await pull.up();
+    await tester.pump();
+    expect(find.text('Loading'), findsOneWidget);
+    expect(events, [
+      'start',
+      'move:45.0',
+      'move:105.0',
+      'ready',
+      'end:105.0',
+      'refresh',
+    ]);
+    pending.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('0%'), findsOneWidget);
+
+    events.clear();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(events, ['refresh']);
   });
 }

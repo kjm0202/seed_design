@@ -1,17 +1,51 @@
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../foundations/dimensions/seed_dimension.dart';
+import '../../theme/seed_theme.dart';
 import 'seed_progress_circle.dart';
+
+const _indicatorExtent = SeedDimension.x6 + 2 * SeedDimension.x8;
+
+/// Position and displacement of a recognized pull-to-refresh gesture.
+class SeedPullToRefreshDetails {
+  const SeedPullToRefreshDetails._({
+    this.originY,
+    this.positionY,
+    this.displacement = 0,
+    this.displacementRatio = 0,
+  });
+
+  /// Global vertical origin in logical pixels. Retreating past it resets it.
+  /// Null when the pull was cancelled.
+  final double? originY;
+
+  /// Last global vertical position in logical pixels, or null on cancellation.
+  final double? positionY;
+
+  /// Nonnegative pull distance after applying the displacement multiplier.
+  /// Can exceed the refresh threshold and returns to zero on cancellation.
+  final double displacement;
+
+  /// Displacement relative to the refresh threshold, clamped between 0 and 1.
+  final double displacementRatio;
+}
 
 /// Pulls content down with a determinate indicator, then refreshes on release.
 ///
 /// Like SEED React, the pull becomes ready above [threshold], after applying
-/// [displacementMultiplier] to the pointer movement. Only releasing a ready
-/// pull starts [onRefresh]; cancelling or retreating below the threshold does not.
+/// [displacementMultiplier] to the pointer movement. Releasing a ready pull
+/// starts [onRefresh]. Releasing below the threshold or cancelling returns the
+/// indicator to rest.
+///
+/// Press Enter or Space with keyboard focus on the refresh area, or use the
+/// localized Refresh action in the accessibility menu, to refresh while idle.
 class SeedPullToRefresh extends StatefulWidget {
-  /// Wraps a scrollable [child] with a pointer-driven refresh indicator.
+  /// Wraps a scrollable [child] with a pull-to-refresh indicator and refresh action.
   ///
   /// [onRefresh] completes the loading state even when its future throws.
   /// [onReady] corresponds to React's `onPtrReady`; [onRefresh] corresponds
@@ -21,11 +55,15 @@ class SeedPullToRefresh extends StatefulWidget {
     required this.child,
     required this.onRefresh,
     this.onReady,
+    this.onPullStart,
+    this.onPullMove,
+    this.onPullEnd,
+    this.indicatorBuilder,
     this.enabled = true,
     this.preventPull = false,
     this.threshold = 88,
     this.displacementMultiplier = 0.75,
-    this.displacement = 40,
+    this.displacement = _indicatorExtent / 2,
     this.edgeOffset = 0,
     this.notificationPredicate,
   }) : assert(threshold > 0),
@@ -34,11 +72,27 @@ class SeedPullToRefresh extends StatefulWidget {
   /// Scrollable content whose top-edge pull gesture can trigger refresh.
   final Widget child;
 
-  /// Invoked once when a ready pull is released; may return a future.
+  /// Invoked once when a ready pull is released or a refresh action is activated.
   final Future<void> Function() onRefresh;
 
-  /// Called on entering the ready state after crossing [threshold].
+  /// Called for each delivered move with a displacement above [threshold].
   final VoidCallback? onReady;
+
+  /// Called when a downward drag starts a pull at the scrollable's top edge.
+  final ValueChanged<SeedPullToRefreshDetails>? onPullStart;
+
+  /// Called on subsequent pull moves, including retreats to zero.
+  final ValueChanged<SeedPullToRefreshDetails>? onPullMove;
+
+  /// Called when a recognized pull is released or cancelled, even below
+  /// [threshold]. Release reports the last pull details before [onRefresh].
+  /// Cancellation reports zero displacement and null coordinates.
+  final ValueChanged<SeedPullToRefreshDetails>? onPullEnd;
+
+  /// Builds the indicator with progress between 0 and 1, or null while loading.
+  /// The component positions, fades, and ignores pointer input on the indicator.
+  /// Defaults to a 24 dp [SeedProgressCircle].
+  final Widget Function(double? value)? indicatorBuilder;
 
   /// [enabled] gates refresh; [preventPull] excludes the entire subtree.
   ///
@@ -52,9 +106,14 @@ class SeedPullToRefresh extends StatefulWidget {
   /// Multiplier applied to pointer movement. React defaults to 0.75.
   final double displacementMultiplier;
 
-  /// Flutter layout options: resting indicator center and top inset.
-  /// These do not change the gesture's [threshold].
-  final double displacement, edgeOffset;
+  /// Fully revealed indicator center from the top inset.
+  /// Defaults to 44 logical pixels.
+  /// The indicator travels within a fixed 88 logical pixel extent.
+  final double displacement;
+
+  /// Top inset added to the indicator's center position. Defaults to zero.
+  final double edgeOffset;
+
   /// Optional Flutter notification filter for the scrollable being observed.
   final ScrollNotificationPredicate? notificationPredicate;
 
@@ -65,7 +124,13 @@ class SeedPullToRefresh extends StatefulWidget {
 
 enum _PullState { idle, pulling, ready, loading }
 
+const _cancelledPull = SeedPullToRefreshDetails._();
+
 class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
+  final FocusNode _refreshFocus = FocusNode(debugLabel: 'SeedPullToRefresh');
+  late ScrollBehavior _scrollBehavior;
+  late CustomSemanticsAction _refreshAction;
+  bool _showRefreshFocus = false;
   _PullState _state = _PullState.idle;
   int? _pointer;
   final Set<int> _downPointers = {};
@@ -85,6 +150,38 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
   bool get _canPull => widget.enabled && !widget.preventPull;
   bool get _dragging =>
       _state == _PullState.pulling || _state == _PullState.ready;
+  bool get _canActivateRefresh =>
+      _canPull && _state == _PullState.idle && _originY == null;
+  double get _displacementRatio => (_offset / widget.threshold).clamp(0.0, 1.0);
+
+  SeedPullToRefreshDetails get _pullDetails => SeedPullToRefreshDetails._(
+    originY: _originY,
+    positionY: _pointerY,
+    displacement: _offset,
+    displacementRatio: _displacementRatio,
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final localizations = Localizations.of<MaterialLocalizations>(
+      context,
+      MaterialLocalizations,
+    );
+    _refreshAction = CustomSemanticsAction(
+      label: localizations?.refreshIndicatorSemanticLabel ?? 'Refresh',
+    );
+    final behavior = ScrollConfiguration.of(context);
+    _scrollBehavior = behavior.copyWith(
+      overscroll: false,
+      dragDevices: {...behavior.dragDevices, PointerDeviceKind.mouse},
+      physics: _PullScrollPhysics(
+        hold: () => _offset > 0 && _dragging,
+        isRoot: _isPullRoot,
+        parent: const ClampingScrollPhysics(),
+      ),
+    );
+  }
 
   @override
   void didUpdateWidget(covariant SeedPullToRefresh oldWidget) {
@@ -93,13 +190,26 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
       // React disableEvent aborts the visible pull without clearing
       // originRef. The held contact is released only by end/cancel, so it may
       // start another pull if re-enabled before the finger is lifted.
-      if (_dragging) {
+      if (_originY != null) {
         _rearmAfterDisable = _pointer != null && _dragAccepted;
+        final notify = widget.onPullEnd;
+        if (notify != null) {
+          // The observer may update its host. didUpdateWidget runs during build.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) notify(_cancelledPull);
+          });
+        }
       }
       _originY = null;
       _offset = 0;
       _state = _PullState.idle;
     }
+  }
+
+  @override
+  void dispose() {
+    _refreshFocus.dispose();
+    super.dispose();
   }
 
   void _reset() {
@@ -111,6 +221,18 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
     _rearmAfterLoading = false;
     _offset = 0;
     _state = _PullState.idle;
+  }
+
+  void _abortPull() {
+    final hadPull = _originY != null;
+    setState(_reset);
+    if (hadPull) widget.onPullEnd?.call(_cancelledPull);
+  }
+
+  void _notifyPullStart(double origin) {
+    widget.onPullStart?.call(
+      SeedPullToRefreshDetails._(originY: origin, positionY: origin),
+    );
   }
 
   void _down(PointerDownEvent event) {
@@ -125,7 +247,7 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
         _dragAccepted = false;
         _rearmAfterLoading = false;
       } else {
-        setState(_reset);
+        _abortPull();
       }
       return;
     }
@@ -147,9 +269,11 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
   }
 
   void _move(PointerMoveEvent event) {
-    if (event.pointer != _pointer) return;
+    // Flutter retains the down-event hit test even if this subtree is removed.
+    if (!mounted || event.pointer != _pointer) return;
     if (event.buttons != kPrimaryButton) {
-      setState(_reset);
+      // Only the pending Future can settle a refresh already in progress.
+      if (_state != _PullState.loading) _abortPull();
       return;
     }
     final previousY = _pointerY;
@@ -175,6 +299,7 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
         _offset = 0;
         _state = _PullState.pulling;
       });
+      _notifyPullStart(_pointerY);
     }
   }
 
@@ -183,15 +308,20 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
     if (!_canPull || origin == null) return;
     final distance = (_pointerY - origin) * widget.displacementMultiplier;
     final ready = distance > widget.threshold;
-    setState(() {
-      // React keeps this contact in "pulling" and rebases y0 whenever the
-      // displacement reaches zero or turns negative (usePullToRefresh.ts).
-      // Clearing the origin here instead would require a fresh scroll
-      // notification before the SAME finger could pull down again.
-      if (distance <= 0) _originY = _pointerY;
-      _offset = math.max(0, distance);
-      _state = ready ? _PullState.ready : _PullState.pulling;
-    });
+    // Keep the contact and follow the finger when it retreats past the origin.
+    if (distance <= 0) _originY = _pointerY;
+    final offset = math.max(0.0, distance);
+    final state = ready ? _PullState.ready : _PullState.pulling;
+    final wasDragging = _dragging;
+    if (offset != _offset || state != _state) {
+      setState(() {
+        _offset = offset;
+        _state = state;
+      });
+    }
+    if (wasDragging || offset > 0) {
+      widget.onPullMove?.call(_pullDetails);
+    }
     // React usePullToRefresh invokes onPtrReady for *every* delivered move
     // above the threshold, including moves while already in the ready state.
     if (ready) widget.onReady?.call();
@@ -218,15 +348,19 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
   }
 
   bool _scrollNotification(ScrollNotification notification) {
-    if (!(widget.notificationPredicate?.call(notification) ??
+    if (!mounted ||
+        !(widget.notificationPredicate?.call(notification) ??
             notification.depth == 0) ||
         notification.metrics.axisDirection != AxisDirection.down) {
       return false;
     }
     final metrics = notification.metrics;
     final overshoot = math.min(0.0, metrics.pixels - metrics.minScrollExtent);
-    if (_scrollOvershoot != overshoot) {
+    // The translation only uses overshoot while the indicator is visible.
+    if (_scrollOvershoot != overshoot && _offset > 0) {
       setState(() => _scrollOvershoot = overshoot);
+    } else {
+      _scrollOvershoot = overshoot;
     }
     if (_pointer == null) {
       return false;
@@ -263,7 +397,9 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
         (_pointerDeviceKind != PointerDeviceKind.touch ||
             details.globalPosition.dy - _pointerDownY > kTouchSlop) &&
         details.delta.dy > 0) {
-      _originY = details.globalPosition.dy;
+      final origin = details.globalPosition.dy;
+      _originY = origin;
+      _notifyPullStart(origin);
     }
     // ScrollEnd and ballistic updates are deliberately not release events.
     // In particular, bouncing scroll physics can emit them while still held.
@@ -289,17 +425,63 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
       return;
     }
     final refresh = !cancelled && _canPull && _state == _PullState.ready;
+    final notify = _originY == null ? null : widget.onPullEnd;
+    final details = notify == null || cancelled ? _cancelledPull : _pullDetails;
+    _pointer = null;
+    _originY = null;
+    _dragAccepted = false;
+    _rearmAfterDisable = false;
+    _rearmAfterLoading = false;
+    if (refresh) {
+      try {
+        notify?.call(details);
+      } finally {
+        _startRefresh();
+      }
+    } else {
+      _scrollAtTop = false;
+      if (_state != _PullState.idle) {
+        setState(() {
+          _state = _PullState.idle;
+          _offset = 0;
+        });
+      }
+      notify?.call(details);
+    }
+  }
+
+  void _activateRefresh() {
+    if (mounted && _canActivateRefresh) _startRefresh();
+  }
+
+  KeyEventResult _handleRefreshKey(FocusNode node, KeyEvent event) {
+    if (!mounted || !node.hasPrimaryFocus || !_canPull) {
+      return KeyEventResult.ignored;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isAltPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isMetaPressed ||
+        keyboard.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.enter &&
+        key != LogicalKeyboardKey.numpadEnter &&
+        key != LogicalKeyboardKey.space) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent) _activateRefresh();
+    return KeyEventResult.handled;
+  }
+
+  void _startRefresh() {
     setState(() {
-      _pointer = null;
       _originY = null;
-      _dragAccepted = false;
-      if (!refresh) _scrollAtTop = false;
-      _rearmAfterDisable = false;
-      _rearmAfterLoading = false;
-      _state = refresh ? _PullState.loading : _PullState.idle;
-      _offset = refresh ? widget.threshold : 0;
+      _state = _PullState.loading;
+      _offset = widget.threshold;
     });
-    if (refresh) _refresh();
+    _refresh();
   }
 
   Future<void> _refresh() async {
@@ -328,8 +510,45 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
 
   @override
   Widget build(BuildContext context) {
-    final behavior = ScrollConfiguration.of(context);
-    final ratio = (_offset / widget.threshold).clamp(0.0, 1.0);
+    return Focus(
+      focusNode: _refreshFocus,
+      canRequestFocus: _canPull,
+      includeSemantics: false,
+      onKeyEvent: _handleRefreshKey,
+      onFocusChange: (_) {
+        final focused = _refreshFocus.hasPrimaryFocus;
+        if (mounted && focused != _showRefreshFocus) {
+          setState(() => _showRefreshFocus = focused);
+        }
+      },
+      child: Semantics(
+        container: true,
+        explicitChildNodes: true,
+        focusable: _canPull,
+        focused: _canPull && _showRefreshFocus,
+        label: _canPull ? _refreshAction.label : null,
+        customSemanticsActions: _canActivateRefresh
+            ? {_refreshAction: _activateRefresh}
+            : null,
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            border: _canPull && _showRefreshFocus
+                ? Border.all(
+                    color: context.seedColor.stroke.focusRing,
+                    width: 2,
+                  )
+                : null,
+          ),
+          child: _buildPullSurface(),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPullSurface() {
+    final ratio = _displacementRatio;
+    final indicatorValue = _state == _PullState.loading ? null : ratio;
     final duration = _dragging
         ? Duration.zero
         : const Duration(milliseconds: 300);
@@ -344,7 +563,7 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
           children: [
             AnimatedContainer(
               duration: duration,
-              curve: Curves.easeOut,
+              curve: Curves.ease,
               // Compensate an explicitly bouncing child: content must move only
               // by our pull displacement, not by both it and native overscroll.
               transform: Matrix4.translationValues(
@@ -353,18 +572,7 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
                 0,
               ),
               child: ScrollConfiguration(
-                behavior: behavior.copyWith(
-                  overscroll: false,
-                  dragDevices: {
-                    ...behavior.dragDevices,
-                    PointerDeviceKind.mouse,
-                  },
-                  physics: _PullScrollPhysics(
-                    hold: () => _offset > 0 && _dragging,
-                    isRoot: _isPullRoot,
-                    parent: const ClampingScrollPhysics(),
-                  ),
-                ),
+                behavior: _scrollBehavior,
                 child: NotificationListener<ScrollNotification>(
                   onNotification: _scrollNotification,
                   child: widget.child,
@@ -373,21 +581,25 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
             ),
             AnimatedPositioned(
               duration: duration,
-              curve: Curves.easeOut,
+              curve: Curves.ease,
               top:
                   widget.edgeOffset +
                   widget.displacement -
-                  12 +
-                  math.min(_offset - widget.threshold, 0),
+                  math.max(_indicatorExtent - _offset, 0),
               left: 0,
               right: 0,
               child: IgnorePointer(
                 child: Opacity(
                   opacity: ratio,
-                  child: Center(
-                    child: SeedProgressCircle(
-                      size: 24,
-                      value: _state == _PullState.loading ? null : ratio,
+                  child: FractionalTranslation(
+                    translation: const Offset(0, -.5),
+                    child: Center(
+                      child:
+                          widget.indicatorBuilder?.call(indicatorValue) ??
+                          SeedProgressCircle(
+                            size: SeedDimension.x6,
+                            value: indicatorValue,
+                          ),
                     ),
                   ),
                 ),
