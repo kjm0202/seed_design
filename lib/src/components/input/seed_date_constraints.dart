@@ -10,14 +10,20 @@ DateTime seedDateOnly(DateTime date) =>
 
 /// Counts calendar days from [start] through [end], including both endpoints.
 ///
-/// UTC date components avoid daylight-saving transitions changing the count.
+/// Each endpoint contributes its year, month, and day, independently of
+/// daylight-saving transitions.
 int seedCalendarDayCount(DateTime start, DateTime end) =>
-    DateTime.utc(
-      end.year,
-      end.month,
-      end.day,
-    ).difference(DateTime.utc(start.year, start.month, start.day)).inDays +
-    1;
+    _calendarDayIndex(end) - _calendarDayIndex(start) + 1;
+
+int _calendarDayIndex(DateTime date) {
+  // Gregorian dates repeat every 400 years. Use a representative UTC date
+  // so even local civil dates at the DateTime extremes can be counted.
+  final cycleYear = date.year % 400;
+  final cycles = (date.year - cycleYear) ~/ 400;
+  final midnight = DateTime.utc(cycleYear, date.month, date.day);
+  return cycles * 146097 +
+      midnight.millisecondsSinceEpoch ~/ Duration.millisecondsPerDay;
+}
 
 /// A range selection whose [start] is required and [end] may be unset.
 ///
@@ -143,7 +149,12 @@ SeedDateConstraint seedMaxSelectionCount(int count) {
       selection.dates.length <= count;
 }
 
-/// Navigation leaves selection untouched. focusDate additionally moves keyboard focus.
+/// Navigation leaves selection untouched. [focusDate] also moves keyboard focus.
+///
+/// Each picker attachment replays the latest stored request after its first
+/// frame. A newer request supersedes a scheduled replay. A controlled picker
+/// proposes the new view through its view callback and follows the supplied
+/// `viewDate`.
 class SeedDatePickerController extends ChangeNotifier {
   DateTime? _target;
   bool _focus = false;
@@ -246,10 +257,11 @@ class SeedDatePickerWheelColumn {
   /// Months outside the picker's range are left out.
   final List<({int value, String label})> options;
 
-  /// The year or month number currently shown.
+  /// The year or month number currently selected in the wheel.
   final int value;
 
-  /// Moves the calendar to the given year or month number.
+  /// Changes the year or month selected in the wheel. The calendar applies
+  /// the draft when the wheel closes unless immediate navigation is enabled.
   final ValueChanged<int> onValueChange;
 
   /// Whether the column wraps around; true for a full 12-month column.

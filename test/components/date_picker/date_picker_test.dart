@@ -1,9 +1,10 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_host.dart';
 
 Widget host(Widget child) => MaterialApp(
   locale: const Locale('ko'),
@@ -48,11 +49,61 @@ Widget themedKoreanApp(Widget child, {ThemeData? theme}) => MaterialApp(
 );
 
 void main() {
+  testWidgets('keeps the requested Serbian script in the calendar', (
+    tester,
+  ) async {
+    const latin = Locale.fromSubtags(languageCode: 'sr', scriptCode: 'Latn');
+    const latinSerbia = Locale.fromSubtags(
+      languageCode: 'sr',
+      scriptCode: 'Latn',
+      countryCode: 'RS',
+    );
+    const serbian = Locale('sr');
+    const english = Locale('en', 'US');
+    for (final (pickerLocale, appLocale, title) in [
+      (latin, english, 'oktobar 2026.'),
+      (latinSerbia, english, 'oktobar 2026.'),
+      (null, latinSerbia, 'oktobar 2026.'),
+      (serbian, latinSerbia, 'октобар 2026.'),
+    ]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: appLocale,
+          supportedLocales: [appLocale],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          theme: SeedThemeData.light().toThemeData(),
+          themeAnimationDuration: Duration.zero,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: TextScaler.noScaling),
+                child: Center(
+                  child: SeedDatePicker(
+                    locale: pickerLocale,
+                    defaultViewDate: DateTime(2026, 10),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text(title),
+        findsOneWidget,
+        reason: '$pickerLocale / $appLocale',
+      );
+    }
+  });
+
   group('month navigation', () {
     testWidgets(
       'header opens wheels and jumps to 1999 without selecting a day',
       (tester) async {
         final selected = <DateTime>[];
+        final views = <DateTime>[];
         await tester.pumpWidget(
           host(
             SeedDatePicker(
@@ -60,6 +111,7 @@ void main() {
               firstDate: DateTime(1990),
               lastDate: DateTime(2040, 12, 31),
               onDateSelected: selected.add,
+              onViewDateChange: views.add,
             ),
           ),
         );
@@ -69,10 +121,14 @@ void main() {
         expect(find.byType(GridView), findsNothing);
         await moveWheel(tester, 0, 9);
         await moveWheel(tester, 1, 6);
-        expect(find.text('1999년 7월'), findsOneWidget);
+        expect(find.text('2026년 10월'), findsOneWidget);
+        expect(find.text('1999년 7월'), findsNothing);
+        expect(views, isEmpty);
         expect(selected, isEmpty);
-        await tester.tap(find.text('1999년 7월'));
+        await tester.tap(find.text('2026년 10월'));
         await tester.pumpAndSettle();
+        expect(find.text('1999년 7월'), findsOneWidget);
+        expect(views, [DateTime(1999, 7)]);
         expect(find.byType(ListWheelScrollView), findsNothing);
         expect(find.byType(GridView), findsOneWidget);
         expect(selected, isEmpty);
@@ -96,18 +152,20 @@ void main() {
         await tester.tap(find.text('1999년 8월'));
         await tester.pumpAndSettle();
         await moveWheel(tester, 0, 1);
-        expect(find.text('2000년 3월'), findsOneWidget);
+        expect(find.text('1999년 8월'), findsOneWidget);
         var picker = tester.widget<SeedWheelPicker>(
           find.byType(SeedWheelPicker),
         );
         expect(picker.columns.last.itemCount, 3);
+        expect(picker.columns.last.index, 2);
         expect(picker.columns.last.looping, isFalse);
         await moveWheel(tester, 0, 0);
-        expect(find.text('1999년 5월'), findsOneWidget);
         picker = tester.widget<SeedWheelPicker>(find.byType(SeedWheelPicker));
         expect(picker.columns.last.itemCount, 8);
-        await tester.tap(find.text('1999년 5월'));
+        expect(picker.columns.last.index, 0);
+        await tester.tap(find.text('1999년 8월'));
         await tester.pumpAndSettle();
+        expect(find.text('1999년 5월'), findsOneWidget);
         expect(
           tester
               .widget<SeedPressable>(
@@ -134,15 +192,19 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(SeedWheelPicker), findsOneWidget);
         await moveWheel(tester, 1, 12);
-        expect(find.text('2026년 1월'), findsOneWidget);
+        expect(find.text('2026년 12월'), findsOneWidget);
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
+        expect(find.text('2026년 1월'), findsOneWidget);
         expect(find.byType(GridView), findsOneWidget);
         expect(find.byType(SeedWheelPicker), findsNothing);
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
         expect(find.byType(SeedWheelPicker), findsOneWidget);
         await moveWheel(tester, 1, -1);
+        expect(find.text('2026년 1월'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
         expect(find.text('2026년 12월'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
@@ -169,9 +231,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(calls, 0);
       expect(
-        tester.getSemantics(find.bySemanticsLabel('2026년 4월 10일')),
+        tester.getSemantics(find.bySemanticsLabel('2026년 4월 10일 금요일')),
         matchesSemantics(
-          label: '2026년 4월 10일',
+          label: '2026년 4월 10일 금요일',
+          isButton: true,
+          hasEnabledState: true,
+          isEnabled: true,
           hasSelectedState: true,
           isSelected: true,
           hasTapAction: true,
@@ -247,7 +312,7 @@ void main() {
           expect(cells.length, lessThan(250));
           final focus = FocusManager.instance.primaryFocus!;
           expect(focus.context, isNotNull);
-          final dateLabel = '${target.year}년 ${target.month}월 ${target.day}일';
+          final dateLabel = DateFormat.yMMMMEEEEd('ko').format(target);
           expect(
             find.byWidgetPredicate(
               (widget) =>
@@ -325,7 +390,7 @@ void main() {
         }
         expect(find.text('2026년 4월'), findsOneWidget);
         final semantics = tester.ensureSemantics();
-        expect(find.bySemanticsLabel('2026년 4월 12일'), findsOneWidget);
+        expect(find.bySemanticsLabel('2026년 4월 12일 일요일'), findsOneWidget);
         await tester.tap(find.text('15'));
         expect(picked, DateTime(2026, 4, 15));
         semantics.dispose();
@@ -1039,7 +1104,7 @@ void main() {
       await tester.tap(find.byTooltip('이전 2주'));
       await tester.pumpAndSettle();
       expect(
-        tester.getSemantics(find.bySemanticsLabel('2026년 7월 5일')),
+        tester.getSemantics(find.bySemanticsLabel('2026년 7월 5일 일요일')),
         isSemantics(isSelected: true),
       );
 
@@ -1102,7 +1167,7 @@ void main() {
         expect(opacityOf(tester, '30'), 0);
         expect(tester.getSize(find.byType(SeedDatePicker)), size);
         // New rows are announced and tappable while still entering.
-        expect(find.bySemanticsLabel('2026년 7월 30일'), findsOneWidget);
+        expect(find.bySemanticsLabel('2026년 7월 30일 목요일'), findsOneWidget);
         await tester.tap(find.text('30'));
         await tester.pump(const Duration(milliseconds: 150));
         expect(values, [DateTime(2026, 7, 30)]);
@@ -1247,6 +1312,7 @@ void main() {
         tester,
       ) async {
         final selected = <DateTime>[];
+        final views = <DateTime>[];
         late SeedDatePickerWheelRenderProps props;
         await tester.pumpWidget(
           korean(
@@ -1255,6 +1321,7 @@ void main() {
               firstDate: DateTime(2025, 3),
               lastDate: DateTime(2027, 12, 31),
               onDateSelected: selected.add,
+              onViewDateChange: views.add,
               wheelBuilder: (context, wheel) {
                 props = wheel;
                 return Column(
@@ -1296,18 +1363,26 @@ void main() {
         expect(month.options, hasLength(12));
         expect(month.loop, isTrue);
 
-        // Choosing a month moves the view without selecting a day.
+        // Choosing a month updates the draft without selecting a day.
         await tester.tap(find.text('month:10'));
         await tester.pumpAndSettle();
-        expect(find.text('2026년 3월'), findsOneWidget);
+        expect(find.text('month:3'), findsOneWidget);
+        expect(views, isEmpty);
         expect(selected, isEmpty);
 
         // The year at the lower bound leaves out the months before March.
         await tester.tap(find.text('year:2026'));
         await tester.pumpAndSettle();
-        expect(find.text('2025년 3월'), findsOneWidget);
+        expect(find.text('year:2025'), findsOneWidget);
         expect(props.columns[1].options.first.value, 3);
         expect(props.columns[1].loop, isFalse);
+        expect(find.text('2026년 10월'), findsOneWidget);
+        expect(views, isEmpty);
+        await tester.tap(find.text('2026년 10월'));
+        await tester.pumpAndSettle();
+        expect(find.text('2025년 3월'), findsOneWidget);
+        expect(views, [DateTime(2025, 3)]);
+        expect(selected, isEmpty);
       });
 
       testWidgets('without a builder the default wheel is unchanged', (

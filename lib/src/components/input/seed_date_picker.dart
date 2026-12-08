@@ -84,6 +84,8 @@ class SeedDatePicker extends StatefulWidget {
   /// [viewDate] controls the visible month or week independently of selection;
   /// [defaultViewDate] sets its initial position. [onViewDateChange] observes
   /// navigation, while the selection callbacks observe selection attempts.
+  /// The year/month wheel applies its draft when closed by default. Set
+  /// [commitWheelOnClose] to false for the 2.2.0 immediate navigation behavior.
   /// [weekStartsOn] accepts ISO weekdays 1 (Monday) through 7 (Sunday).
   /// For [SeedDatePickerLayout.continuous], provide [height], [minHeight],
   /// or [maxHeight] to bound scrolling.
@@ -136,11 +138,13 @@ class SeedDatePicker extends StatefulWidget {
     this.minHeight,
     this.maxHeight,
     this.cellHeight = 48,
+    this.commitWheelOnClose = true,
     this.dateCellSupplement,
     this.dateCellContent,
     this.wheelBuilder,
     this.semanticsLabel,
     this.showReset = false,
+    this.resetLabel,
     this.onReset,
   }) : mode = selectionMode ?? mode ?? SeedDatePickerMode.single,
        layout = visibleRange ?? layout ?? SeedDatePickerLayout.month,
@@ -208,8 +212,10 @@ class SeedDatePicker extends StatefulWidget {
     Widget Function(BuildContext, SeedDateCellInfo)? dateCellSupplement,
     Widget Function(BuildContext, SeedDateCellInfo)? dateCellContent,
     Widget Function(BuildContext, SeedDatePickerWheelRenderProps)? wheelBuilder,
+    bool commitWheelOnClose = true,
     String? semanticsLabel,
     bool showReset = false,
+    String? resetLabel,
     VoidCallback? onReset,
     bool rangeStartReadOnly = false,
   }) : this(
@@ -243,8 +249,10 @@ class SeedDatePicker extends StatefulWidget {
          dateCellSupplement: dateCellSupplement,
          dateCellContent: dateCellContent,
          wheelBuilder: wheelBuilder,
+         commitWheelOnClose: commitWheelOnClose,
          semanticsLabel: semanticsLabel,
          showReset: showReset,
+         resetLabel: resetLabel,
          onReset: onReset,
          rangeStartReadOnly: rangeStartReadOnly,
        );
@@ -287,8 +295,10 @@ class SeedDatePicker extends StatefulWidget {
     Widget Function(BuildContext, SeedDateCellInfo)? dateCellSupplement,
     Widget Function(BuildContext, SeedDateCellInfo)? dateCellContent,
     Widget Function(BuildContext, SeedDatePickerWheelRenderProps)? wheelBuilder,
+    bool commitWheelOnClose = true,
     String? semanticsLabel,
     bool showReset = false,
+    String? resetLabel,
     VoidCallback? onReset,
   }) : this(
          selectionMode: SeedDatePickerMode.multiple,
@@ -321,8 +331,10 @@ class SeedDatePicker extends StatefulWidget {
          dateCellSupplement: dateCellSupplement,
          dateCellContent: dateCellContent,
          wheelBuilder: wheelBuilder,
+         commitWheelOnClose: commitWheelOnClose,
          semanticsLabel: semanticsLabel,
          showReset: showReset,
+         resetLabel: resetLabel,
          onReset: onReset,
        );
 
@@ -429,6 +441,11 @@ class SeedDatePicker extends StatefulWidget {
   /// Called when the visible calendar date changes independently of selection.
   ValueChanged<DateTime>? get onViewDateChange => onViewDateChanged;
 
+  /// Whether to apply the year/month wheel's final draft when it closes.
+  ///
+  /// Defaults to true. False applies each settled wheel change immediately.
+  final bool commitWheelOnClose;
+
   /// Controller for programmatic navigation and keyboard focus.
   final SeedDatePickerController? controller;
 
@@ -448,10 +465,12 @@ class SeedDatePicker extends StatefulWidget {
   /// Height of individual day cells in logical pixels (default 48).
   final double cellHeight;
 
-  /// Cell decoration and replacement-content builders, respectively.
-  /// Only one of the two can be supplied.
-  final Widget Function(BuildContext, SeedDateCellInfo)? dateCellSupplement,
-      dateCellContent;
+  /// Builds content below the date label, with a 3px gap after its 42px visual.
+  /// The row can grow to fit the supplement. Provide only one cell builder.
+  final Widget Function(BuildContext, SeedDateCellInfo)? dateCellSupplement;
+
+  /// Replaces the default date label. Provide only one cell builder.
+  final Widget Function(BuildContext, SeedDateCellInfo)? dateCellContent;
 
   /// Replaces the year/month wheel, as the render function of the official
   /// `DatePickerWheel` does. Null draws the default [SeedWheelPicker].
@@ -467,6 +486,13 @@ class SeedDatePicker extends StatefulWidget {
 
   /// Whether to display a reset action (default false).
   final bool showReset;
+
+  /// Visible and spoken copy for the reset action, when [showReset] is true.
+  ///
+  /// This takes precedence over [SeedLocalizations.datePickerResetLabelOf].
+  /// The scoped label applies when [locale] is omitted or equals the app
+  /// locale. Otherwise the picker uses its Korean or English default copy.
+  final String? resetLabel;
 
   /// Optional callback invoked when the reset action is activated.
   final VoidCallback? onReset;
@@ -494,8 +520,9 @@ class _SeedDatePickerState extends State<SeedDatePicker>
   _viewBaseline;
   DateTime? _selectedDate, _startDate, _endDate, _focusedDate;
   late Set<DateTime> _dates;
-  bool _showMonthPicker = false;
-  double _monthPickerHeight = 296;
+  _MonthPickerSession? _monthPicker;
+  bool get _showMonthPicker => _monthPicker?.popover == false;
+  bool get _weekOverlayOpen => _monthPicker?.popover == true;
   final FocusNode _monthYearFocusNode = FocusNode();
   final Map<DateTime, FocusNode> _dayNodes = {};
   final Map<DateTime, BuildContext> _monthContexts = {};
@@ -503,18 +530,22 @@ class _SeedDatePickerState extends State<SeedDatePicker>
   final ScrollController _scroll = ScrollController();
   final GlobalKey _continuousCenter = GlobalKey();
   late DateTime _continuousAnchor;
+  DateTime? _continuousTabMonth;
+  DateTime? _continuousTabDate;
+  bool _continuousSyncScheduled = false;
+  int _viewRequest = 0;
   final GlobalKey _headerKey = GlobalKey();
-  StateSetter? _updateMonthOverlay;
-  bool _weekOverlayOpen = false;
   bool get _isDisabled => !widget.enabled || widget.disabled;
   bool get _singleControlled => widget.controlled || widget.value != null;
   bool get _rangeControlled => widget.controlled || widget.rangeValue != null;
   bool get _multipleControlled => widget.controlled || widget.values != null;
-  late String _locale;
+  String _locale = '';
+  late DateFormat _fullDateFormat;
+  late NumberFormat _dayNumberFormat;
+  late List<({String short, String long})> _weekdayNames;
   bool get _korean => Intl.shortLocale(_locale) == 'ko';
   int get _weekStartsOn =>
-      widget.weekStartsOn ??
-      DateFormat.E(_locale).dateSymbols.FIRSTDAYOFWEEK + 1;
+      widget.weekStartsOn ?? _fullDateFormat.dateSymbols.FIRSTDAYOFWEEK + 1;
   DateTime _month(DateTime day) => DateTime(day.year, day.month);
   int? get _weekCount => switch (widget.layout) {
     SeedDatePickerLayout.week => 1,
@@ -522,11 +553,33 @@ class _SeedDatePickerState extends State<SeedDatePicker>
     _ => null,
   };
   bool get _weekLayout => _weekCount != null;
-  DateTime _week(DateTime day) => DateTime(
+  DateTime _civilWeek(DateTime day) => DateTime.utc(
     day.year,
     day.month,
     day.day - (day.weekday - _weekStartsOn) % 7,
   );
+
+  DateTime _week(DateTime day) => seedDateOnly(_civilWeek(day));
+
+  DateTime? _localDateIfPresent(DateTime civilDate) {
+    final localDate = seedDateOnly(civilDate);
+    // A date-line transition can normalize an entire day to its neighbor.
+    return localDate.year == civilDate.year &&
+            localDate.month == civilDate.month &&
+            localDate.day == civilDate.day
+        ? localDate
+        : null;
+  }
+
+  DateTime _shiftDay(DateTime day, int offset, int direction) {
+    var civilDate = DateTime.utc(day.year, day.month, day.day + offset);
+    while (true) {
+      final localDate = _localDateIfPresent(civilDate);
+      if (localDate != null) return localDate;
+      civilDate = civilDate.add(Duration(days: direction));
+    }
+  }
+
   DateTime? get _lowerMonthBound {
     final bounds = [
       if (widget.yearRange != null) DateTime(widget.yearRange!.start),
@@ -582,22 +635,18 @@ class _SeedDatePickerState extends State<SeedDatePicker>
     if (widget.layout == SeedDatePickerLayout.twoWeeks) {
       // Official rule: the month of the first row's middle day, falling back
       // to the row end/start when that month is before/after the bounds.
-      final start = _week(_view);
-      final middle = DateTime(start.year, start.month, start.day + 3);
+      final start = _civilWeek(_view);
+      final middle = start.add(const Duration(days: 3));
       final lower = _lowerMonthBound, upper = _upperMonthBound;
       if (lower != null && _month(middle).isBefore(lower)) {
-        return _month(DateTime(start.year, start.month, start.day + 6));
+        return _month(start.add(const Duration(days: 6)));
       }
       if (upper != null && _month(middle).isAfter(upper)) return _month(start);
       return _month(middle);
     }
     if (widget.layout != SeedDatePickerLayout.week) return _month(_view);
-    final start = _week(_view),
-        end = DateTime(
-          _week(_view).year,
-          _week(_view).month,
-          _week(_view).day + 6,
-        );
+    final start = _civilWeek(_view);
+    final end = start.add(const Duration(days: 6));
     return _canShow(end) ? _month(end) : _month(start);
   }
 
@@ -629,7 +678,7 @@ class _SeedDatePickerState extends State<SeedDatePicker>
     _view = seedDateOnly(initial);
     _view = _clampView(_view);
     _continuousAnchor = _month(_view);
-    widget.controller?.addListener(_controllerChanged);
+    _attachController();
     if (widget.layout == SeedDatePickerLayout.continuous) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _scrollTo(_view));
     }
@@ -638,11 +687,38 @@ class _SeedDatePickerState extends State<SeedDatePicker>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _locale = resolveSeedPickerLocale(context, widget.locale);
+    _updateLocale();
     _noteViewChange();
+    _refreshMonthPopover();
+  }
+
+  void _updateLocale() {
+    final locale = resolveSeedPickerLocale(context, widget.locale);
+    if (_locale == locale) return;
+    _locale = locale;
+    _fullDateFormat = DateFormat.yMMMMEEEEd(locale);
+    _dayNumberFormat = NumberFormat.decimalPattern(locale);
+    final shortWeekday = DateFormat.E(locale);
+    final longWeekday = DateFormat.EEEE(locale);
+    _weekdayNames = List.generate(7, (index) {
+      final day = DateTime.utc(2024, 1, 1 + index);
+      return (short: shortWeekday.format(day), long: longWeekday.format(day));
+    });
   }
 
   DateTime get _visibleStart => _weekLayout ? _week(_view) : _month(_view);
+
+  // The end is exclusive so the same bounds can drive focus and traversal.
+  DateTime _visibleEnd(DateTime start) {
+    if (_weekLayout) {
+      final first = _civilWeek(start);
+      return DateTime(first.year, first.month, first.day + 7 * _weekCount!);
+    }
+    return DateTime(
+      start.year,
+      start.month + (widget.layout == SeedDatePickerLayout.twoMonths ? 2 : 1),
+    );
+  }
 
   /// Restarts the row entrance when the visible range moves. The first
   /// build, selection-only updates, and layout/week-start changes do not
@@ -691,12 +767,18 @@ class _SeedDatePickerState extends State<SeedDatePicker>
   @override
   void didUpdateWidget(SeedDatePicker oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.layout != widget.layout ||
+        oldWidget.commitWheelOnClose != widget.commitWheelOnClose) {
+      _discardMonthPicker();
+    } else {
+      _refreshMonthPopover();
+    }
     if (oldWidget.locale != widget.locale) {
-      _locale = resolveSeedPickerLocale(context, widget.locale);
+      _updateLocale();
     }
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller?.removeListener(_controllerChanged);
-      widget.controller?.addListener(_controllerChanged);
+      _attachController();
     }
     if (_singleControlled) {
       final d = widget.value;
@@ -724,6 +806,7 @@ class _SeedDatePickerState extends State<SeedDatePicker>
             oldWidget.firstDate != widget.firstDate ||
             oldWidget.lastDate != widget.lastDate)) {
       _continuousAnchor = _month(_view);
+      _continuousTabMonth = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _scrollTo(_view);
       });
@@ -733,13 +816,11 @@ class _SeedDatePickerState extends State<SeedDatePicker>
 
   @override
   void dispose() {
+    _discardMonthPicker();
     widget.controller?.removeListener(_controllerChanged);
     _viewEnter.dispose();
     _monthYearFocusNode.dispose();
     _scroll.dispose();
-    for (final node in _dayNodes.values) {
-      node.dispose();
-    }
     super.dispose();
   }
 
@@ -754,7 +835,7 @@ class _SeedDatePickerState extends State<SeedDatePicker>
     return seedDateOnly(day);
   }
 
-  DateTime _clampTwoWeekNavigation(DateTime day) {
+  DateTime _clampNavigationToMonths(DateTime day) {
     final lower = _lowerMonthBound;
     final upper = _upperMonthBound;
     if (lower != null && _month(day).isBefore(lower)) return lower;
@@ -762,6 +843,19 @@ class _SeedDatePickerState extends State<SeedDatePicker>
       return DateTime(upper.year, upper.month + 1, 0);
     }
     return day;
+  }
+
+  DateTime _clampMonthPageNavigation(DateTime day) {
+    final clamped = _clampNavigationToMonths(day);
+    final first = widget.firstDate == null
+        ? null
+        : seedDateOnly(widget.firstDate!);
+    final last = widget.lastDate == null
+        ? null
+        : seedDateOnly(widget.lastDate!);
+    if (first != null && clamped.isBefore(first)) return first;
+    if (last != null && clamped.isAfter(last)) return last;
+    return clamped;
   }
 
   bool _canShow(DateTime day) {
@@ -773,30 +867,60 @@ class _SeedDatePickerState extends State<SeedDatePicker>
 
   void _setView(DateTime day, {bool focus = false}) {
     final next = _clampView(day);
+    final request = ++_viewRequest;
     if (widget.viewDate == null) {
       setState(() {
         _view = next;
         if (widget.layout == SeedDatePickerLayout.continuous) {
           _continuousAnchor = _month(next);
+          _continuousTabMonth = null;
         }
         _noteViewChange();
       });
     }
     widget.onViewDateChanged?.call(_weekLayout ? _week(next) : _month(next));
-    _updateMonthOverlay?.call(() {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || request != _viewRequest) return;
       _scrollTo(widget.viewDate == null ? next : _view);
-      if (focus) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          final node = _dayNodes[seedDateOnly(next)];
-          if (node?.context != null) {
-            node!.requestFocus();
-            Scrollable.ensureVisible(node.context!);
-          }
-        });
+      if (!focus) return;
+      if (widget.viewDate != null) {
+        final start = _visibleStart;
+        if (next.isBefore(start) || !next.isBefore(_visibleEnd(start))) return;
       }
+      if (widget.layout == SeedDatePickerLayout.continuous) {
+        // Resetting the scroll position can mount a different set of months.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && request == _viewRequest) _focusCell(next);
+        });
+        WidgetsBinding.instance.ensureVisualUpdate();
+      } else {
+        _focusCell(next);
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _focusCell(DateTime day, {bool reveal = true}) {
+    final node = _dayNodes[day];
+    final cellContext = node?.context;
+    if (node == null || cellContext == null || !node.canRequestFocus) return;
+    node.requestFocus();
+    if (reveal) Scrollable.ensureVisible(cellContext);
+  }
+
+  void _recordFocusedDate(DateTime day) {
+    if (_focusedDate != day) setState(() => _focusedDate = day);
+  }
+
+  void _attachController() {
+    final controller = widget.controller;
+    final request = ++_viewRequest;
+    controller?.addListener(_controllerChanged);
+    if (controller?.target == null) return;
+    // View callbacks can update the parent, including a controlled viewDate.
+    // Replay after build and let newer navigation supersede this request.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && request == _viewRequest) _controllerChanged();
     });
   }
 
@@ -823,7 +947,10 @@ class _SeedDatePickerState extends State<SeedDatePicker>
     // Only visible/cache months are built, even with variable-height cells.
     final anchor = _month(_clampView(day));
     if (_continuousAnchor != anchor) {
-      setState(() => _continuousAnchor = anchor);
+      setState(() {
+        _continuousAnchor = anchor;
+        _continuousTabMonth = null;
+      });
     }
     if (_scroll.hasClients && _scroll.offset != 0) _scroll.jumpTo(0);
   }
@@ -856,6 +983,16 @@ class _SeedDatePickerState extends State<SeedDatePicker>
     for (final key in stale) {
       _monthContexts.remove(key);
     }
+    if (bestMonth != null && bestMonth != _continuousTabMonth) {
+      _continuousTabMonth = bestMonth;
+      final tab = _tabDate(bestMonth, _visibleEnd(bestMonth));
+      if (_continuousTabDate != tab) {
+        // Keep traversal in the visible month without rebuilding the slivers.
+        _dayNodes[_continuousTabDate]?.skipTraversal = true;
+        _continuousTabDate = tab;
+        _dayNodes[tab]?.skipTraversal = false;
+      }
+    }
     if (bestMonth != null && _month(_view) != bestMonth) {
       if (widget.viewDate == null) {
         _view = bestMonth;
@@ -864,10 +1001,25 @@ class _SeedDatePickerState extends State<SeedDatePicker>
     }
   }
 
+  void _scheduleContinuousMonthSync() {
+    if (_continuousSyncScheduled) return;
+    _continuousSyncScheduled = true;
+    // jumpTo can dispatch scroll notifications before the new slivers lay out.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _continuousSyncScheduled = false;
+      if (mounted && widget.layout == SeedDatePickerLayout.continuous) {
+        _syncVisibleContinuousMonth();
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   Widget _continuousCalendar() {
     final first = _monthIndex(_continuousAnchor)
         .clamp(0, _monthIndex(_lastMonth));
     final anchor = DateTime(_firstMonth.year, _firstMonth.month + first);
+    final tabMonth = _continuousTabMonth ?? anchor;
+    _continuousTabDate = _tabDate(tabMonth, _visibleEnd(tabMonth));
     Widget monthAt(int delta) {
       final month = DateTime(anchor.year, anchor.month + delta);
       return Builder(
@@ -880,10 +1032,11 @@ class _SeedDatePickerState extends State<SeedDatePicker>
 
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
-        if ((notification is ScrollUpdateNotification &&
-                notification.dragDetails != null) ||
-            notification is ScrollEndNotification) {
-          _syncVisibleContinuousMonth();
+        if (notification.depth == 0 &&
+            ((notification is ScrollUpdateNotification &&
+                    notification.dragDetails != null) ||
+                notification is ScrollEndNotification)) {
+          _scheduleContinuousMonthSync();
         }
         return false;
       },
@@ -1024,136 +1177,208 @@ class _SeedDatePickerState extends State<SeedDatePicker>
 
   void _toggleMonthPicker() {
     if (_isDisabled) return;
-    if (_weekLayout && !_weekOverlayOpen) {
-      _openWeekMonthPicker();
+    final current = _monthPicker;
+    if (current != null) {
+      if (current.popover) {
+        current.popPopover();
+      } else {
+        _finishMonthPicker(current);
+      }
       return;
     }
-    setState(() {
-      if (!_showMonthPicker) {
-        _monthPickerHeight = 48 + (_monthHeight(_headerMonth) - 48);
-      }
-      _showMonthPicker = !_showMonthPicker;
-    });
-    _monthYearFocusNode.requestFocus();
-  }
 
-  Future<void> _openWeekMonthPicker() async {
-    final box = _headerKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null) return;
-    setState(() => _weekOverlayOpen = true);
-    await showSeedPopover<void>(
-      context: context,
-      anchorRect: box.localToGlobal(Offset.zero) & box.size,
-      builder: (context) => StatefulBuilder(
-        builder: (context, update) {
-          _updateMonthOverlay = update;
-          return CallbackShortcuts(
-            bindings: {
-              const SingleActivator(LogicalKeyboardKey.escape): () =>
-                  Navigator.of(context).pop(),
-            },
-            child: SizedBox(
-              width: 240,
-              child: _buildMonthPicker(context, small: true),
-            ),
-          );
-        },
-      ),
-    );
-    _updateMonthOverlay = null;
-    if (mounted) {
-      setState(() => _weekOverlayOpen = false);
+    final month = _headerMonth;
+    if (_weekLayout) {
+      _openWeekMonthPicker(month);
+    } else if (widget.layout == SeedDatePickerLayout.month) {
+      setState(() {
+        _monthPicker = _MonthPickerSession(month, height: _monthHeight(month));
+      });
       _monthYearFocusNode.requestFocus();
     }
   }
 
-  Widget _buildMonthPicker(BuildContext context, {bool small = false}) {
-    final year = _headerMonth.year;
+  Future<void> _openWeekMonthPicker(DateTime month) async {
+    final box = _headerKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final session = _MonthPickerSession(month, height: 180, popover: true);
+    setState(() => _monthPicker = session);
+    await showSeedPopover<void>(
+      context: context,
+      anchorRect: box.localToGlobal(Offset.zero) & box.size,
+      builder: (context) {
+        session.attachRoute(ModalRoute.of<void>(context)!);
+        if (!mounted || _monthPicker != session) {
+          session.removePopover();
+          return const SizedBox.shrink();
+        }
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape):
+                session.popPopover,
+          },
+          child: SizedBox(
+            width: 240,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: context.seedColor.bg.layerFloating,
+                borderRadius: SeedBorderRadius.r3,
+                boxShadow: context.seedShadows.s3,
+              ),
+              child: ClipRRect(
+                borderRadius: SeedBorderRadius.r3,
+                child: SeedWheelPickerIndicatorScope(
+                  child: _monthPickerContent(session),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    if (session.route == null) session.dispose();
+    if (mounted && _monthPicker == session) _finishMonthPicker(session);
+  }
+
+  void _refreshMonthPopover() {
+    final session = _monthPicker;
+    if (session == null || !session.popover) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _monthPicker == session) session.refresh();
+    });
+  }
+
+  void _discardMonthPicker() {
+    final session = _monthPicker;
+    _monthPicker = null;
+    if (session == null) return;
+    if (session.popover) {
+      session.removePopover();
+    } else {
+      session.dispose();
+    }
+  }
+
+  void _finishMonthPicker(_MonthPickerSession? session) {
+    if (session == null || _monthPicker != session) return;
+    final month = _boundedWheelMonth(session.draft, _firstMonth, _lastMonth);
+    setState(() => _monthPicker = null);
+    if (!session.popover) session.dispose();
+    _monthYearFocusNode.requestFocus();
+    if (widget.commitWheelOnClose && month != _headerMonth) _setView(month);
+  }
+
+  DateTime _boundedWheelMonth(DateTime month, DateTime first, DateTime last) {
+    if (month.isBefore(first)) return first;
+    if (month.isAfter(last)) return last;
+    return month;
+  }
+
+  void _changeWheelDraft(_MonthPickerSession session, {int? year, int? month}) {
+    if (!mounted || _monthPicker != session || _isDisabled || widget.readOnly) {
+      return;
+    }
+    final first = _firstMonth;
+    final last = _lastMonth;
+    final current = _boundedWheelMonth(session.draft, first, last);
+    final next = _boundedWheelMonth(
+      DateTime(year ?? current.year, month ?? current.month),
+      first,
+      last,
+    );
+    if (next == current) return;
+    session.draft = next;
+    session.refresh();
+    if (!widget.commitWheelOnClose) _setView(next);
+  }
+
+  Widget _monthPickerContent(_MonthPickerSession session) => ListenableBuilder(
+    listenable: session,
+    builder: (context, _) => _buildMonthPicker(context, session),
+  );
+
+  Widget _buildMonthPicker(BuildContext context, _MonthPickerSession session) {
     final firstBound = _firstMonth;
     final lastBound = _lastMonth;
+    final draft = _boundedWheelMonth(session.draft, firstBound, lastBound);
+    final year = draft.year;
     final firstMonth = firstBound.year == year ? firstBound.month : 1;
     final lastMonth = lastBound.year == year ? lastBound.month : 12;
-    final months = List.generate(
-      lastMonth - firstMonth + 1,
-      (i) => firstMonth + i,
-    );
-    final selectedMonth = _headerMonth.month;
+    final monthCount = lastMonth - firstMonth + 1;
+    final firstYear = firstBound.year;
+    final yearCount = lastBound.year - firstYear + 1;
+    final yearFormat = DateFormat.y(_locale);
+    final monthFormat = DateFormat.LLLL(_locale);
+    String yearLabel(int year) => yearFormat.format(DateTime(year));
+    String monthLabel(int month) => monthFormat.format(DateTime(2024, month));
+    final yearName = _korean ? '연도' : 'Year';
+    final monthName = _korean ? '월' : 'Month';
+    final small = session.popover;
+    final size = small ? SeedWheelPickerSize.small : SeedWheelPickerSize.medium;
+
     final builder = widget.wheelBuilder;
     if (builder != null) {
       return builder(
         context,
         SeedDatePickerWheelRenderProps(
-          size: small ? SeedWheelPickerSize.small : SeedWheelPickerSize.medium,
-          height: small ? 180 : _monthPickerHeight,
+          size: size,
+          height: session.height,
           enabled: !_isDisabled,
           readOnly: widget.readOnly,
           columns: [
             SeedDatePickerWheelColumn(
               id: SeedDatePickerWheelColumnId.year,
-              semanticsLabel: _korean ? '연도' : 'Year',
+              semanticsLabel: yearName,
               options: [
-                for (var value = _firstYear; value <= _lastYear; value++)
-                  (value: value, label: _korean ? '$value년' : '$value'),
+                for (var value = firstYear; value <= lastBound.year; value++)
+                  (value: value, label: yearLabel(value)),
               ],
               value: year,
-              onValueChange: (value) =>
-                  _setView(DateTime(value, selectedMonth)),
+              onValueChange: (value) => _changeWheelDraft(session, year: value),
               loop: false,
             ),
             SeedDatePickerWheelColumn(
               id: SeedDatePickerWheelColumnId.month,
-              semanticsLabel: _korean ? '월' : 'Month',
+              semanticsLabel: monthName,
               options: [
-                for (final value in months)
-                  (
-                    value: value,
-                    label: DateFormat.MMM(_locale)
-                        .format(DateTime(year, value)),
-                  ),
+                for (var value = firstMonth; value <= lastMonth; value++)
+                  (value: value, label: monthLabel(value)),
               ],
-              value: selectedMonth,
-              onValueChange: (value) => _setView(DateTime(year, value)),
-              loop: months.length == 12,
+              value: draft.month,
+              onValueChange: (value) =>
+                  _changeWheelDraft(session, month: value),
+              loop: monthCount == 12,
             ),
           ],
         ),
       );
     }
     return SeedWheelPicker(
-      height: small ? 180 : _monthPickerHeight,
-      size: small ? SeedWheelPickerSize.small : SeedWheelPickerSize.medium,
+      height: session.height,
+      size: size,
       enabled: !_isDisabled,
       readOnly: widget.readOnly,
       columns: [
         SeedWheelColumn.typed<int>(
-          items: List.generate(
-            _lastYear - _firstYear + 1,
-            (i) => _firstYear + i,
-          ),
-          initialIndex: year - _firstYear,
+          items: List.generate(yearCount, (index) => firstYear + index),
+          index: year - firstYear,
+          semanticsLabel: yearName,
+          semanticsValueFormatter: yearLabel,
           onChanged: (index) =>
-              _setView(DateTime(_firstYear + index, selectedMonth)),
-          itemBuilder: (context, value, selected) => _wheelLabel(
-            context,
-            _korean ? '$value년' : '$value',
-            selected,
-            small,
-          ),
+              _changeWheelDraft(session, year: firstYear + index),
+          itemBuilder: (context, value, selected) =>
+              _wheelLabel(context, yearLabel(value), selected, small),
         ),
         SeedWheelColumn.typed<int>(
-          items: months,
-          initialIndex: (selectedMonth - firstMonth).clamp(
-            0,
-            months.length - 1,
-          ),
-          looping: months.length == 12,
-          onChanged: (index) => _setView(DateTime(year, months[index])),
-          itemBuilder: (context, value, selected) => _wheelLabel(
-            context,
-            DateFormat.MMM(_locale).format(DateTime(year, value)),
-            selected,
-            small,
-          ),
+          items: List.generate(monthCount, (index) => firstMonth + index),
+          index: draft.month - firstMonth,
+          loop: monthCount == 12,
+          semanticsLabel: monthName,
+          semanticsValueFormatter: monthLabel,
+          onChanged: (index) =>
+              _changeWheelDraft(session, month: firstMonth + index),
+          itemBuilder: (context, value, selected) =>
+              _wheelLabel(context, monthLabel(value), selected, small),
         ),
       ],
     );
@@ -1178,32 +1403,34 @@ class _SeedDatePickerState extends State<SeedDatePicker>
             ),
   );
   KeyEventResult _onDayKey(DateTime day, KeyEvent event) {
-    if (event is! KeyDownEvent || _isDisabled) {
+    if (_isDisabled || (event is! KeyDownEvent && event is! KeyRepeatEvent)) {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
     if (key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.space) {
-      if (!widget.readOnly) _select(day);
+      if (event is KeyDownEvent && !widget.readOnly) _select(day);
       return KeyEventResult.handled;
     }
     final rtl = Directionality.of(context) == TextDirection.rtl;
     DateTime? next;
     if (key == LogicalKeyboardKey.arrowLeft) {
-      next = DateTime(day.year, day.month, day.day + (rtl ? 1 : -1));
+      final step = rtl ? 1 : -1;
+      next = _shiftDay(day, step, step);
     }
     if (key == LogicalKeyboardKey.arrowRight) {
-      next = DateTime(day.year, day.month, day.day + (rtl ? -1 : 1));
+      final step = rtl ? -1 : 1;
+      next = _shiftDay(day, step, step);
     }
     if (key == LogicalKeyboardKey.arrowUp) {
-      next = DateTime(day.year, day.month, day.day - 7);
+      next = _shiftDay(day, -7, -1);
     }
     if (key == LogicalKeyboardKey.arrowDown) {
-      next = DateTime(day.year, day.month, day.day + 7);
+      next = _shiftDay(day, 7, 1);
     }
     if (key == LogicalKeyboardKey.home) next = _week(day);
     if (key == LogicalKeyboardKey.end) {
-      final first = _week(day);
-      next = DateTime(first.year, first.month, first.day + 6);
+      final first = _civilWeek(day);
+      next = _shiftDay(first, 6, -1);
     }
     if (key == LogicalKeyboardKey.pageUp ||
         key == LogicalKeyboardKey.pageDown) {
@@ -1234,46 +1461,64 @@ class _SeedDatePickerState extends State<SeedDatePicker>
       }
     }
     if (next == null) return KeyEventResult.ignored;
-    if (widget.layout == SeedDatePickerLayout.twoWeeks) {
-      next = _clampTwoWeekNavigation(next);
+    if (widget.layout == SeedDatePickerLayout.month &&
+        (key == LogicalKeyboardKey.pageUp ||
+            key == LogicalKeyboardKey.pageDown)) {
+      next = _clampMonthPageNavigation(next);
+    } else if (widget.layout == SeedDatePickerLayout.twoWeeks) {
+      next = _clampNavigationToMonths(next);
     }
     if (!_canShow(next)) return KeyEventResult.ignored;
-    if (widget.layout == SeedDatePickerLayout.twoWeeks) {
-      // Official moveFocus: keep the view while the date stays in one of the
-      // two visible rows; otherwise the target's week becomes the first row.
-      final start = _week(_view);
-      final end = DateTime(start.year, start.month, start.day + 13);
-      if (!next.isBefore(start) && !next.isAfter(end)) {
-        setState(() => _focusedDate = next);
-        _dayNodes[next]?.requestFocus();
-        return KeyEventResult.handled;
-      }
+    final start = _visibleStart;
+    if (widget.layout != SeedDatePickerLayout.continuous &&
+        !next.isBefore(start) &&
+        next.isBefore(_visibleEnd(start))) {
+      _focusCell(next, reveal: false);
+      return KeyEventResult.handled;
     }
     _focusedDate = next;
     _setView(next, focus: true);
     return KeyEventResult.handled;
   }
 
-  Widget _weekdays({double height = SeedDimension.x12}) => Row(
-    children: [
-      for (var i = 0; i < 7; i++)
-        Expanded(
-          child: SizedBox(
-            height: height,
-            child: Center(
-              child: Text(
-                DateFormat.E(_locale)
-                    .format(DateTime(2024, 1, _weekStartsOn + i)),
-                style: context.seedTypography.t4Medium.copyWith(
-                  color: context.seedColor.fg.neutralSubtle,
+  Widget _weekdays({double height = SeedDimension.x12}) {
+    final first = _weekStartsOn - 1;
+    final style = context.seedTypography.t4Medium.copyWith(
+      color: context.seedColor.fg.neutralSubtle,
+    );
+    return Row(
+      children: [
+        for (var day = first; day < first + 7; day++)
+          Expanded(
+            child: SizedBox(
+              height: height,
+              child: Center(
+                child: Semantics(
+                  container: true,
+                  label: _weekdayNames[day % 7].long,
+                  excludeSemantics: true,
+                  child: Text(_weekdayNames[day % 7].short, style: style),
                 ),
               ),
             ),
           ),
-        ),
-    ],
+      ],
+    );
+  }
+
+  Widget _cell(DateTime date, DateTime? tabDate) => _SeedDateCell(
+    key: ValueKey(date),
+    picker: this,
+    date: date,
+    tabDate: tabDate,
   );
-  Widget _cell(DateTime date, DateTime tabDate) {
+
+  Widget _buildDayCell(
+    DateTime date,
+    DateTime? tabDate,
+    FocusNode node,
+    ValueChanged<bool> onFocusChange,
+  ) {
     final colors = context.seedColor;
     final single =
         widget.mode == SeedDatePickerMode.single && _selectedDate == date;
@@ -1293,10 +1538,9 @@ class _SeedDatePickerState extends State<SeedDatePicker>
     final unavailable = !_selectable(date);
     final isRangeStartReadOnly = widget.rangeStartReadOnly && start;
     final readOnly = widget.readOnly || isRangeStartReadOnly;
-    final node = _dayNodes.putIfAbsent(date, FocusNode.new);
     final info = SeedDateCellInfo(
       date: date,
-      label: NumberFormat.decimalPattern(_locale).format(date.day),
+      label: _dayNumberFormat.format(date.day),
       selected: selected,
       today: today,
       inRange: inRange,
@@ -1311,8 +1555,6 @@ class _SeedDatePickerState extends State<SeedDatePicker>
         ? colors.fg.disabled
         : endpointSelected
         ? colors.fg.onNeutralSolid
-        : inRange || today
-        ? colors.fg.neutral
         : colors.fg.neutralMuted;
     BoxDecoration? decoration(bool engaged) => endpointSelected
         ? BoxDecoration(
@@ -1323,7 +1565,7 @@ class _SeedDatePickerState extends State<SeedDatePicker>
                 : colors.bg.neutralSolid,
             shape: BoxShape.circle,
           )
-        : !inRange && engaged
+        : engaged
         ? BoxDecoration(
             color: colors.bg.transparentPressed,
             shape: BoxShape.circle,
@@ -1342,39 +1584,37 @@ class _SeedDatePickerState extends State<SeedDatePicker>
         decorationColor: foreground,
       ),
     );
-    final content =
-        widget.dateCellContent?.call(context, info) ??
-        (widget.dateCellSupplement == null
-            ? FittedBox(fit: BoxFit.scaleDown, child: label)
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  FittedBox(fit: BoxFit.scaleDown, child: label),
-                  widget.dateCellSupplement!(context, info),
-                ],
-              ));
+    final customContent = widget.dateCellContent?.call(context, info);
+    final supplement = customContent == null
+        ? widget.dateCellSupplement?.call(context, info)
+        : null;
+    final unavailableButton =
+        _isDisabled || unavailable || isRangeStartReadOnly;
     final showRangeSpan =
         rangeComplete && _startDate != _endDate && (inRange || start || end);
+    final showFocus =
+        !_isDisabled &&
+        node.hasFocus &&
+        FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
     return Focus(
       focusNode: node,
-      skipTraversal: date != tabDate,
+      skipTraversal: date != (tabDate ?? _continuousTabDate),
       canRequestFocus: !_isDisabled,
       includeSemantics: false,
       onKeyEvent: (_, event) => _onDayKey(date, event),
-      onFocusChange: (focused) {
-        if (focused && mounted) setState(() => _focusedDate = date);
-      },
+      onFocusChange: onFocusChange,
       child: Semantics(
         container: true,
-        label: DateFormat.yMMMMd(_locale).format(date),
-        enabled: _isDisabled ? false : null,
+        label: _fullDateFormat.format(date),
+        button: true,
+        enabled: !unavailableButton,
         selected: selected,
         focusable: !_isDisabled,
         focused: node.hasFocus,
         readOnly: readOnly,
         onFocus: _isDisabled ? null : node.requestFocus,
         child: _SeedDateCellGesture(
-          onTap: _isDisabled || unavailable || isRangeStartReadOnly
+          onTap: unavailableButton
               ? null
               : widget.readOnly
               ? node.requestFocus
@@ -1382,52 +1622,77 @@ class _SeedDatePickerState extends State<SeedDatePicker>
                   node.requestFocus();
                   _select(date);
                 },
-          builder: (engaged) => Stack(
-            alignment: Alignment.center,
-            children: [
-              if (showRangeSpan)
-                Positioned.fill(
-                  child: Align(
-                    alignment: inRange
-                        ? Alignment.center
-                        : start
-                        ? AlignmentDirectional.centerEnd
-                        : AlignmentDirectional.centerStart,
-                    child: FractionallySizedBox(
-                      widthFactor: inRange ? 1.0 : 0.5,
-                      child: SizedBox(
-                        height: 42,
-                        child: ColoredBox(color: colors.bg.neutralWeak),
+          builder: (engaged) {
+            final visual = Stack(
+              alignment: Alignment.center,
+              children: [
+                if (showRangeSpan)
+                  Positioned.fill(
+                    child: Align(
+                      alignment: inRange
+                          ? Alignment.center
+                          : start
+                          ? AlignmentDirectional.centerEnd
+                          : AlignmentDirectional.centerStart,
+                      child: FractionallySizedBox(
+                        widthFactor: inRange ? 1.0 : 0.5,
+                        child: SizedBox(
+                          height: 42,
+                          child: ColoredBox(color: colors.bg.neutralWeak),
+                        ),
                       ),
                     ),
                   ),
-                ),
-              Center(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    minHeight:
-                        widget.dateCellSupplement != null ||
-                            widget.dateCellContent != null
-                        ? widget.cellHeight
-                        : 42,
-                  ),
+                Center(
                   child: Container(
                     width: 42,
-                    constraints: const BoxConstraints(minHeight: 42),
+                    constraints: BoxConstraints(
+                      minHeight: customContent == null
+                          ? 42
+                          : math.max(42, widget.cellHeight),
+                    ),
                     decoration: decoration(engaged),
+                    foregroundDecoration: showFocus
+                        ? BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              width: SeedDimension.x0_5,
+                              color: colors.stroke.focusRing,
+                            ),
+                          )
+                        : null,
                     alignment: Alignment.center,
-                    child: ExcludeSemantics(child: content),
+                    child: ExcludeSemantics(
+                      child:
+                          customContent ??
+                          FittedBox(fit: BoxFit.scaleDown, child: label),
+                    ),
                   ),
                 ),
+              ],
+            );
+            if (supplement == null) return visual;
+            return ConstrainedBox(
+              constraints: BoxConstraints(minHeight: widget.cellHeight),
+              child: Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(height: 42, child: visual),
+                    const SizedBox(height: 3),
+                    ExcludeSemantics(child: supplement),
+                  ],
+                ),
               ),
-            ],
-          ),
+            );
+          },
         ),
       ),
     );
   }
 
-  DateTime _tabDate(DateTime first, DateTime last) {
+  DateTime _tabDate(DateTime first, DateTime end) {
     for (final candidate in [
       _focusedDate,
       _selectedDate,
@@ -1437,47 +1702,44 @@ class _SeedDatePickerState extends State<SeedDatePicker>
     ]) {
       if (candidate != null &&
           !candidate.isBefore(first) &&
-          !candidate.isAfter(last)) {
+          candidate.isBefore(end)) {
         return candidate;
       }
     }
     return first;
   }
 
-  Widget _grid(DateTime month, {int weeks = 0}) {
-    final grid = _gridRows(month, weeks: weeks);
+  Widget _grid(DateTime month, DateTime? tab, {int weeks = 0}) {
+    final grid = _gridRows(month, tab, weeks: weeks);
     return widget.layout == SeedDatePickerLayout.continuous
         ? grid
         : _viewEnterTransition(grid);
   }
 
-  Widget _gridRows(DateTime month, {int weeks = 0}) {
+  Widget _gridRows(DateTime month, DateTime? tab, {int weeks = 0}) {
     final week = weeks > 0;
-    final first = week ? _week(month) : _month(month);
+    final first = week
+        ? _civilWeek(month)
+        : DateTime.utc(month.year, month.month);
     final count = week
         ? 7 * weeks
-        : DateTime(month.year, month.month + 1, 0).day;
+        : DateTime.utc(month.year, month.month + 1, 0).day;
     final offset = week ? 0 : (first.weekday - _weekStartsOn) % 7;
-    final last = DateTime(first.year, first.month, first.day + count - 1);
-    final tab = _tabDate(first, last);
+    Widget cellAt(int index) {
+      final day = index - offset;
+      if (day < 0 || day >= count) return const SizedBox.shrink();
+      final civilDate = DateTime.utc(first.year, first.month, first.day + day);
+      final date = _localDateIfPresent(civilDate);
+      return date == null ? const SizedBox.shrink() : _cell(date, tab);
+    }
+
     if (widget.dateCellSupplement != null || widget.dateCellContent != null) {
       return Table(
         children: [
           for (var row = 0; row < (offset + count + 6) ~/ 7; row++)
             TableRow(
               children: [
-                for (var col = 0; col < 7; col++)
-                  if (row * 7 + col < offset || row * 7 + col >= offset + count)
-                    const SizedBox.shrink()
-                  else
-                    _cell(
-                      DateTime(
-                        first.year,
-                        first.month,
-                        first.day + row * 7 + col - offset,
-                      ),
-                      tab,
-                    ),
+                for (var col = 0; col < 7; col++) cellAt(row * 7 + col),
               ],
             ),
         ],
@@ -1492,23 +1754,15 @@ class _SeedDatePickerState extends State<SeedDatePicker>
         crossAxisCount: 7,
         mainAxisExtent: widget.cellHeight,
       ),
-      itemBuilder: (context, index) => index < offset
-          ? const SizedBox.shrink()
-          : _cell(
-              DateTime(first.year, first.month, first.day + index - offset),
-              tab,
-            ),
+      itemBuilder: (context, index) => cellAt(index),
     );
   }
 
   Widget _twoMonthHeader(DateTime month, {required bool isFirst}) {
     final colors = context.seedColor;
-    final rtl = Directionality.of(context) == TextDirection.rtl;
     final target = DateTime(_view.year, _view.month + (isFirst ? -1 : 1));
     final canMove = !_isDisabled && !_showMonthPicker && _canShow(target);
-    final icon = isFirst
-        ? (rtl ? Icons.chevron_right : Icons.chevron_left)
-        : (rtl ? Icons.chevron_left : Icons.chevron_right);
+    final icon = isFirst ? Icons.chevron_left : Icons.chevron_right;
     final tooltip = isFirst
         ? (_korean ? '이전 달' : 'Previous month')
         : (_korean ? '다음 달' : 'Next month');
@@ -1542,6 +1796,7 @@ class _SeedDatePickerState extends State<SeedDatePicker>
 
   Widget _monthCalendar(
     DateTime month, {
+    DateTime? tab,
     bool heading = false,
     Widget? customHeader,
     bool weekdays = true,
@@ -1563,7 +1818,7 @@ class _SeedDatePickerState extends State<SeedDatePicker>
           ),
         ),
       if (weekdays) _weekdays(),
-      _grid(month),
+      _grid(month, tab),
       if (heading) const SizedBox(height: SeedDimension.x4),
     ],
   );
@@ -1583,16 +1838,24 @@ class _SeedDatePickerState extends State<SeedDatePicker>
         : (previous ? 'Previous two weeks' : 'Next two weeks');
   }
 
+  String get _resetLabel {
+    final locale = widget.locale;
+    return widget.resetLabel ??
+        (locale == null || locale == Localizations.maybeLocaleOf(context)
+            ? SeedLocalizations.datePickerResetLabelOf(context)
+            : null) ??
+        (_korean ? '초기화' : 'Reset');
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.seedColor;
-    final rtl = Directionality.of(context) == TextDirection.rtl;
     final month = _headerMonth;
     final week = widget.layout == SeedDatePickerLayout.week;
     final twoWeeks = widget.layout == SeedDatePickerLayout.twoWeeks;
     final weekStep = 7 * (_weekCount ?? 0);
     final twoMonths = widget.layout == SeedDatePickerLayout.twoMonths;
-    final weekStart = _week(_view);
+    final weekStart = _civilWeek(_view);
     final navigationBase = twoWeeks ? weekStart : _view;
     final prev = _weekLayout
         ? DateTime(
@@ -1611,15 +1874,19 @@ class _SeedDatePickerState extends State<SeedDatePicker>
     final lower = _lowerMonthBound;
     final upper = _upperMonthBound;
     final canMovePrevious = twoWeeks
-        ? lower == null || weekStart.isAfter(lower)
+        ? lower == null ||
+              weekStart.isAfter(DateTime.utc(lower.year, lower.month))
         : _canShow(prev);
     final canMoveNext = twoWeeks
         ? upper == null ||
-              DateTime(weekStart.year, weekStart.month, weekStart.day + 13)
-                  .isBefore(DateTime(upper.year, upper.month + 1, 0))
+              weekStart
+                  .add(const Duration(days: 13))
+                  .isBefore(DateTime.utc(upper.year, upper.month + 1, 0))
         : _canShow(next);
-    final nextTarget = twoWeeks ? _clampTwoWeekNavigation(next) : next;
+    final nextTarget = twoWeeks ? _clampNavigationToMonths(next) : next;
     final continuous = widget.layout == SeedDatePickerLayout.continuous;
+    final monthPicker = _monthPicker;
+    final canNavigate = !_isDisabled && monthPicker == null;
     final title = DateFormat.yMMMM(_locale).format(month);
     final header = Row(
       children: [
@@ -1633,68 +1900,76 @@ class _SeedDatePickerState extends State<SeedDatePicker>
             expanded: _showMonthPicker || _weekOverlayOpen,
             enableScale: false,
             onTap: _isDisabled ? null : _toggleMonthPicker,
-            child: SizedBox(
-              height: 48,
-              child: Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      title,
-                      style: context.seedTypography.t5Bold.copyWith(
-                        color: _isDisabled
-                            ? colors.fg.disabled
-                            : colors.fg.neutral,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: SeedDimension.x1),
+              child: SizedBox(
+                height: 48,
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        title,
+                        style: context.seedTypography.t5Bold.copyWith(
+                          color: _isDisabled
+                              ? colors.fg.disabled
+                              : colors.fg.neutral,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    _showMonthPicker || _weekOverlayOpen
-                        ? Icons.keyboard_arrow_up
-                        : Icons.keyboard_arrow_down,
-                    size: 20,
-                    color: _isDisabled ? colors.fg.disabled : colors.fg.neutral,
-                  ),
-                ],
+                    const SizedBox(width: 4),
+                    Icon(
+                      _showMonthPicker || _weekOverlayOpen
+                          ? Icons.keyboard_arrow_up
+                          : Icons.keyboard_arrow_down,
+                      size: 20,
+                      color: _isDisabled
+                          ? colors.fg.disabled
+                          : colors.fg.neutral,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
         ),
         _SeedDateNavButton(
-          icon: rtl ? Icons.chevron_right : Icons.chevron_left,
+          icon: Icons.chevron_left,
           label: twoWeeks
               ? _twoWeeksLabel(SeedLabel.previousTwoWeeks)
               : _korean
               ? (week ? '이전 주' : '이전 달')
               : (week ? 'Previous week' : 'Previous month'),
-          onPressed: !_isDisabled && !_showMonthPicker && canMovePrevious
+          onPressed: canNavigate && canMovePrevious
               ? () => _setView(prev)
               : null,
         ),
         _SeedDateNavButton(
-          icon: rtl ? Icons.chevron_left : Icons.chevron_right,
+          icon: Icons.chevron_right,
           label: twoWeeks
               ? _twoWeeksLabel(SeedLabel.nextTwoWeeks)
               : _korean
               ? (week ? '다음 주' : '다음 달')
               : (week ? 'Next week' : 'Next month'),
-          onPressed: !_isDisabled && !_showMonthPicker && canMoveNext
+          onPressed: canNavigate && canMoveNext
               ? () => _setView(nextTarget)
               : null,
         ),
       ],
     );
     final secondMonth = DateTime(month.year, month.month + 1);
+    final start = _visibleStart;
+    final tab = _tabDate(start, _visibleEnd(start));
     final body = _showMonthPicker
-        ? _buildMonthPicker(context)
+        ? _monthPickerContent(_monthPicker!)
         : switch (widget.layout) {
-            SeedDatePickerLayout.month => _monthCalendar(month),
+            SeedDatePickerLayout.month => _monthCalendar(month, tab: tab),
             SeedDatePickerLayout.twoMonths => Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   child: _monthCalendar(
                     month,
+                    tab: tab,
                     customHeader: _twoMonthHeader(month, isFirst: true),
                   ),
                 ),
@@ -1702,6 +1977,7 @@ class _SeedDatePickerState extends State<SeedDatePicker>
                 Expanded(
                   child: _monthCalendar(
                     secondMonth,
+                    tab: tab,
                     customHeader: _twoMonthHeader(secondMonth, isFirst: false),
                   ),
                 ),
@@ -1712,7 +1988,7 @@ class _SeedDatePickerState extends State<SeedDatePicker>
               mainAxisSize: MainAxisSize.min,
               children: [
                 _weekdays(height: SeedDimension.x6),
-                _grid(_view, weeks: _weekCount!),
+                _grid(_view, tab, weeks: _weekCount!),
               ],
             ),
             SeedDatePickerLayout.continuous => Expanded(
@@ -1722,7 +1998,8 @@ class _SeedDatePickerState extends State<SeedDatePicker>
     return CallbackShortcuts(
       bindings: {
         if (_showMonthPicker)
-          const SingleActivator(LogicalKeyboardKey.escape): _toggleMonthPicker,
+          const SingleActivator(LogicalKeyboardKey.escape): () =>
+              _finishMonthPicker(monthPicker),
       },
       child: Semantics(
         label: widget.semanticsLabel,
@@ -1748,7 +2025,7 @@ class _SeedDatePickerState extends State<SeedDatePicker>
                 Align(
                   alignment: AlignmentDirectional.centerEnd,
                   child: SeedTextButton(
-                    label: _korean ? '초기화' : 'Reset',
+                    label: _resetLabel,
                     onPressed: _isDisabled || widget.readOnly
                         ? null
                         : () {
@@ -1789,6 +2066,102 @@ class _SeedDatePickerState extends State<SeedDatePicker>
       ),
     );
   }
+}
+
+class _MonthPickerSession extends ChangeNotifier {
+  _MonthPickerSession(this.draft, {required this.height, this.popover = false});
+
+  DateTime draft;
+  final double height;
+  final bool popover;
+  ModalRoute<void>? route;
+
+  void refresh() => notifyListeners();
+
+  void attachRoute(ModalRoute<void> value) {
+    if (route != null) return;
+    route = value;
+    value.completed.then((_) => dispose());
+  }
+
+  void popPopover() {
+    final current = route;
+    if (current != null && current.isCurrent) current.navigator!.pop();
+  }
+
+  void removePopover() {
+    final current = route;
+    if (current == null) return;
+    // Layout changes and disposal can happen while the navigator is building.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (current.isActive) current.navigator?.removeRoute(current);
+    });
+  }
+}
+
+class _SeedDateCell extends StatefulWidget {
+  const _SeedDateCell({
+    required super.key,
+    required this.picker,
+    required this.date,
+    required this.tabDate,
+  });
+
+  final _SeedDatePickerState picker;
+  final DateTime date;
+  final DateTime? tabDate;
+
+  @override
+  State<_SeedDateCell> createState() => _SeedDateCellState();
+}
+
+class _SeedDateCellState extends State<_SeedDateCell> {
+  final FocusNode _node = FocusNode();
+  bool _listeningForHighlight = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.picker._dayNodes[widget.date] = _node;
+  }
+
+  void _onFocusChange(bool focused) {
+    if (focused == _listeningForHighlight) return;
+    if (focused) {
+      FocusManager.instance.addHighlightModeListener(_onHighlightChange);
+      _listeningForHighlight = true;
+    } else {
+      _stopListeningForHighlight();
+    }
+    setState(() {});
+    if (focused) widget.picker._recordFocusedDate(widget.date);
+  }
+
+  void _onHighlightChange(FocusHighlightMode _) => setState(() {});
+
+  void _stopListeningForHighlight() {
+    if (!_listeningForHighlight) return;
+    FocusManager.instance.removeHighlightModeListener(_onHighlightChange);
+    _listeningForHighlight = false;
+  }
+
+  @override
+  void dispose() {
+    _stopListeningForHighlight();
+    final nodes = widget.picker._dayNodes;
+    // A date can move to another grid when the visible range advances.
+    if (identical(nodes[widget.date], _node)) nodes.remove(widget.date);
+    _node.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.picker._buildDayCell(
+    widget.date,
+    widget.tabDate,
+    _node,
+    _onFocusChange,
+  );
 }
 
 /// Press state of a date cell. The official pressed color fills the 42px date
