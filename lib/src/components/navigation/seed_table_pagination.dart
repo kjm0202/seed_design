@@ -14,12 +14,16 @@ import 'seed_pagination_controls.dart';
 enum SeedTablePageChangeReason {
   /// User requested the preceding page.
   previous,
+
   /// User requested the following page.
   next,
+
   /// User selected a page through the range selector.
   pageRange,
+
   /// User changed the number of rows displayed per page.
   pageSize,
+
   /// Current page was clamped after inputs or total count changed.
   constraint,
 }
@@ -32,8 +36,10 @@ class SeedTablePaginationValue {
   const SeedTablePaginationValue({required this.page, required this.pageSize})
     : assert(page >= 1),
       assert(pageSize >= 1);
+
   /// One-based current page.
   final int page;
+
   /// Number of items per page.
   final int pageSize;
 
@@ -57,10 +63,13 @@ class SeedTablePaginationChange {
     required this.previousValue,
     required this.reason,
   });
+
   /// Requested page and page size after the change.
   final SeedTablePaginationValue value;
+
   /// Page and page size before the change.
   final SeedTablePaginationValue previousValue;
+
   /// Describes whether navigation, page size, or a constraint caused it.
   final SeedTablePageChangeReason reason;
 }
@@ -93,6 +102,8 @@ class SeedTablePagination extends StatefulWidget {
   /// [hasPreviousPage], [hasNextPage], and [currentPageItemCount] to describe
   /// available data. [showRangeSelect] controls the range menu when total is
   /// known, [disabled] gates interaction, and [semanticsLabel] names the footer.
+  /// Page sizes and page-size options must be positive. With asserts off,
+  /// the widget throws [ArgumentError] for a nonpositive page size.
   /// An optional `key` preserves Flutter widget identity.
   const SeedTablePagination({
     super.key,
@@ -131,12 +142,14 @@ class SeedTablePagination extends StatefulWidget {
   /// When null, page state starts from [defaultValue] or [defaultPage].
   /// [currentPage] and [value] cannot be supplied together.
   final int? currentPage;
+
   /// React-style page and page-size pair.
   ///
   /// [value] controls both values when non-null. [defaultValue] initializes
   /// internally managed page and size, before the scalar defaults.
   /// Both hold a one-based page and a positive page size.
   final SeedTablePaginationValue? value, defaultValue;
+
   /// React-style change callback receiving the next [SeedTablePaginationValue]
   /// and [SeedTablePaginationChange] with its previous value and reason.
   final void Function(
@@ -186,9 +199,11 @@ class SeedTablePagination extends StatefulWidget {
 
   /// Shows the page-range selector for a known total; defaults to true.
   final bool showRangeSelect;
+
   /// Disables selectors and navigation buttons; defaults to false.
   final bool disabled;
   final String? _semanticsLabel;
+
   /// Accessible footer name; defaults to "표 페이지 탐색" on the getter.
   /// Rendered semantics localize this label when the argument is absent.
   String get semanticsLabel => _semanticsLabel ?? '표 페이지 탐색';
@@ -202,27 +217,68 @@ class _SeedTablePaginationState extends State<SeedTablePagination> {
   late int _page = widget.defaultValue?.page ?? widget.defaultPage;
   late int _rowsPerPage =
       widget.defaultValue?.pageSize ?? widget.defaultRowsPerPage;
-  String? _lastConstraintKey;
+  (int previousPage, int pageSize, int page)? _lastConstraint;
+  bool _needsConstraintCheck = true;
+  bool _constraintCheckScheduled = false;
 
   int get _effectiveRowsPerPage =>
       widget.value?.pageSize ?? widget.rowsPerPage ?? _rowsPerPage;
 
-  int? get _totalPages => widget.totalItems == null
-      ? null
-      : (widget.totalItems! / _effectiveRowsPerPage).ceil();
+  int? get _totalPages {
+    final total = widget.totalItems;
+    if (total == null || total == 0) return total;
+    return (total - 1) ~/ _effectiveRowsPerPage + 1;
+  }
 
   int get _rawPage => widget.value?.page ?? widget.currentPage ?? _page;
 
-  int get _effectivePage {
-    final total = _totalPages;
-    if (total == null) return math.max(1, _rawPage);
-    if (total <= 0) return 1;
-    return _rawPage.clamp(1, total);
+  int get _effectivePage => _clampPage(_rawPage, _totalPages);
+
+  int _clampPage(int page, int? totalPages) {
+    if (totalPages == null) return math.max(1, page);
+    return page.clamp(1, math.max(1, totalPages));
   }
 
-  void _validateOptions(List<int> options, String name) {
+  String _knownRange(int page, int rows, int total) {
+    if (total == 0) return '0-0';
+    // For a valid page this offset is below total. Limit the length before
+    // adding it so the final page cannot overflow the native int range.
+    final offset = (page - 1) * rows;
+    final end = offset + math.min(rows, total - offset);
+    return '${offset + 1}-$end';
+  }
+
+  void _validatePageSize(int? size, String name) {
+    if (size != null && size <= 0) {
+      throw ArgumentError.value(size, name, 'Must be positive');
+    }
+  }
+
+  void _validateInputs() {
+    _validatePageSize(widget.rowsPerPage, 'rowsPerPage');
+    _validatePageSize(widget.defaultRowsPerPage, 'defaultRowsPerPage');
+    _validatePageSize(widget.value?.pageSize, 'value.pageSize');
+    _validatePageSize(widget.defaultValue?.pageSize, 'defaultValue.pageSize');
+    _validateOptions(
+      widget.rowsPerPageOptions,
+      'rowsPerPageOptions',
+      pageSizes: true,
+    );
+    if (widget.pageOptions != null) {
+      _validateOptions(widget.pageOptions!, 'pageOptions');
+    }
+  }
+
+  void _validateOptions(
+    List<int> options,
+    String name, {
+    bool pageSizes = false,
+  }) {
     final seen = <int>{};
     for (final opt in options) {
+      if (pageSizes) {
+        _validatePageSize(opt, name);
+      }
       assert(
         opt >= 1,
         'SeedTablePagination: $name must contain positive integers.',
@@ -235,27 +291,13 @@ class _SeedTablePaginationState extends State<SeedTablePagination> {
   }
 
   @override
-  void initState() {
-    super.initState();
-    _validateOptions(widget.rowsPerPageOptions, 'rowsPerPageOptions');
-    if (widget.pageOptions != null) {
-      _validateOptions(widget.pageOptions!, 'pageOptions');
-    }
-    _constrain();
-  }
-
-  @override
   void didUpdateWidget(SeedTablePagination oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _validateOptions(widget.rowsPerPageOptions, 'rowsPerPageOptions');
-    if (widget.pageOptions != null) {
-      _validateOptions(widget.pageOptions!, 'pageOptions');
-    }
     if (oldWidget.value != widget.value ||
         oldWidget.currentPage != widget.currentPage ||
         oldWidget.totalItems != widget.totalItems ||
         oldWidget.rowsPerPage != widget.rowsPerPage) {
-      _constrain();
+      _needsConstraintCheck = true;
     }
   }
 
@@ -264,20 +306,31 @@ class _SeedTablePaginationState extends State<SeedTablePagination> {
     widget.onValueChanged?.call(change);
   }
 
-  void _constrain() {
-    final raw = _rawPage;
-    final clamped = _effectivePage;
-    if (raw == clamped) {
-      _lastConstraintKey = null;
+  void _scheduleConstraintCheck() {
+    if (_constraintCheckScheduled ||
+        (_lastConstraint == null && _rawPage == _effectivePage)) {
       return;
     }
-    final key = '$raw:$_effectiveRowsPerPage:$clamped';
-    if (_lastConstraintKey == key) return;
-    _lastConstraintKey = key;
-    if ((widget.value == null && widget.currentPage == null)) _page = clamped;
-    final rows = _effectiveRowsPerPage;
+    _constraintCheckScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      _constraintCheckScheduled = false;
+      if (!mounted || _needsConstraintCheck) return;
+      // Use the page size and bounds from the same final widget configuration.
+      final raw = _rawPage;
+      final clamped = _effectivePage;
+      if (raw == clamped) {
+        _lastConstraint = null;
+        return;
+      }
+      final rows = _effectiveRowsPerPage;
+      if (widget.value == null && widget.currentPage == null) {
+        _page = clamped;
+        _lastConstraint = null;
+      } else {
+        final constraint = (raw, rows, clamped);
+        if (_lastConstraint == constraint) return;
+        _lastConstraint = constraint;
+      }
       widget.onPageChanged?.call(clamped);
       _notifyValue(
         SeedTablePaginationChange(
@@ -308,15 +361,13 @@ class _SeedTablePaginationState extends State<SeedTablePagination> {
     ];
   }
 
-  List<int> get _resolvedPageOptions {
-    final total = _totalPages;
-    if (widget.totalItems == null || total == null) return const <int>[];
-    final page = _effectivePage;
+  List<int> _resolvePageOptions(int page, int totalPages) {
     // React keeps the current page as the single 0-0 option when empty.
-    if (total <= 0) return <int>[page];
-    final candidates = widget.pageOptions ?? _buildAutoPageOptions(page, total);
+    if (totalPages <= 0) return <int>[page];
+    final candidates = widget.pageOptions;
+    if (candidates == null) return _buildAutoPageOptions(page, totalPages);
     final pages = <int>{
-      ...candidates.where((opt) => opt >= 1 && opt <= total),
+      ...candidates.where((opt) => opt >= 1 && opt <= totalPages),
       page,
     };
     return pages.toList()..sort();
@@ -324,11 +375,9 @@ class _SeedTablePaginationState extends State<SeedTablePagination> {
 
   void _changePage(int nextPage, SeedTablePageChangeReason reason) {
     if (widget.disabled) return;
-    final total = _totalPages;
-    final clamped = total == null
-        ? math.max(1, nextPage)
-        : (total <= 0 ? 1 : nextPage.clamp(1, total));
-    final current = _effectivePage;
+    final totalPages = _totalPages;
+    final clamped = _clampPage(nextPage, totalPages);
+    final current = _clampPage(_rawPage, totalPages);
     if (clamped == current) return;
     final rows = _effectiveRowsPerPage;
     if ((widget.value == null && widget.currentPage == null)) {
@@ -374,41 +423,58 @@ class _SeedTablePaginationState extends State<SeedTablePagination> {
     );
   }
 
+  List<Widget> _selectorChildren(
+    String template,
+    String slot,
+    Widget selector,
+    TextStyle textStyle,
+  ) {
+    final index = template.indexOf(slot);
+    final before = index < 0 ? '' : template.substring(0, index).trimRight();
+    final after = index < 0
+        ? template
+        : template.substring(index + slot.length).trimLeft();
+    const gap = SizedBox(width: SeedDimension.x2);
+    return [
+      if (before.isNotEmpty) ...[Text(before, style: textStyle), gap],
+      selector,
+      if (index < 0 || after.isNotEmpty) ...[
+        gap,
+        Text(after, style: textStyle),
+      ],
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
+    _validateInputs();
+    if (_needsConstraintCheck) {
+      _needsConstraintCheck = false;
+      _scheduleConstraintCheck();
+    }
     final colors = context.seedColor;
     final typography = context.seedTypography;
-    final page = _effectivePage;
     final rows = _effectiveRowsPerPage;
     final total = widget.totalItems;
     final totalPages = _totalPages;
+    final page = _clampPage(_rawPage, totalPages);
+    final labelStyle = typography.t4Regular.copyWith(color: colors.fg.neutral);
 
-    final int startItem;
-    final int endItem;
+    final String range;
     final bool canGoPrev;
     final bool canGoNext;
 
     if (total != null && totalPages != null) {
-      if (total == 0) {
-        startItem = 0;
-        endItem = 0;
-      } else {
-        final offset = (page - 1) * rows;
-        final count = math.min(rows, math.max(0, total - offset));
-        startItem = count == 0 ? 0 : offset + 1;
-        endItem = count == 0 ? 0 : offset + count;
-      }
+      range = _knownRange(page, rows, total);
       canGoPrev = total > 0 && page > 1;
       canGoNext = total > 0 && page < totalPages;
     } else {
       final itemCount = (widget.currentPageItemCount ?? rows).clamp(0, rows);
       if (itemCount == 0) {
-        startItem = 0;
-        endItem = 0;
+        range = '0-0';
       } else {
         final offset = (page - 1) * rows;
-        startItem = offset + 1;
-        endItem = offset + itemCount;
+        range = '${offset + 1}-${offset + itemCount}';
       }
       canGoPrev = page > 1 && (widget.hasPreviousPage ?? true);
       canGoNext =
@@ -418,21 +484,23 @@ class _SeedTablePaginationState extends State<SeedTablePagination> {
               : widget.currentPageItemCount! >= rows);
     }
 
-    final totalText = SeedLocalizations.label(
+    const rangeSlot = '{range}';
+    const rowsSlot = '{rowsPerPage}';
+    final totalText = total == null
+        ? null
+        : SeedLocalizations.label(
+            context,
+            SeedLabel.paginationTotal,
+          ).replaceAll('{total}', '$total');
+    final rowsText = SeedLocalizations.label(
       context,
-      SeedLabel.paginationTotal,
-    ).replaceAll('{total}', '$total');
-    final rangeText = total != null
-        ? '$startItem-$endItem $totalText'
-        : '$startItem-$endItem';
-
-    final pageOptions = _resolvedPageOptions;
-    String rangeLabel(int page) => total == 0
-        ? '0-0'
-        : '${(page - 1) * rows + 1}-${(page * rows).clamp(0, total!)}';
-    final rowsLabel = Localizations.maybeLocaleOf(context)?.languageCode == 'ko'
-        ? '$rows개'
-        : '$rows';
+      SeedLabel.rowsPerPageSuffix,
+    );
+    final pageOptions = widget.showRangeSelect && totalPages != null
+        ? _resolvePageOptions(page, totalPages)
+        : const <int>[];
+    final isKorean = Localizations.maybeLocaleOf(context)?.languageCode == 'ko';
+    String rowsLabel(int count) => isKorean ? '$count개' : '$count';
     // React's triggers are `min-width: 96px; width: max-content`.
     double selectWidth(Iterable<String> labels) {
       final painter = TextPainter(
@@ -486,11 +554,14 @@ class _SeedTablePaginationState extends State<SeedTablePagination> {
                   // Left: Rows per page selector
                   Row(
                     mainAxisSize: MainAxisSize.min,
-                    children: [
+                    children: _selectorChildren(
+                      rowsText,
+                      rowsSlot,
                       _TablePaginationFocusReveal(
+                        key: const ValueKey(SeedLabel.rowsPerPage),
                         alignment: 0,
                         child: SizedBox(
-                          width: selectWidth([rowsLabel]),
+                          width: selectWidth([rowsLabel(rows)]),
                           child: Semantics(
                             label: SeedLocalizations.label(
                               context,
@@ -505,12 +576,7 @@ class _SeedTablePaginationState extends State<SeedTablePagination> {
                                   items: _resolvedRowsPerPageOptions.map((opt) {
                                     return SeedSelectItem<int>(
                                       value: opt,
-                                      label:
-                                          Localizations.maybeLocaleOf(context)
-                                                  ?.languageCode ==
-                                              'ko'
-                                          ? '$opt개'
-                                          : '$opt',
+                                      label: rowsLabel(opt),
                                     );
                                   }).toList(),
                                 ),
@@ -520,35 +586,29 @@ class _SeedTablePaginationState extends State<SeedTablePagination> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: SeedDimension.x2),
-                      Text(
-                        SeedLocalizations.label(
-                          context,
-                          SeedLabel.rowsPerPageSuffix,
-                        ),
-                        style: typography.t4Regular.copyWith(
-                          color: widget.disabled
-                              ? colors.fg.disabled
-                              : colors.fg.neutral,
-                        ),
-                      ),
-                    ],
+                      labelStyle,
+                    ),
                   ),
 
-                  // Right: Range display & Next/Prev buttons
+                  // Range display and navigation buttons.
                   Padding(
-                    padding: const EdgeInsets.only(left: SeedDimension.x4),
+                    padding: const EdgeInsetsDirectional.only(
+                      start: SeedDimension.x4,
+                    ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         if (total != null && widget.showRangeSelect)
                           Row(
                             mainAxisSize: MainAxisSize.min,
-                            children: [
+                            children: _selectorChildren(
+                              totalText!,
+                              rangeSlot,
                               _TablePaginationFocusReveal(
+                                key: const ValueKey(SeedLabel.range),
                                 alignment: 1,
                                 child: SizedBox(
-                                  width: selectWidth([rangeLabel(page)]),
+                                  width: selectWidth([range]),
                                   child: Semantics(
                                     label: SeedLocalizations.label(
                                       context,
@@ -567,7 +627,13 @@ class _SeedTablePaginationState extends State<SeedTablePagination> {
                                             for (final p in pageOptions)
                                               SeedSelectItem(
                                                 value: p,
-                                                label: rangeLabel(p),
+                                                label: p == page
+                                                    ? range
+                                                    : _knownRange(
+                                                        p,
+                                                        rows,
+                                                        total,
+                                                      ),
                                               ),
                                           ],
                                         ),
@@ -580,25 +646,17 @@ class _SeedTablePaginationState extends State<SeedTablePagination> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: SeedDimension.x2),
-                              Text(
-                                totalText,
-                                style: typography.t4Regular.copyWith(
-                                  color: widget.disabled
-                                      ? colors.fg.disabled
-                                      : colors.fg.neutral,
-                                ),
-                              ),
-                            ],
+                              labelStyle,
+                            ),
                           )
                         else
                           Text(
-                            rangeText,
-                            style: typography.t4Regular.copyWith(
-                              color: widget.disabled
-                                  ? colors.fg.disabled
-                                  : colors.fg.neutral,
-                            ),
+                            totalText == null
+                                ? range
+                                : totalText.contains(rangeSlot)
+                                ? totalText.replaceFirst(rangeSlot, range)
+                                : '$range $totalText',
+                            style: labelStyle,
                           ),
                         const SizedBox(width: SeedDimension.x4),
                         Row(
@@ -655,6 +713,7 @@ class _SeedTablePaginationState extends State<SeedTablePagination> {
 /// preserves its real focus node, semantics and activation shortcuts.
 class _TablePaginationFocusReveal extends StatefulWidget {
   const _TablePaginationFocusReveal({
+    super.key,
     required this.child,
     required this.alignment,
   });

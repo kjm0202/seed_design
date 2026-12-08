@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_host.dart';
 
 // SEED 3.4.0 (PR #2684) replaced the fixed `scale.s97` press of the pagination
 // recipes with the shared size-based Scale Feedback

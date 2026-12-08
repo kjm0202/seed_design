@@ -12,10 +12,13 @@ import 'seed_pagination_controls.dart';
 enum SeedPageChangeReason {
   /// The user selected an explicit numbered page.
   pageItem,
+
   /// The user activated the previous-page control.
   previous,
+
   /// The user activated the next-page control.
   next,
+
   /// A new page count or input required clamping the current page.
   constraint,
 }
@@ -28,9 +31,11 @@ class SeedPageChange {
     required this.previousPage,
     required this.reason,
   });
+
   /// [page] is the resulting 1-based page and [previousPage] is the value
   /// before the change; clamping may be reported with [reason] constraint.
   final int page, previousPage;
+
   /// User action or constraint adjustment responsible for the change.
   final SeedPageChangeReason reason;
 }
@@ -82,13 +87,17 @@ class SeedPagination extends StatefulWidget {
   @Deprecated('Use page instead.')
   /// Deprecated controlled page input, replaced by [page].
   final int? currentPage;
+
   /// React-compatible one-based controlled page, or null when uncontrolled.
   int? get page => currentPage;
+
   /// [defaultPage] initializes uncontrolled selection (default 1), and
   /// [totalPages] gives the nonnegative page count.
   final int defaultPage, totalPages;
+
   /// Legacy simple callback with the next one-based page.
   final ValueChanged<int>? onPageChanged;
+
   /// Detailed page-change callback with previous page and reason.
   final ValueChanged<SeedPageChange>? onPageChange;
 
@@ -99,11 +108,14 @@ class SeedPagination extends StatefulWidget {
   /// Flutter extension counting page slots only.
   final int? maxVisibleSlots;
   final String? _semanticsLabel;
+
   /// Accessible navigation name; defaults to "페이지 탐색" for the getter.
   /// Rendered semantics use the localized pagination label when unspecified.
   String get semanticsLabel => _semanticsLabel ?? '페이지 탐색';
+
   /// Disables page selection and arrow actions when true; defaults to false.
   final bool disabled;
+
   /// [pageLabelBuilder] supplies each page's accessible label, while
   /// [numberFormatter] changes the digits in page links and default labels.
   final String Function(int)? pageLabelBuilder, numberFormatter;
@@ -114,32 +126,54 @@ class SeedPagination extends StatefulWidget {
 
 class _SeedPaginationState extends State<SeedPagination> {
   static const double _controlSize = 40;
+  // Keep the controls mounted when the narrow layout adds a scroll viewport.
+  final _controlsKey = GlobalKey();
   late int _page = widget.defaultPage;
+  (int previousPage, int page)? _lastConstraint;
+  bool _constraintCheckScheduled = false;
+
   int get totalPages => widget.totalPages;
-  int get currentPage =>
-      (widget.currentPage ?? _page).clamp(1, totalPages < 1 ? 1 : totalPages);
+  int get _rawPage => widget.page ?? _page;
+  int get currentPage => _rawPage.clamp(1, totalPages < 1 ? 1 : totalPages);
+
   @override
   void initState() {
     super.initState();
-    _constrain();
+    _scheduleConstraintCheck();
   }
 
   @override
   void didUpdateWidget(SeedPagination oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.currentPage != widget.currentPage ||
-        oldWidget.totalPages != totalPages) {
-      _constrain();
+    if (oldWidget.page != widget.page || oldWidget.totalPages != totalPages) {
+      _scheduleConstraintCheck();
     }
   }
 
-  void _constrain() {
-    final previous = widget.currentPage ?? _page;
-    final next = currentPage;
-    if (next == previous) return;
-    if (widget.currentPage == null) _page = next;
+  void _scheduleConstraintCheck() {
+    if (_constraintCheckScheduled ||
+        (_lastConstraint == null && _rawPage == currentPage)) {
+      return;
+    }
+    _constraintCheckScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _constraintCheckScheduled = false;
       if (!mounted) return;
+      // The parent may rebuild with different bounds before this frame ends.
+      final previous = _rawPage;
+      final next = currentPage;
+      if (next == previous) {
+        _lastConstraint = null;
+        return;
+      }
+      if (widget.page == null) {
+        _page = next;
+        _lastConstraint = null;
+      } else {
+        final constraint = (previous, next);
+        if (_lastConstraint == constraint) return;
+        _lastConstraint = constraint;
+      }
       widget.onPageChanged?.call(next);
       widget.onPageChange?.call(
         SeedPageChange(
@@ -152,7 +186,8 @@ class _SeedPaginationState extends State<SeedPagination> {
   }
 
   void _change(int next, SeedPageChangeReason reason) {
-    if (widget.disabled) return;
+    // The arrow can still receive another tap before its disabled state builds.
+    if (widget.disabled || next < 1 || next > totalPages) return;
     final previous = currentPage;
     if (next == previous) return;
     if (widget.currentPage == null) setState(() => _page = next);
@@ -244,6 +279,7 @@ class _SeedPaginationState extends State<SeedPagination> {
               : maxVisibleSlots;
           final pageItems = _buildPageNumbers(slots);
           final content = Row(
+            key: _controlsKey,
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -261,6 +297,7 @@ class _SeedPaginationState extends State<SeedPagination> {
                 if (item is int) {
                   final isCurrent = item == currentPage;
                   return SeedPaginationPressable(
+                    key: ValueKey(item),
                     enabled: !widget.disabled,
                     selected: isCurrent,
                     semanticsLabel:
@@ -291,6 +328,9 @@ class _SeedPaginationState extends State<SeedPagination> {
                       alignment: Alignment.center,
                       child: Text(
                         widget.numberFormatter?.call(item) ?? '$item',
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
                         style: typography.t4Bold.copyWith(
                           color: widget.disabled
                               ? colors.fg.disabled

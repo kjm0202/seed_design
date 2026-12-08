@@ -30,12 +30,16 @@ class SeedPaginationPressable extends StatelessWidget {
 
   /// Accessible control name.
   final String semanticsLabel;
+
   /// Whether the control responds to input.
   final bool enabled;
+
   /// Optional selection state, as for the current page button.
   final bool? selected;
+
   /// Callback invoked when the control is activated.
   final VoidCallback onTap;
+
   /// Renders the control using its current engaged/pressed state.
   final Widget Function(BuildContext context, bool isEngaged) builder;
 
@@ -68,10 +72,13 @@ class SeedPaginationNavButton extends StatelessWidget {
 
   /// Icon glyph drawn at 16 logical pixels.
   final IconData icon;
+
   /// Accessible label, such as localized "previous page" text.
   final String semanticsLabel;
+
   /// Whether the page action is available.
   final bool enabled;
+
   /// Invoked when the navigation action is activated.
   final VoidCallback onTap;
 

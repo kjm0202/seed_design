@@ -1,10 +1,13 @@
+import 'dart:ui' show Tristate;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 Future<void> _mount(
   WidgetTester tester, {
@@ -979,6 +982,143 @@ void main() {
     });
   });
 
+  group('page constraints', () {
+    testWidgets('Pagination reports only the final same-frame constraint', (
+      tester,
+    ) async {
+      final pages = <int>[];
+      final changes = <(int, int, SeedPageChangeReason)>[];
+      Widget pagination(int page, int total) => SeedPagination(
+        page: page,
+        totalPages: total,
+        onPageChanged: pages.add,
+        onPageChange: (change) {
+          changes.add((change.previousPage, change.page, change.reason));
+        },
+      );
+      final child = ValueNotifier(pagination(1, 20));
+      addTearDown(child.dispose);
+      await tester.pumpWidget(_paginationHost(child));
+
+      await _rebuildBeforePostFrame(tester, child, [
+        pagination(10, 3),
+        pagination(10, 20),
+      ]);
+      expect(pages, isEmpty);
+      expect(changes, isEmpty);
+
+      await _rebuildBeforePostFrame(tester, child, [
+        pagination(10, 3),
+        pagination(12, 5),
+      ]);
+      const expected = (12, 5, SeedPageChangeReason.constraint);
+      expect(pages, [5]);
+      expect(changes, [expected]);
+
+      await _rebuildBeforePostFrame(tester, child, [
+        pagination(12, 20),
+        pagination(12, 5),
+      ]);
+      expect(changes, [expected]);
+
+      await _rebuildBeforePostFrame(tester, child, [pagination(12, 20)]);
+      await _rebuildBeforePostFrame(tester, child, [pagination(12, 5)]);
+      expect(pages, [5, 5]);
+      expect(changes, [expected, expected]);
+    });
+
+    testWidgets('TablePagination uses the final page and page size', (
+      tester,
+    ) async {
+      final pages = <int>[];
+      final values = <SeedTablePaginationValue>[];
+      final details = <SeedTablePaginationChange>[];
+      final legacyDetails = <SeedTablePaginationChange>[];
+      Widget pagination(int page, int size, int? total) => SeedTablePagination(
+        value: SeedTablePaginationValue(page: page, pageSize: size),
+        totalItems: total,
+        hasPreviousPage: total == null ? true : null,
+        hasNextPage: total == null ? false : null,
+        onPageChanged: pages.add,
+        onValueChange: (value, change) {
+          values.add(value);
+          details.add(change);
+        },
+        onValueChanged: legacyDetails.add,
+      );
+      final child = ValueNotifier(pagination(1, 10, 200));
+      addTearDown(child.dispose);
+      await tester.pumpWidget(_paginationHost(child));
+
+      await _rebuildBeforePostFrame(tester, child, [
+        pagination(10, 10, 30),
+        pagination(10, 10, null),
+      ]);
+      expect(pages, isEmpty);
+      expect(values, isEmpty);
+      expect(details, isEmpty);
+      expect(legacyDetails, isEmpty);
+
+      await _rebuildBeforePostFrame(tester, child, [
+        pagination(10, 10, 30),
+        pagination(12, 12, 60),
+      ]);
+      const corrected = SeedTablePaginationValue(page: 5, pageSize: 12);
+      expect(pages, [5]);
+      expect(values, [corrected]);
+      expect(details.single.value, corrected);
+      expect(
+        details.single.previousValue,
+        const SeedTablePaginationValue(page: 12, pageSize: 12),
+      );
+      expect(details.single.reason, SeedTablePageChangeReason.constraint);
+      expect(legacyDetails, details);
+
+      await _rebuildBeforePostFrame(tester, child, [pagination(12, 12, 59)]);
+      expect(pages, [5]);
+      expect(details, hasLength(1));
+    });
+
+    testWidgets('uncontrolled pages are clamped only after the range settles', (
+      tester,
+    ) async {
+      final pages = <int>[];
+      final tablePages = <int>[];
+      Widget pagination(int total) => Column(
+        children: [
+          SeedPagination(
+            defaultPage: 10,
+            totalPages: total,
+            onPageChanged: pages.add,
+          ),
+          SeedTablePagination(
+            defaultPage: 10,
+            totalItems: total * 10,
+            onPageChanged: tablePages.add,
+          ),
+        ],
+      );
+      final child = ValueNotifier<Widget>(const SizedBox.shrink());
+      addTearDown(child.dispose);
+      await tester.pumpWidget(_paginationHost(child));
+
+      await _rebuildBeforePostFrame(tester, child, [
+        pagination(3),
+        pagination(20),
+      ]);
+      expect(pages, isEmpty);
+      expect(tablePages, isEmpty);
+
+      await _rebuildBeforePostFrame(tester, child, [pagination(5)]);
+      expect(pages, [5]);
+      expect(tablePages, [5]);
+      await _rebuildBeforePostFrame(tester, child, [pagination(20)]);
+      expect(find.text('41-50'), findsOneWidget);
+      expect(pages, [5]);
+      expect(tablePages, [5]);
+    });
+  });
+
   group('trivial counts', () {
     testWidgets(
       'pagination hides trivial counts and reports external constraints once',
@@ -1005,4 +1145,210 @@ void main() {
       },
     );
   });
+
+  group('Page boundaries', () {
+    final invalidPageSizes = <(String, Widget Function())>[
+      ('rowsPerPage', () => SeedTablePagination(totalItems: 1, rowsPerPage: 0)),
+      (
+        'defaultRowsPerPage',
+        () => SeedTablePagination(totalItems: 1, defaultRowsPerPage: 0),
+      ),
+      (
+        'value.pageSize',
+        () => SeedTablePagination(
+          totalItems: 1,
+          value: SeedTablePaginationValue(page: 1, pageSize: 0),
+        ),
+      ),
+      (
+        'defaultValue.pageSize',
+        () => SeedTablePagination(
+          defaultValue: SeedTablePaginationValue(page: 1, pageSize: 0),
+        ),
+      ),
+    ];
+    for (final (name, create) in invalidPageSizes) {
+      testWidgets('rejects zero $name at the widget boundary', (tester) async {
+        if (_assertsEnabled) {
+          expect(create, throwsAssertionError);
+        } else {
+          await tester.pumpWidget(_tablePaginationPageBoundsHost(create()));
+          expect(tester.takeException(), _argumentNamed(name));
+        }
+      });
+    }
+
+    testWidgets('rejects a zero page size option on widget update', (
+      tester,
+    ) async {
+      const valid = SeedTablePagination(
+        totalItems: 45,
+        rowsPerPage: 1,
+        rowsPerPageOptions: [1, 10],
+      );
+      final child = ValueNotifier<Widget>(valid);
+      addTearDown(child.dispose);
+      await tester.pumpWidget(
+        _tablePaginationPageBoundsHost(
+          ValueListenableBuilder<Widget>(
+            valueListenable: child,
+            builder: (context, widget, _) => widget,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      child.value = const SeedTablePagination(
+        totalItems: 45,
+        rowsPerPage: 1,
+        rowsPerPageOptions: [1, 0],
+      );
+      await tester.pump();
+      expect(tester.takeException(), _argumentNamed('rowsPerPageOptions'));
+
+      child.value = valid;
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(SeedSelect<int>), findsNWidgets(2));
+    });
+
+    testWidgets('retains the exact last page beyond double precision', (
+      tester,
+    ) async {
+      final total = int.parse('9007199254740993');
+      final pages = <int>[];
+      final changes = <SeedTablePaginationChange>[];
+      await tester.pumpWidget(
+        seedApp(
+          SeedTablePagination(
+            totalItems: total,
+            currentPage: total,
+            rowsPerPage: 1,
+            showRangeSelect: false,
+            onPageChanged: pages.add,
+            onValueChanged: changes.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(pages, isEmpty);
+      expect(changes, isEmpty);
+      expect(find.text('$total-$total / $total'), findsOneWidget);
+      expect(find.byType(SeedSelect<int>), findsOneWidget);
+      final next = find.bySemanticsLabel('Next page');
+      await tester.ensureVisible(find.byIcon(Icons.chevron_right));
+      await tester.pump();
+      expect(
+        tester.getSemantics(next).getSemanticsData().flagsCollection.isEnabled,
+        Tristate.isFalse,
+      );
+      await tester.tap(find.byIcon(Icons.chevron_left));
+      expect(pages, [total - 1]);
+      expect(changes.single.previousValue.page, total);
+      expect(changes.single.reason, SeedTablePageChangeReason.previous);
+
+      await tester.pumpWidget(
+        seedApp(
+          SeedTablePagination(
+            totalItems: total,
+            currentPage: total,
+            rowsPerPage: 1,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final selector = tester.widget<SeedSelect<int>>(
+        find.byType(SeedSelect<int>).last,
+      );
+      final options = selector.groups.single.items;
+      expect(options, hasLength(SeedTablePagination.maxAutoPageOptions));
+      expect(options.first.value, 1);
+      expect(options[1].value, total - (options.length - 2));
+      expect(options.last.value, total);
+      expect(options.last.label, '$total-$total');
+    }, skip: kIsWeb);
+
+    testWidgets('shows the same overflow-safe range in both modes', (
+      tester,
+    ) async {
+      final total = int.parse('9223372036854775807');
+      final rows = int.parse('4611686018427387904');
+      final start = rows + 1;
+      final lastRange = '$start-$total';
+      final changes = <SeedTablePaginationChange>[];
+      await tester.pumpWidget(
+        seedApp(
+          SeedTablePagination(
+            totalItems: total,
+            defaultRowsPerPage: rows,
+            onValueChanged: changes.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1-$rows'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(lastRange));
+      await tester.pumpAndSettle();
+
+      expect(
+        changes.single.value,
+        SeedTablePaginationValue(page: 2, pageSize: rows),
+      );
+      expect(changes.single.reason, SeedTablePageChangeReason.pageRange);
+      expect(find.text(lastRange), findsOneWidget);
+
+      await tester.pumpWidget(
+        seedApp(
+          SeedTablePagination(
+            totalItems: total,
+            rowsPerPage: rows,
+            currentPage: 2,
+            showRangeSelect: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('$lastRange / $total'), findsOneWidget);
+    }, skip: kIsWeb);
+  });
 }
+
+Widget _paginationHost(ValueNotifier<Widget> child) => koreanApp(
+  ValueListenableBuilder<Widget>(
+    valueListenable: child,
+    builder: (context, widget, _) => widget,
+  ),
+);
+
+Future<void> _rebuildBeforePostFrame(
+  WidgetTester tester,
+  ValueNotifier<Widget> child,
+  List<Widget> updates,
+) async {
+  final binding = tester.binding;
+  binding.scheduleFrameCallback((_) {
+    // Flush each widget update during one frame, before its post-frame phase.
+    for (final update in updates) {
+      child.value = update;
+      binding.buildOwner!.buildScope(binding.rootElement!);
+    }
+  });
+  await tester.pump();
+}
+
+Widget _tablePaginationPageBoundsHost(Widget child) => MaterialApp(
+  theme: SeedThemeData.light().toThemeData(),
+  home: Center(child: SizedBox(width: 360, child: child)),
+);
+
+bool get _assertsEnabled {
+  var enabled = false;
+  assert(enabled = true);
+  return enabled;
+}
+
+Matcher _argumentNamed(String name) =>
+    isA<ArgumentError>().having((error) => error.name, 'name', name);
