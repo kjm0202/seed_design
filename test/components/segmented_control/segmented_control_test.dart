@@ -1,10 +1,12 @@
+import 'dart:ui' show CheckedState;
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_host.dart';
 
 Widget _host(Widget child, {TextDirection direction = TextDirection.ltr}) {
   return MaterialApp(
@@ -333,6 +335,30 @@ void main() {
         }
       },
     );
+
+    testWidgets('short segment can be tapped at the tall indicator edge', (
+      tester,
+    ) async {
+      int? selected;
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedSegmentedControl<int>(
+            segments: const [
+              SeedSegment(value: 1, label: 'a\nb\nc'),
+              SeedSegment(value: 2, label: 'short'),
+            ],
+            onValueChange: (v) => selected = v,
+          ),
+        ),
+      );
+      final indicator = tester.getRect(find.byType(AnimatedPositioned));
+      final short = tester.getRect(find.byType(SeedPressable).last);
+      // Three 22dp lines and 6dp of vertical padding on each side.
+      expect(indicator.height, 78);
+      expect(short.height, 78);
+      await tester.tapAt(Offset(short.center.dx, indicator.top + 2));
+      expect(selected, 2);
+    });
   });
 
   group('RTL keyboard', () {
@@ -452,4 +478,197 @@ void main() {
       handle.dispose();
     });
   });
+
+  group('segment appearance', () {
+    testWidgets(
+      'segment press fill and selected text animate through intermediate colors',
+      (tester) async {
+        await tester.pumpWidget(
+          seedAppSized(
+            SeedSegmentedControl<int>(
+              segments: const [
+                SeedSegment(value: 1, label: 'A'),
+                SeedSegment(value: 2, label: 'B'),
+              ],
+            ),
+          ),
+        );
+        final item = find.byType(SeedPressable).last;
+        Color fill() {
+          final size = tester.getSize(item);
+          final background = find
+              .descendant(
+                of: item,
+                matching: find.byElementPredicate((element) {
+                  final widget = element.widget;
+                  final box = element.renderObject;
+                  return widget is DecoratedBox &&
+                      widget.position == DecorationPosition.background &&
+                      widget.decoration is BoxDecoration &&
+                      (widget.decoration as BoxDecoration).color != null &&
+                      box is RenderBox &&
+                      box.hasSize &&
+                      box.size == size;
+                }),
+              )
+              .first;
+          return (tester.widget<DecoratedBox>(background).decoration
+                  as BoxDecoration)
+              .color!;
+        }
+
+        Color label() => tester
+            .renderObject<RenderParagraph>(find.text('B'))
+            .text
+            .style!
+            .color!;
+        final idle = fill();
+        final unselected = label();
+        final gesture = await tester.startGesture(tester.getCenter(item));
+        await tester.pump(const Duration(milliseconds: 110));
+        await tester.pump(const Duration(milliseconds: 75));
+        final halfway = fill();
+        await tester.pump(const Duration(milliseconds: 75));
+        expect(halfway, isNot(idle));
+        expect(halfway, isNot(fill()));
+        await gesture.up();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 75));
+        final changing = label();
+        await tester.pump(const Duration(milliseconds: 75));
+        expect(changing, isNot(unselected));
+        expect(changing, isNot(label()));
+        expect(label(), tester.element(item).seedColor.fg.neutral);
+      },
+    );
+
+    testWidgets('text-attached dot leaves the label centered in LTR and RTL', (
+      tester,
+    ) async {
+      for (final direction in TextDirection.values) {
+        Widget control(bool dot) => seedAppSized(
+          Directionality(
+            textDirection: direction,
+            child: SeedSegmentedControl<int>(
+              segments: [
+                SeedSegment(value: 1, label: 'A', showNotificationDot: dot),
+                const SeedSegment(value: 2, label: 'B'),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpWidget(control(false));
+        final label = tester.getRect(find.text('A'));
+        await tester.pumpWidget(control(true));
+        expect(tester.getRect(find.text('A')), label);
+        final dot = tester.getRect(find.byType(SeedNotificationBadge));
+        expect(dot.top, label.top);
+        expect(dot.size, const Size.square(6));
+        if (direction == TextDirection.ltr) {
+          expect(dot.left, label.right + 2);
+        } else {
+          expect(dot.right, label.left - 2);
+        }
+      }
+    });
+  });
+
+  group('Accessibility actions', () {
+    testWidgets('segment accessibility taps select one radio option', (
+      tester,
+    ) async {
+      final changes = <int>[];
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedSegmentedControl<int>(
+            onValueChange: changes.add,
+            segments: const [
+              SeedSegment(value: 1, label: 'One'),
+              SeedSegment(value: 2, label: 'Two'),
+              SeedSegment(value: 3, label: 'Three', enabled: false),
+            ],
+          ),
+        ),
+      );
+
+      SemanticsNode radio(
+        String label, {
+        required bool checked,
+        bool enabled = true,
+      }) {
+        final node = tester.getSemantics(find.bySemanticsLabel(label));
+        final flags = node.flagsCollection;
+        expect(flags.isButton, isFalse);
+        expect(flags.isInMutuallyExclusiveGroup, isTrue);
+        expect(
+          flags.isChecked,
+          checked ? CheckedState.isTrue : CheckedState.isFalse,
+        );
+        expect(node.getSemanticsData().hasAction(SemanticsAction.tap), enabled);
+        return node;
+      }
+
+      radio('One', checked: true);
+      final second = radio('Two', checked: false);
+      radio('Three', checked: false, enabled: false);
+      second.owner!.performAction(second.id, SemanticsAction.tap);
+      await tester.pumpAndSettle();
+      expect(changes, [2]);
+      radio('One', checked: false);
+      radio('Two', checked: true);
+    });
+  });
+
+  group('Segment constraints', () {
+    for (final count in [0, 1, 5]) {
+      testWidgets('rejects $count segments at the widget boundary', (
+        tester,
+      ) async {
+        final control = SeedSegmentedControl<int>(
+          segments: List.generate(count, (i) => SeedSegment(value: i)),
+        );
+        await tester.pumpWidget(
+          _segmentedControlSegmentValidationHost(control),
+        );
+        expect(tester.takeException(), _argumentNamed('segments.length'));
+      });
+    }
+
+    testWidgets('rejects a segments list emptied after construction', (
+      tester,
+    ) async {
+      final segments = [
+        const SeedSegment(value: 1, label: 'One'),
+        const SeedSegment(value: 2, label: 'Two'),
+      ];
+      final child = ValueNotifier<Widget>(
+        SeedSegmentedControl<int>(segments: segments),
+      );
+      addTearDown(child.dispose);
+      await tester.pumpWidget(
+        _segmentedControlSegmentValidationHost(
+          ValueListenableBuilder<Widget>(
+            valueListenable: child,
+            builder: (context, widget, _) => widget,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final updated = SeedSegmentedControl<int>(segments: segments);
+      segments.clear();
+      child.value = updated;
+      await tester.pump();
+      expect(tester.takeException(), _argumentNamed('segments.length'));
+    });
+  });
 }
+
+Widget _segmentedControlSegmentValidationHost(Widget child) => MaterialApp(
+  theme: SeedThemeData.light().toThemeData(),
+  home: Center(child: SizedBox(width: 360, child: child)),
+);
+
+Matcher _argumentNamed(String name) =>
+    isA<ArgumentError>().having((error) => error.name, 'name', name);

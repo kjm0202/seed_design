@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:ui' show SemanticsRole;
 
+import '../layout/equal_height_grid.dart';
+
 import 'package:flutter/semantics.dart' show SemanticsValidationResult;
 
 import 'package:material_ui/material_ui.dart';
@@ -58,7 +60,8 @@ class SeedSegment<T> {
 /// Smoothly transitions between 2 to 4 mutually exclusive options
 /// with animated floating pill indicator and SEED elevation shadow.
 class SeedSegmentedControl<T> extends StatefulWidget {
-  /// Two to four mutually exclusive options; each needs a distinct value.
+  /// Two to four mutually exclusive options, each with a distinct value.
+  /// Building with a count outside this range throws [ArgumentError].
   final List<SeedSegment<T>> segments;
 
   /// Legacy parent-controlled selection property; prefer [value].
@@ -112,11 +115,7 @@ class SeedSegmentedControl<T> extends StatefulWidget {
   }) : selectedValue = value ?? selectedValue,
        assert(value == null || selectedValue == null),
        onValueChanged = onValueChange ?? onValueChanged,
-       assert(onValueChange == null || onValueChanged == null),
-       assert(
-         segments.length >= 2 && segments.length <= 4,
-         'Segmented control must have between 2 and 4 segments.',
-       );
+       assert(onValueChange == null || onValueChanged == null);
 
   @override
   /// Creates state for selection and the animated segment indicator.
@@ -132,6 +131,28 @@ class _SeedSegmentedControlState<T> extends State<SeedSegmentedControl<T>> {
   T? get _effectiveValue =>
       _isControlled ? widget.selectedValue : _uncontrolledValue;
 
+  Widget _segmentLabel(SeedSegment<T> segment) {
+    final label =
+        segment.child ?? Text(segment.label, textAlign: TextAlign.center);
+    if ((segment.notificationCount ?? 0) > 0) {
+      // Numeric badges are an inline Flutter extension; only dots attach to text.
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(child: label),
+          const SizedBox(width: SeedDimension.x1_5),
+          SeedNotificationBadge(count: segment.notificationCount),
+        ],
+      );
+    }
+    if (!segment.showNotificationDot) return label;
+    return SeedNotificationBadgePositioner(
+      attach: SeedNotificationBadgeAttach.text,
+      badge: const SeedNotificationBadge.dot(),
+      child: label,
+    );
+  }
+
   void _handleSelect(T value) {
     final prev = _effectiveValue;
     if (!_isControlled && _uncontrolledValue != value) {
@@ -145,9 +166,19 @@ class _SeedSegmentedControlState<T> extends State<SeedSegmentedControl<T>> {
   @override
   Widget build(BuildContext context) {
     final segments = widget.segments;
+    if (segments.length < 2 || segments.length > 4) {
+      throw ArgumentError.value(
+        segments.length,
+        'segments.length',
+        'Must be between 2 and 4',
+      );
+    }
     final enabled = widget.enabled;
     final colors = context.seedColor;
     final typography = context.seedTypography;
+    final colorDuration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : SeedDuration.colorTransition;
     final effectiveValue = _effectiveValue;
     final int selectedIndex = segments.indexWhere(
       (s) => s.value == effectiveValue,
@@ -211,7 +242,8 @@ class _SeedSegmentedControlState<T> extends State<SeedSegmentedControl<T>> {
                           ),
 
                         // Segment Items
-                        Row(
+                        EqualHeightGrid(
+                          columns: segments.length,
                           children: List.generate(segments.length, (index) {
                             final segment = segments[index];
                             final bool isSelected = index == selectedIndex;
@@ -227,74 +259,55 @@ class _SeedSegmentedControlState<T> extends State<SeedSegmentedControl<T>> {
                                             : colors.fg.neutralSubtle),
                                 );
 
-                            return Expanded(
-                              child: SeedPressable(
-                                semanticsValidationResult: segment.invalid
-                                    ? SemanticsValidationResult.invalid
-                                    : SemanticsValidationResult.none,
-                                enabled: isSegmentEnabled,
-                                checked: isSelected,
-                                selected: isSelected,
-                                inMutuallyExclusiveGroup: true,
-                                focusBorderRadius: SeedBorderRadius.full,
-                                focusNode: nodes[index],
-                                enableScale: false,
-                                onTap: () => _handleSelect(segment.value),
-                                builder: (context, pressed) => Container(
-                                  constraints: const BoxConstraints(
-                                    minWidth: 86.0,
-                                    minHeight: 34.0,
+                            return SeedPressable(
+                              semanticsValidationResult: segment.invalid
+                                  ? SemanticsValidationResult.invalid
+                                  : SemanticsValidationResult.none,
+                              enabled: isSegmentEnabled,
+                              checked: isSelected,
+                              selected: isSelected,
+                              inMutuallyExclusiveGroup: true,
+                              semanticButton: false,
+                              focusBorderRadius: SeedBorderRadius.full,
+                              focusNode: nodes[index],
+                              enableScale: false,
+                              onTap: () => _handleSelect(segment.value),
+                              builder: (context, pressed) => AnimatedContainer(
+                                duration: colorDuration,
+                                curve: SeedCurves.easing,
+                                constraints: const BoxConstraints(
+                                  minWidth: 86.0,
+                                  minHeight: 34.0,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: SeedDimension.x6,
+                                  vertical: SeedDimension.x1_5,
+                                ),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: !pressed
+                                      ? colors.bg.transparent
+                                      : isSelected
+                                      ? (colors.isDark
+                                            ? SeedPalette.gray100Dark
+                                            : SeedPalette.gray100Light)
+                                      : colors.bg.neutralWeakPressed,
+                                  borderRadius: SeedBorderRadius.full,
+                                ),
+                                foregroundDecoration: BoxDecoration(
+                                  borderRadius: SeedBorderRadius.full,
+                                  border: Border.all(
+                                    color: pressed
+                                        ? colors.stroke.neutralMuted
+                                        : colors.bg.transparent,
                                   ),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: SeedDimension.x6,
-                                    vertical: SeedDimension.x1_5,
-                                  ),
-                                  alignment: Alignment.center,
-                                  decoration: pressed
-                                      ? BoxDecoration(
-                                          color: isSelected
-                                              ? (colors.isDark
-                                                    ? SeedPalette.gray100Dark
-                                                    : SeedPalette.gray100Light)
-                                              : colors.bg.neutralWeakPressed,
-                                          borderRadius: SeedBorderRadius.full,
-                                          border: Border.all(
-                                            color: colors.stroke.neutralMuted,
-                                          ),
-                                        )
-                                      : null,
-                                  child: SeedContentScale(
-                                    child: DefaultTextStyle(
-                                      style: textStyle,
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          Flexible(
-                                            child:
-                                                segment.child ??
-                                                Text(
-                                                  segment.label,
-                                                  style: textStyle,
-                                                  textAlign: TextAlign.center,
-                                                ),
-                                          ),
-                                          if (segment.notificationCount !=
-                                                  null ||
-                                              segment.showNotificationDot) ...[
-                                            const SizedBox(
-                                              width: SeedDimension.x1_5,
-                                            ),
-                                            SeedNotificationBadge(
-                                              count: segment.notificationCount,
-                                              showDot:
-                                                  segment.showNotificationDot,
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                    ),
+                                ),
+                                child: SeedContentScale(
+                                  child: AnimatedDefaultTextStyle(
+                                    duration: colorDuration,
+                                    curve: SeedCurves.easing,
+                                    style: textStyle,
+                                    child: _segmentLabel(segment),
                                   ),
                                 ),
                               ),
