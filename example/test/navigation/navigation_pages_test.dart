@@ -4,6 +4,7 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seed_design/seed_design.dart';
@@ -202,8 +203,12 @@ Future<void> _openPagination(
 
 Finder get _tables => find.byType(SeedTablePagination);
 
-Future<NavigatorState> open(WidgetTester tester, String route) async {
-  tester.view.physicalSize = const Size(440, 900);
+Future<NavigatorState> open(
+  WidgetTester tester,
+  String route, {
+  Size size = const Size(440, 900),
+}) async {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -219,8 +224,9 @@ Future<void> openStackflowSpaVisualFix(
   WidgetTester tester,
   String route, {
   double width = 800,
+  double height = 800,
 }) async {
-  tester.view.physicalSize = Size(width, 800);
+  tester.view.physicalSize = Size(width, height);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -230,8 +236,126 @@ Future<void> openStackflowSpaVisualFix(
   await tester.pumpAndSettle();
 }
 
+Semantics _listRadio(WidgetTester tester, String label) =>
+    tester.widget<Semantics>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            (widget.properties.label == label ||
+                widget.properties.label?.startsWith('$label\n') == true),
+      ),
+    );
+
+Color _renderedTextColor(WidgetTester tester, Finder label) => tester
+    .widget<RichText>(
+      find.descendant(of: label, matching: find.byType(RichText)),
+    )
+    .text
+    .style!
+    .color!;
+
+double _contrastRatio(Color foreground, Color background) {
+  final a = foreground.computeLuminance();
+  final b = background.computeLuminance();
+  return (math.max(a, b) + 0.05) / (math.min(a, b) + 0.05);
+}
+
+Future<void> _tapText(WidgetTester tester, String label) async {
+  await tester.tap(find.text(label));
+  await tester.pumpAndSettle();
+}
+
 void main() {
   group('Tabs and SwipeableTabs', () {
+    testWidgets('Animated Tabs panels keep their inline text inset', (
+      tester,
+    ) async {
+      await openStackflowSpaVisualFix(tester, '/animated-tabs');
+      final tabsLeft = tester.getTopLeft(find.byType(SeedTabs)).dx;
+      const borderAndPadding = 1 + SeedDimension.x2;
+      expect(
+        tester.getTopLeft(find.text('Tab 1 content')).dx - tabsLeft,
+        closeTo(borderAndPadding, 0.1),
+      );
+
+      await tester.tap(find.text('Tab 2'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(find.text('Tab 2 content')).dx - tabsLeft,
+        closeTo(borderAndPadding, 0.1),
+      );
+    });
+
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        'Animated Tabs uses the disabled label token in $brightness',
+        (tester) async {
+          tester.platformDispatcher.platformBrightnessTestValue = brightness;
+          addTearDown(
+            tester.platformDispatcher.clearPlatformBrightnessTestValue,
+          );
+          await openStackflowSpaVisualFix(tester, '/animated-tabs');
+
+          final disabled = find.text('Disabled');
+          final fill = find.ancestor(
+            of: disabled,
+            matching: find.byType(ColoredBox),
+          );
+          final foreground = _renderedTextColor(tester, disabled);
+          final background = tester.widget<ColoredBox>(fill.first).color;
+          final dark = brightness == Brightness.dark;
+          expect(
+            foreground,
+            dark ? SeedPalette.gray500Dark : SeedPalette.gray500Light,
+          );
+          expect(
+            background,
+            dark ? SeedPalette.gray100Dark : SeedPalette.gray00Light,
+          );
+          expect(
+            _contrastRatio(foreground, background),
+            closeTo(dark ? 2.84 : 1.50, 0.01),
+          );
+
+          await tester.tap(disabled);
+          await tester.pumpAndSettle();
+          expect(find.text('Tab 1 content'), findsOneWidget);
+          expect(find.text('Tab 2 content'), findsNothing);
+        },
+      );
+
+      for (final route in ['/chip-tabs-scroll-fog', '/tabs-auto-height-lazy']) {
+        testWidgets('$route informative panel is readable in $brightness', (
+          tester,
+        ) async {
+          tester.platformDispatcher.platformBrightnessTestValue = brightness;
+          addTearDown(
+            tester.platformDispatcher.clearPlatformBrightnessTestValue,
+          );
+          await openStackflowSpaVisualFix(tester, route);
+
+          final label = find.text('Tab 1: Immediate (100px)');
+          expect(label.hitTestable(), findsOneWidget);
+          final panel = find.ancestor(
+            of: label,
+            matching: find.byType(DecoratedBox),
+          );
+          final fill = tester.widget<DecoratedBox>(panel.first).decoration;
+          final background = (fill as BoxDecoration).color!;
+          final foreground = _renderedTextColor(tester, label);
+          expect(
+            _contrastRatio(foreground, background),
+            greaterThanOrEqualTo(4.5),
+          );
+          final dark = brightness == Brightness.dark;
+          expect(
+            background,
+            dark ? SeedPalette.blue100Dark : SeedPalette.blue100Light,
+          );
+        });
+      }
+    }
+
     group('dynamic-height lazy tabs', () {
       // /tabs-auto-height-lazy: a lazy, dynamic-height carousel whose tabs load
       // immediately, after a 1s timer (Async) or after 1.5s (Suspense).
@@ -883,6 +1007,7 @@ void main() {
           tester,
           '/list-item-radio',
           width: width,
+          height: width == 390 ? 280 : 800,
         );
         const second = 'prefix-title-unchecked-suffix-icon-info';
         const third = 'prefix-title-unchecked-suffix-icon-chevron';
@@ -891,14 +1016,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(secondRow);
         await tester.pumpAndSettle();
-        Semantics radio(String label) => tester.widget<Semantics>(
-          find.byWidgetPredicate(
-            (widget) =>
-                widget is Semantics &&
-                (widget.properties.label == label ||
-                    widget.properties.label?.startsWith('$label\n') == true),
-          ),
-        );
+        Semantics radio(String label) => _listRadio(tester, label);
         expect(radio(second).properties.checked, isTrue);
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
         await tester.pumpAndSettle();
@@ -920,15 +1038,12 @@ void main() {
         await tester.pumpAndSettle();
         expect(radio(third).properties.checked, isTrue);
         // Three consecutive disabled radio rows must be skipped as one group.
+        const following = 'prefix-title-detail-unchecked-suffix-none';
+        final followingRow = find.text(following).hitTestable();
+        if (width == 390) expect(followingRow, findsNothing);
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
         await tester.pumpAndSettle();
-        const following = 'prefix-title-detail-unchecked-suffix-none';
-        await tester.scrollUntilVisible(
-          find.text(following),
-          80,
-          scrollable: find.byType(Scrollable).last,
-        );
-        await tester.pumpAndSettle();
+        expect(followingRow, findsOneWidget);
         expect(radio(following).properties.checked, isTrue);
         expect(
           FocusManager.instance.primaryFocus?.debugLabel,
@@ -937,6 +1052,64 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+
+    testWidgets('ListRadio wraps to a lazy row and back with the keyboard', (
+      tester,
+    ) async {
+      await openStackflowSpaVisualFix(tester, '/list-item-radio', width: 390);
+      const first = 'prefix-title-unchecked-suffix-none';
+      const last = 'suffix-title-detail-highlighted-unchecked-prefix-avatar';
+      await tester.tap(find.text(first));
+      await tester.pumpAndSettle();
+      expect(find.text(last), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      expect(find.text(last).hitTestable(), findsOneWidget);
+      expect(_listRadio(tester, last).properties.checked, isTrue);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ListRadio $last');
+      expect(find.text(first), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(find.text(first).hitTestable(), findsOneWidget);
+      expect(_listRadio(tester, first).properties.checked, isTrue);
+      expect(
+        FocusManager.instance.primaryFocus?.debugLabel,
+        'ListRadio $first',
+      );
+    });
+
+    testWidgets('ListRadio Space activates the row reached by Tab', (
+      tester,
+    ) async {
+      await openStackflowSpaVisualFix(tester, '/list-item-radio', width: 390);
+      const first = 'prefix-title-unchecked-suffix-none';
+      const second = 'prefix-title-unchecked-suffix-icon-info';
+      String? focusedLabel() => FocusManager.instance.primaryFocus?.debugLabel;
+      for (var attempt = 0; attempt < 12; attempt++) {
+        if (focusedLabel() == 'ListRadio $first') break;
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+      }
+      expect(focusedLabel(), 'ListRadio $first');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(focusedLabel(), 'ListRadio $second');
+      expect(_listRadio(tester, first).properties.checked, isTrue);
+      expect(_listRadio(tester, second).properties.checked, isFalse);
+      expect(_listRadio(tester, second).properties.focused, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(_listRadio(tester, second).properties.checked, isFalse);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(_listRadio(tester, first).properties.checked, isFalse);
+      expect(_listRadio(tester, second).properties.checked, isTrue);
+      expect(focusedLabel(), 'ListRadio $second');
+    });
 
     for (final width in [390.0, 800.0]) {
       for (final (route, isSwitch) in [
@@ -955,7 +1128,7 @@ void main() {
           }
 
           expect(value(), isFalse);
-          await tester.tap(find.text(label));
+          await tester.tap(find.text(label), kind: PointerDeviceKind.mouse);
           await tester.pumpAndSettle();
           expect(value(), isTrue);
           await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -976,5 +1149,50 @@ void main() {
         });
       }
     }
+  });
+
+  group('Navigation Menu', () {
+    testWidgets('standalone menu and collapsed sidebar select items', (
+      tester,
+    ) async {
+      await open(tester, '/navigation-menu', size: const Size(440, 960));
+      final sidebar = find.byType(SeedSideNavigation);
+      final preview = find.text('선택: 프로젝트');
+      expect(
+        tester.getTopLeft(preview).dy,
+        greaterThan(tester.getBottomLeft(sidebar).dy),
+      );
+      await _tapText(tester, '작업');
+      await _tapText(tester, '작업 내역');
+      expect(find.text('선택: 작업 내역'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('워크스페이스'));
+      await tester.pumpAndSettle();
+      await _tapText(tester, '팀 목록');
+      expect(find.text('선택: 팀 목록'), findsOneWidget);
+    });
+
+    testWidgets('wide navigation menu shows selected content beside the rail', (
+      tester,
+    ) async {
+      await open(tester, '/navigation-menu', size: const Size(800, 960));
+      final sidebar = find.byType(SeedSideNavigation);
+      final initialPreview = find.text('선택: 프로젝트');
+      final rail = tester.getRect(sidebar);
+      final preview = tester.getRect(initialPreview);
+      expect(preview.left, greaterThan(rail.right));
+      expect(preview.top, inInclusiveRange(rail.top, rail.bottom));
+
+      await _tapText(tester, '작업');
+      await _tapText(tester, '작업 내역');
+      final workPreview = find.text('선택: 작업 내역');
+      expect(tester.getTopLeft(workPreview), preview.topLeft);
+      expect(find.text('최근 작업과 변경 내역을 확인합니다.'), findsOneWidget);
+
+      await tester.tap(find.bySemanticsLabel('워크스페이스'));
+      await tester.pumpAndSettle();
+      await _tapText(tester, '팀 목록');
+      expect(tester.getTopLeft(find.text('선택: 팀 목록')), preview.topLeft);
+      expect(find.text('워크스페이스의 팀과 구성원을 확인합니다.'), findsOneWidget);
+    });
   });
 }

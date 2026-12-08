@@ -4,7 +4,12 @@ import 'dart:async';
 import 'dart:ui' show SemanticsRole;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart' show RenderProxyBox, ScrollCacheExtent;
+import 'package:flutter/rendering.dart'
+    show
+        OverflowBoxFit,
+        RenderAbstractViewport,
+        RenderProxyBox,
+        ScrollCacheExtent;
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -103,6 +108,9 @@ class _NavigationPageState extends State<_NavigationPage> {
   }
 
   String _radioSelection = 'prefix-title-unchecked-suffix-none';
+  String? _pendingRadioFocus;
+  final ScrollController _radioScroll = ScrollController();
+  late final List<_ListCase> _radioEntries = _variants();
   final Map<String, FocusNode> _radioFocusNodes = {};
   final Map<String, bool> _checks = {};
   bool _feedDialogShowing = false;
@@ -137,13 +145,14 @@ class _NavigationPageState extends State<_NavigationPage> {
     _tabTwoTimer?.cancel();
     _swipePages.dispose();
     _swipeScroll.dispose();
+    _radioScroll.dispose();
     for (final node in _radioFocusNodes.values) {
       node.dispose();
     }
     super.dispose();
   }
 
-  KeyEventResult _onRadioArrow(KeyEvent event) {
+  KeyEventResult _onRadioArrow(FocusNode group, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
@@ -154,21 +163,70 @@ class _NavigationPageState extends State<_NavigationPage> {
     };
     if (direction == 0) return KeyEventResult.ignored;
 
-    // React's List.RadioRoot uses roving keyboard selection. Move over the
-    // complete variant order, skipping disabled rows, without scrolling the
-    // surrounding list in response to an arrow key.
-    final enabled = _variants().where((entry) => !entry.disabled).toList();
-    if (enabled.isEmpty) return KeyEventResult.handled;
-    final current = enabled.indexWhere((entry) => entry.key == _radioSelection);
-    final index = current < 0
-        ? 0
-        : (current + direction + enabled.length) % enabled.length;
-    final next = enabled[index].key;
+    final enabled = _radioEntries.where((entry) => !entry.disabled).toList();
+    final focused = enabled.indexWhere(
+      (entry) => _radioFocusNodes[entry.key]?.hasPrimaryFocus ?? false,
+    );
+    final current = _pendingRadioFocus == null && focused != -1
+        ? focused
+        : enabled.indexWhere((entry) => entry.key == _radioSelection);
+    final next = enabled[(current + direction) % enabled.length].key;
+    final scheduleReveal = _pendingRadioFocus == null;
     setState(() => _radioSelection = next);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _radioFocusNodes[next]?.requestFocus();
-    });
+    _pendingRadioFocus = next;
+    // Keep receiving arrow keys while the newly selected row is built.
+    if (_radioFocusNodes[next]?.context?.mounted != true) group.requestFocus();
+    if (scheduleReveal) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _revealRadio(group));
+    }
     return KeyEventResult.handled;
+  }
+
+  void _revealRadio(FocusNode group) {
+    final key = _pendingRadioFocus;
+    if (!mounted || key == null) return;
+    if (!group.hasFocus || !_radioScroll.hasClients) {
+      _pendingRadioFocus = null;
+      return;
+    }
+
+    final position = _radioScroll.position;
+    final node = _radioFocusNodes[key];
+    final rowContext = node?.context;
+    if (node != null && rowContext != null && rowContext.mounted) {
+      final row = rowContext.findRenderObject()!;
+      final viewport = RenderAbstractViewport.of(row);
+      final leadingOffset = viewport.getOffsetToReveal(row, 0).offset;
+      unawaited(
+        position.ensureVisible(
+          row,
+          alignmentPolicy: leadingOffset < position.pixels
+              ? ScrollPositionAlignmentPolicy.keepVisibleAtStart
+              : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        ),
+      );
+      _pendingRadioFocus = null;
+      node.requestFocus();
+      return;
+    }
+
+    // Lazy rows may wrap to a different height. Advance by a viewport and let
+    // the list lay out more children until it can reveal the actual row.
+    final firstBuilt = _radioEntries.indexWhere(
+      (entry) => _radioFocusNodes[entry.key]?.context?.mounted ?? false,
+    );
+    final target = _radioEntries.indexWhere((entry) => entry.key == key);
+    final step = target < firstBuilt ? -1 : 1;
+    final offset = (position.pixels + step * position.viewportDimension).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if (offset == position.pixels) {
+      _pendingRadioFocus = null;
+      return;
+    }
+    position.jumpTo(offset);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _revealRadio(group));
   }
 
   @override
@@ -400,7 +458,7 @@ class _NavigationPageState extends State<_NavigationPage> {
         'Tab 1: Immediate (100px)',
         height: 132,
         showBorder: false,
-        color: context.seedColor.bg.informativeSolid,
+        color: context.seedColor.bg.informativeWeak,
         foreground: context.seedColor.fg.informativeContrast,
       ),
       _DelayedPanel(
@@ -642,6 +700,7 @@ class _NavigationPageState extends State<_NavigationPage> {
   }
 
   void _reconcileFeedDialog(SpaHistoryDelegate history) {
+    if (!history.isActiveActivity(context)) return;
     final expectedOpen = history.isStepOpen('alert-dialog');
     if (!expectedOpen) _feedDialogClosedLocally = false;
     if (expectedOpen && !_feedDialogShowing && !_feedDialogClosedLocally) {
@@ -692,7 +751,7 @@ class _NavigationPageState extends State<_NavigationPage> {
     } finally {
       _feedDialogShowing = false;
       _feedDialogRoute = null;
-      if (mounted) {
+      if (mounted && (history?.isActiveActivity(context) ?? true)) {
         if (_feedDialogPushPending) {
           _feedDialogPushPending = false;
           // Keep the source Step's history entry. Back from the child must
@@ -828,6 +887,7 @@ class _NavigationPageState extends State<_NavigationPage> {
               children: [
                 ClipRect(
                   child: OverflowBox(
+                    fit: OverflowBoxFit.deferToChild,
                     alignment: Alignment.topLeft,
                     minWidth: contentMinWidth,
                     maxWidth: contentMinWidth,
@@ -1127,23 +1187,24 @@ class _NavigationPageState extends State<_NavigationPage> {
   }
 
   Widget _imageCases() {
-    const cases = <(String, String, double, double, double?)>[
-      ('ratio=1, width=96', 'src 320x180', 96, 1, null),
-      ('ratio=4/3, width=120', 'src 180x320', 120, 4 / 3, null),
-      ('ratio=16/9, width=160', 'src 240x240', 160, 16 / 9, null),
-      ('ratio=4/3, width=160, height=120', 'src 320x180', 160, 4 / 3, 120),
-      ('ratio=1, width=120, height=80', 'src 320x180', 120, 1, 80),
-      ('ratio=3/4, width=120', 'src 180x320', 120, 3 / 4, null),
+    const source = AssetImage('assets/peng.jpeg');
+    const cases = <(String, double, double, double?)>[
+      ('ratio=1, width=96', 96, 1, null),
+      ('ratio=4/3, width=120', 120, 4 / 3, null),
+      ('ratio=16/9, width=160', 160, 16 / 9, null),
+      ('ratio=4/3, width=160, height=120', 160, 4 / 3, 120),
+      ('ratio=1, width=120, height=80', 120, 1, 80),
+      ('ratio=3/4, width=120', 120, 3 / 4, null),
     ];
     return SeedPullToRefresh(
       onRefresh: () => Future<void>.delayed(const Duration(seconds: 1)),
       child: ListView.builder(
         itemCount: cases.length,
         itemBuilder: (context, index) {
-          final (title, detail, width, ratio, height) = cases[index];
+          final (title, width, ratio, height) = cases[index];
           return SeedListItem(
             titleText: title,
-            detailText: detail,
+            detailText: 'Shared source: 800×600 px',
             showDivider: index < cases.length - 1,
             prefix: SizedBox(
               width: width,
@@ -1152,9 +1213,7 @@ class _NavigationPageState extends State<_NavigationPage> {
                 customRatio: ratio,
                 stroke: true,
                 semanticLabel: title,
-                imageProvider: const NetworkImage(
-                  'https://avatars.githubusercontent.com/u/54893898?v=4',
-                ),
+                imageProvider: source,
               ),
             ),
           );
@@ -1253,21 +1312,28 @@ class _NavigationPageState extends State<_NavigationPage> {
   }
 
   Widget _variantList() {
-    final entries = _variants();
+    final isRadio = widget.activity == 'ActivityListRadioItem';
+    final entries = isRadio ? _radioEntries : _variants();
     final list = ListView.builder(
+      controller: isRadio ? _radioScroll : null,
       itemCount: entries.length,
       itemBuilder: (context, index) =>
           _variantItem(entries[index], index == entries.length - 1),
     );
     return SeedPullToRefresh(
       onRefresh: () => Future<void>.delayed(const Duration(seconds: 1)),
-      child: widget.activity == 'ActivityListRadioItem'
+      child: isRadio
           ? Semantics(
               container: true,
               explicitChildNodes: true,
               role: SemanticsRole.radioGroup,
               label: 'ListRadioItem 예시',
-              child: list,
+              child: Focus(
+                skipTraversal: true,
+                includeSemantics: false,
+                onKeyEvent: _onRadioArrow,
+                child: list,
+              ),
             )
           : list,
     );
@@ -1363,44 +1429,37 @@ class _NavigationPageState extends State<_NavigationPage> {
       suffix: suffix,
       highlighted: entry.content.contains('highlighted'),
       enabled: !entry.disabled,
-      checked: (check || radio) ? marked : null,
+      checked: check ? marked : null,
       toggled: toggle ? marked : null,
       showDivider: !isLast,
-      onTap: selectable
-          ? () => setState(() {
-              if (radio) {
-                _radioFocusNodes[entry.key]?.requestFocus();
-                _radioSelection = entry.key;
-              } else {
-                _checks[entry.key] = !value;
-              }
-            })
+      onTap: check || toggle
+          ? () => setState(() => _checks[entry.key] = !value)
           : button
           ? () => _showListDialog()
           : null,
     );
     if (radio) {
-      // React List.RadioItem renders one labeled radio input inside RadioRoot.
-      // SeedListItem's generic checked semantics would otherwise expose a
-      // checkbox. Provide the mutually-exclusive radio semantics here without
-      // creating a second 44px SeedRadio touch/focus target or changing layout.
-      return Focus(
-        key: ValueKey('radio-focus-${entry.key}'),
-        focusNode: _radioFocusNodes.putIfAbsent(
-          entry.key,
-          () => FocusNode(debugLabel: 'ListRadio ${entry.key}'),
-        ),
-        canRequestFocus: !entry.disabled,
-        onKeyEvent: (_, event) => _onRadioArrow(event),
-        child: Semantics(
-          label: detail == null ? entry.key : '${entry.key}\n$detail',
-          checked: marked,
-          inMutuallyExclusiveGroup: true,
-          enabled: !entry.disabled,
-          focusable: !entry.disabled,
-          onTap: entry.disabled ? null : row.onTap,
-          child: ExcludeSemantics(child: row),
-        ),
+      final node = _radioFocusNodes.putIfAbsent(
+        entry.key,
+        () => FocusNode(debugLabel: 'ListRadio ${entry.key}'),
+      );
+      return SeedPressable(
+        focusNode: node,
+        enabled: !entry.disabled,
+        semanticButton: false,
+        activateOnEnter: false,
+        unfocusOnDisabledTap: true,
+        enableScale: false,
+        focusRingInside: true,
+        checked: marked,
+        inMutuallyExclusiveGroup: true,
+        semanticsLabel: detail == null ? entry.key : '${entry.key}\n$detail',
+        onTap: () {
+          _pendingRadioFocus = null;
+          node.requestFocus();
+          setState(() => _radioSelection = entry.key);
+        },
+        child: row,
       );
     }
     return row;
@@ -1506,9 +1565,8 @@ class _ListCase {
   final bool disabled;
 }
 
-/// The React ListRadioItem prefix is a 24px Radiomark. Row selection and
-/// accessibility belong to SeedListItem; a standalone SeedRadio here would add
-/// another 44px focus/touch target and alter every row's layout.
+/// The React ListRadioItem prefix is a 24px Radiomark. Its row supplies the
+/// single focus target and radio semantics.
 class _RadioListMark extends StatelessWidget {
   const _RadioListMark({required this.checked, required this.enabled});
 

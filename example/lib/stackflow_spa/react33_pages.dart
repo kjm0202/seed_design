@@ -327,42 +327,83 @@ class _NavigationMenuDemoState extends State<_NavigationMenuDemo> {
         ],
       ),
     ),
-    Text('선택: $_current'),
-    SizedBox(
-      height: 210,
-      child: Align(
-        alignment: AlignmentDirectional.topStart,
-        child: SeedSideNavigation(
-          defaultCollapsed: true,
-          showCollapseButton: true,
-          selectedId: _current,
-          groups: [
-            SeedSideNavGroup(
-              items: [
-                SeedSideNavItem(
-                  id: 'workspace',
-                  label: '워크스페이스',
-                  icon: Icons.work_outline,
-                  subItems: [
-                    SeedSideNavSubItem(
-                      id: '팀 목록',
-                      label: '팀 목록',
-                      onTap: () => _select('팀 목록'),
-                    ),
-                    SeedSideNavSubItem(
-                      id: '초대',
-                      label: '초대',
-                      onTap: () => _select('초대'),
-                    ),
+    _workspacePreview(context),
+  ]);
+
+  Widget _workspacePreview(BuildContext context) {
+    const sidebarHeight = 210.0;
+    final sidebar = SizedBox(
+      height: sidebarHeight,
+      child: SeedSideNavigation(
+        defaultCollapsed: true,
+        showCollapseButton: true,
+        selectedId: _current,
+        groups: [
+          SeedSideNavGroup(
+            items: [
+              SeedSideNavItem(
+                id: 'workspace',
+                label: '워크스페이스',
+                icon: Icons.work_outline,
+                subItems: [
+                  SeedSideNavSubItem(
+                    id: '팀 목록',
+                    label: '팀 목록',
+                    onTap: () => _select('팀 목록'),
+                  ),
+                  SeedSideNavSubItem(
+                    id: '초대',
+                    label: '초대',
+                    onTap: () => _select('초대'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+    final description = switch (_current) {
+      '작업 내역' => '최근 작업과 변경 내역을 확인합니다.',
+      '알림 설정' => '받을 알림을 설정합니다.',
+      '사용자 설정' => '프로필과 사용자 환경을 설정합니다.',
+      '팀 목록' => '워크스페이스의 팀과 구성원을 확인합니다.',
+      '초대' => '워크스페이스에 새 구성원을 초대합니다.',
+      _ => '워크스페이스의 프로젝트를 확인합니다.',
+    };
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 600;
+        return Flex(
+          direction: wide ? Axis.horizontal : Axis.vertical,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            sidebar,
+            const SizedBox(width: SeedDimension.x4, height: SeedDimension.x4),
+            Flexible(
+              flex: wide ? 1 : 0,
+              child: Container(
+                width: double.infinity,
+                constraints: BoxConstraints(
+                  minHeight: wide ? sidebarHeight : 0,
+                ),
+                padding: const EdgeInsets.all(SeedDimension.x4),
+                color: context.seedColor.bg.neutralMuted,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('선택: $_current', style: context.seedTypography.t6Bold),
+                    const SizedBox(height: SeedSpacingY.betweenText),
+                    Text(description),
                   ],
                 ),
-              ],
+              ),
             ),
           ],
-        ),
-      ),
-    ),
-  ]);
+        );
+      },
+    );
+  }
 }
 
 class _DatePickerDemo extends StatefulWidget {
@@ -380,18 +421,25 @@ class _DatePickerDemoState extends State<_DatePickerDemo> {
     Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 358),
-        child: SeedDatePicker(
-          visibleRange: SeedDatePickerLayout.twoWeeks,
-          today: DateTime(2026, 12, 30),
-          defaultViewDate: DateTime(2026, 12, 30),
-          onValueChange: (value) => setState(() => _selected = value),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SeedDatePicker(
+              visibleRange: SeedDatePickerLayout.twoWeeks,
+              today: DateTime(2026, 12, 30),
+              defaultViewDate: DateTime(2026, 12, 30),
+              onValueChange: (value) => setState(() => _selected = value),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              _selected == null
+                  ? '날짜를 선택하세요.'
+                  : '선택: ${_selected!.year}-${_selected!.month}-${_selected!.day}',
+              textAlign: TextAlign.center,
+            ),
+          ],
         ),
       ),
-    ),
-    Text(
-      _selected == null
-          ? '날짜를 선택하세요.'
-          : '선택: ${_selected!.year}-${_selected!.month}-${_selected!.day}',
     ),
   ]);
 }
@@ -558,7 +606,10 @@ class _AccordionFieldsetDemoState extends State<_AccordionFieldsetDemo> {
           titleWidget: Text('배송 정보와 일정'),
           descriptionWidget: Text('자세한 안내'),
           suffixIcon: Icon(Icons.expand_more),
-          content: Text('배송 예정일은 주문 화면에서 확인할 수 있습니다.'),
+          content: Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Text('배송 예정일은 주문 화면에서 확인할 수 있습니다.'),
+          ),
         ),
       ],
     ),
