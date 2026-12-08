@@ -3,8 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 import 'package:flutter/semantics.dart';
 
@@ -570,5 +570,34 @@ void main() {
       expect(data.hint, 'Rendered');
       handle.dispose();
     });
+  });
+
+  testWidgets('popover opened by touch restores trigger focus on Escape', (
+    tester,
+  ) async {
+    final trigger = FocusNode();
+    addTearDown(trigger.dispose);
+    await tester.pumpWidget(
+      seedAppCentered(
+        SeedPopoverTrigger(
+          triggerBuilder: (_, _, toggle) => SeedPressable(
+            focusNode: trigger,
+            onTap: toggle,
+            child: const Text('Open'),
+          ),
+          builder: (_) => const SeedPopover(titleText: 'Popup'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(trigger.hasFocus, isFalse);
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Popup'), findsOneWidget);
+    expect(trigger.hasFocus, isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Popup'), findsNothing);
+    expect(trigger.hasPrimaryFocus, isTrue);
   });
 }

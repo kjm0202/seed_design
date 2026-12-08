@@ -4,8 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 Finder get closeButton => find.byWidgetPredicate(
   (widget) => widget is SeedPressable && widget.semanticsLabel == '닫기',
@@ -77,7 +77,7 @@ void main() {
       semantics.dispose();
     });
 
-    testWidgets('HelpBubbleTooltip stays a tooltip rather than a dialog', (
+    testWidgets('Tooltip describes the anchor without a dialog node', (
       tester,
     ) async {
       final semantics = tester.ensureSemantics();
@@ -100,15 +100,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(SeedHelpBubble), findsOneWidget);
 
-      // Flutter 3.47.9's debug semantics validator currently rejects
-      // SemanticsRole.tooltip (the enum exists but its checks are unimplemented).
-      // Preserve the native tooltip property without a misleading dialog role.
       final data = tester
-          .getSemantics(find.byType(SeedHelpBubble))
+          .getSemantics(find.text('Hover target'))
           .getSemanticsData();
       expect(data.role, isNot(SemanticsRole.dialog));
-      expect(data.tooltip, contains('Hover help'));
-      expect(data.tooltip, contains('Supplementary context'));
+      expect(data.label, 'Hover target');
+      expect(data.hint, 'Hover help. Supplementary context');
       expect(tester.takeException(), isNull);
       semantics.dispose();
     });

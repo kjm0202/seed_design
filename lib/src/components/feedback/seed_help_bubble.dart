@@ -237,6 +237,7 @@ class SeedHelpBubble extends StatelessWidget {
         ),
       );
       return Row(
+        textDirection: TextDirection.ltr,
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -249,6 +250,7 @@ class SeedHelpBubble extends StatelessWidget {
       );
     }
     return Column(
+      textDirection: TextDirection.ltr,
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -485,6 +487,7 @@ class SeedTooltipDelayGroup extends StatefulWidget {
 class _SeedTooltipDelayGroupState extends State<SeedTooltipDelayGroup> {
   DateTime? lastClose;
   _SeedHelpBubbleTooltipState? active;
+  ({_SeedHelpBubbleTooltipState owner, bool Function() finish})? closing;
   // A non-tooltip disclosure sharing this group (SeedNavigationMenu).
   Object? member;
   VoidCallback? memberClose;
@@ -531,7 +534,7 @@ class SeedTooltipDelayGroupLink {
   void open(Object member, VoidCallback close) {
     final tooltip = _state.active;
     if (tooltip != null) {
-      tooltip._setOpen(false, SeedOverlayDismissReason.trigger);
+      tooltip._closeFromGroup();
       if (_state.active == tooltip) _state.active = null;
     }
     if (_state.member != null && _state.member != member) _state.closeMember();
@@ -619,7 +622,8 @@ class SeedHelpBubbleTooltip extends StatefulWidget {
   final SeedOverlayAlign align;
 
   /// [flip] permits alternate positioning (true by default);
-  /// [keepOpenOnContentHover] controls pointer transition (false by default);
+  /// [keepOpenOnContentHover] lets the bubble receive hover events. By default,
+  /// pointer input passes through the bubble.
   /// [isBrand] selects a brand-colored surface (false by default).
   final bool flip, keepOpenOnContentHover, isBrand;
 
@@ -634,6 +638,11 @@ class SeedHelpBubbleTooltip extends StatefulWidget {
 class _SeedHelpBubbleTooltipState extends State<SeedHelpBubbleTooltip> {
   final SeedOverlayController _controller = SeedOverlayController();
   Timer? _timer;
+  final Set<int> _triggerPointers = {};
+  bool _keyboardFocus = false;
+  bool _pendingGroupBlur = false;
+  bool _groupCloseRequested = false;
+  bool _overlayOpen = false;
   _SeedTooltipDelayGroupState? group;
   @override
   void didChangeDependencies() {
@@ -644,48 +653,73 @@ class _SeedHelpBubbleTooltipState extends State<SeedHelpBubbleTooltip> {
         ?.state;
     if (previous != group) {
       if (previous?.active == this) previous!.active = null;
-      _syncGroupAfterBuild();
+      if (previous?.closing?.owner == this) previous!.closing = null;
+      if (_overlayOpen) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _overlayOpen) _activateGroup();
+        });
+      }
     }
   }
 
   bool get _isOpen => widget.open ?? _controller.isOpen;
 
-  void _syncGroupAfterBuild() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _updateGroup(_isOpen);
-    });
+  bool _activateGroup() {
+    final g = group;
+    if (g == null || g.active == this) return false;
+    final previous = g.active;
+    final closing = g.closing;
+    g.closing = null;
+    final finishedExit =
+        closing != null && closing.owner != this && closing.finish();
+    final replacing = previous != null || g.member != null || finishedExit;
+    g.active = this;
+    previous?._closeFromGroup();
+    if (g.member != null) g.closeMember();
+    return replacing;
   }
 
-  void _updateGroup(bool open) {
+  bool _skipOverlayTransition(bool opening, {bool Function()? finishExit}) {
+    _overlayOpen = opening;
+    if (opening) return _activateGroup();
     final g = group;
-    if (g == null) return;
-    if (open) {
-      final previous = g.active;
-      if (previous != null && previous != this) {
-        previous._setOpen(false, SeedOverlayDismissReason.trigger);
-      }
-      if (g.member != null) g.closeMember();
-      g.active = this;
-    } else if (g.active == this) {
+    final anotherOpen =
+        g != null &&
+        (g.member != null || (g.active != null && g.active != this));
+    final skip = _groupCloseRequested && (widget.open == null || anotherOpen);
+    _groupCloseRequested = false;
+    if (g != null && g.active == this) {
       g.active = null;
       g.lastClose = DateTime.now();
+      if (!skip && finishExit != null) {
+        g.closing = (owner: this, finish: finishExit);
+      }
     }
+    return skip;
   }
 
-  @override
-  void didUpdateWidget(covariant SeedHelpBubbleTooltip oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.open != widget.open) _syncGroupAfterBuild();
+  void _closeFromGroup() {
+    final reason = _pendingGroupBlur
+        ? SeedOverlayDismissReason.focusOut
+        : SeedOverlayDismissReason.trigger;
+    _pendingGroupBlur = false;
+    // A controlled parent may have committed the close in the same build.
+    if (_overlayOpen) _groupCloseRequested = true;
+    _setOpen(false, reason, groupReplacement: true);
   }
 
-  void _setOpen(bool open, SeedOverlayDismissReason reason) {
+  void _setOpen(
+    bool open,
+    SeedOverlayDismissReason reason, {
+    bool groupReplacement = false,
+  }) {
     _timer?.cancel();
     if (!mounted || open == _isOpen) return;
+    _groupCloseRequested = groupReplacement;
     widget.onOpenChange?.call(open);
     widget.onOpenChanged?.call(open, reason);
     if (widget.open == null) {
       open ? _controller.open() : _controller.close(reason);
-      _updateGroup(open);
     }
   }
 
@@ -713,6 +747,36 @@ class _SeedHelpBubbleTooltipState extends State<SeedHelpBubbleTooltip> {
     );
   }
 
+  void _releaseTriggerPointer(int pointer) {
+    // A button can request focus when its tap completes, after pointer-up.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _triggerPointers.remove(pointer);
+    });
+  }
+
+  void _onTriggerFocusChange(bool focused) {
+    if (focused) {
+      _pendingGroupBlur = false;
+      if (_triggerPointers.isNotEmpty) return;
+      _keyboardFocus = true;
+      _setOpen(true, SeedOverlayDismissReason.trigger);
+    } else if (_keyboardFocus) {
+      _keyboardFocus = false;
+      if (group == null) {
+        _setOpen(false, SeedOverlayDismissReason.focusOut);
+        return;
+      }
+      // Both triggers are notified during the same focus update. Defer blur
+      // so a newly focused group member can replace this card in that update.
+      _pendingGroupBlur = true;
+      scheduleMicrotask(() {
+        if (!_pendingGroupBlur) return;
+        _pendingGroupBlur = false;
+        _setOpen(false, SeedOverlayDismissReason.focusOut);
+      });
+    }
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
@@ -720,56 +784,54 @@ class _SeedHelpBubbleTooltipState extends State<SeedHelpBubbleTooltip> {
       group!.active = null;
       group!.lastClose = DateTime.now();
     }
+    if (group?.closing?.owner == this) group!.closing = null;
     _controller.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => SeedAnchoredOverlay(
+  Widget build(BuildContext context) => SeedTooltipAnchoredOverlay(
     controller: _controller,
     open: widget.open,
     side: widget.side,
-    gap: 4,
-    arrowPadding: 14,
-    enterScale: 0.9,
-    exitScale: 1,
-    enterCurve: SeedCurves.enter,
-    exitCurve: SeedCurves.easing,
-    scaleFromAnchor: true,
-    enterDuration: SeedDuration.d4,
-    exitDuration: SeedDuration.d4,
     align: widget.align,
     flip: widget.flip,
     maxWidth: widget.maxWidth,
-    autoFocus: false,
-    contentFocusable: false,
-    restoreFocus: false,
+    keepOpenOnContentHover: widget.keepOpenOnContentHover,
+    skipTransition: _skipOverlayTransition,
     onOpenChange: (open, reason) {
-      if (widget.open == null) _updateGroup(open);
+      if (!open) {
+        _timer?.cancel();
+        _groupCloseRequested = false;
+      }
       widget.onOpenChange?.call(open);
       widget.onOpenChanged?.call(open, reason);
     },
     triggerBuilder: (context, open, toggle) => MouseRegion(
       onEnter: (_) => _request(true),
       onExit: (_) => _request(false),
-      child: Focus(
-        canRequestFocus: false,
-        onFocusChange: (focused) => _setOpen(
-          focused,
-          focused
-              ? SeedOverlayDismissReason.trigger
-              : SeedOverlayDismissReason.focusOut,
+      child: Listener(
+        onPointerDown: (event) => _triggerPointers.add(event.pointer),
+        onPointerUp: (event) => _releaseTriggerPointer(event.pointer),
+        onPointerCancel: (event) => _releaseTriggerPointer(event.pointer),
+        child: Focus(
+          canRequestFocus: false,
+          onFocusChange: _onTriggerFocusChange,
+          // A button can declare its own semantics boundary. Merge the hint
+          // into the trigger so that its name, role and action stay together.
+          child: MergeSemantics(
+            child: Semantics(
+              hint: widget.description == null
+                  ? widget.title
+                  : '${widget.title}. ${widget.description}',
+              child: widget.child,
+            ),
+          ),
         ),
-        child: widget.child,
       ),
     ),
-    overlayBuilder: (context) => MouseRegion(
-      onEnter: widget.keepOpenOnContentHover ? (_) => _timer?.cancel() : null,
-      onExit: widget.keepOpenOnContentHover ? (_) => _request(false) : null,
-      child: Semantics(
-        tooltip: widget.description == null
-            ? widget.title
-            : '${widget.title}. ${widget.description}',
+    overlayBuilder: (context) {
+      final content = ExcludeSemantics(
         child: SeedHelpBubble(
           title: widget.title,
           description: widget.description,
@@ -778,7 +840,13 @@ class _SeedHelpBubbleTooltipState extends State<SeedHelpBubbleTooltip> {
           arrowOffset: _bubbleArrowOffset(context),
           arrowPlacement: _bubbleArrow(SeedOverlayScope.maybeOf(context)!.side),
         ),
-      ),
-    ),
+      );
+      if (!widget.keepOpenOnContentHover) return IgnorePointer(child: content);
+      return MouseRegion(
+        onEnter: (_) => _timer?.cancel(),
+        onExit: (_) => _request(false),
+        child: content,
+      );
+    },
   );
 }

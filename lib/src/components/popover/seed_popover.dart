@@ -1,4 +1,12 @@
-import 'package:flutter/rendering.dart' show OverflowBoxFit;
+import 'package:flutter/rendering.dart'
+    show
+        BoxHitTestResult,
+        ContainerBoxParentData,
+        ContainerRenderObjectMixin,
+        OverflowBoxFit,
+        PaintingContext,
+        RenderBox,
+        RenderBoxContainerDefaultsMixin;
 
 import '../../localization/seed_localizations.dart';
 
@@ -11,7 +19,6 @@ import '../layout/seed_scroll_area.dart';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 
 import '../../foundations/dimensions/seed_dimension.dart';
 import '../../foundations/feedback/seed_scale_feedback.dart';
@@ -43,7 +50,7 @@ class SeedPopover extends StatelessWidget {
   /// Optional scrollable main content.
   final Widget? body;
 
-  /// Optional fixed footer below the body.
+  /// Optional footer below the body, fixed when the available height permits.
   final Widget? footer;
 
   /// Invoked by the optional close button; caller handles dismissal.
@@ -52,7 +59,8 @@ class SeedPopover extends StatelessWidget {
   /// Accessible dialog name, especially when the visual header is omitted.
   final String? semanticsLabel;
 
-  /// Minimum card width in logical pixels (`320` by default).
+  /// Minimum card width in logical pixels (`320` by default), capped by
+  /// [maxWidth] and the available space.
   final double minWidth;
 
   /// Maximum card width in logical pixels (`480` by default).
@@ -61,7 +69,7 @@ class SeedPopover extends StatelessWidget {
   /// Maximum card height in logical pixels (`600` by default).
   final double maxHeight;
 
-  /// Whether the body scrolls within the fixed card header/footer.
+  /// Whether the body can scroll separately between the header and footer.
   final bool scrollBody;
 
   /// Whether a scroll-edge fog appears for overflowing body content.
@@ -97,13 +105,15 @@ class SeedPopover extends StatelessWidget {
     Widget? title,
     Widget? description, {
     required bool hasCloseButton,
+    required TextStyle titleStyle,
+    required TextStyle descriptionStyle,
   }) {
     final base = DefaultTextStyle.of(context).style;
-    double? measure(Widget? widget) {
+    double? measure(Widget? widget, TextStyle style) {
       if (widget == null) return 0;
       if (widget is! Text || widget.data == null) return null;
       final painter = TextPainter(
-        text: TextSpan(text: widget.data, style: base.merge(widget.style)),
+        text: TextSpan(text: widget.data, style: style.merge(widget.style)),
         textDirection: Directionality.of(context),
         textScaler: MediaQuery.textScalerOf(context),
         locale: Localizations.maybeLocaleOf(context),
@@ -113,9 +123,9 @@ class SeedPopover extends StatelessWidget {
       return width;
     }
 
-    final titleWidth = measure(title);
-    final descriptionWidth = measure(description);
-    final bodyWidth = measure(body);
+    final titleWidth = measure(title, titleStyle);
+    final descriptionWidth = measure(description, descriptionStyle);
+    final bodyWidth = measure(body, base);
     if (titleWidth == null || descriptionWidth == null || bodyWidth == null) {
       return null;
     }
@@ -173,41 +183,108 @@ class SeedPopover extends StatelessWidget {
             ? () => scope.close(SeedOverlayDismissReason.closeButton)
             : null);
 
-    final Widget? titleWidget =
-        title ??
-        (titleText != null
-            ? Text(
-                titleText!,
-                style: typography.t7Bold.copyWith(color: colors.fg.neutral),
-              )
-            : null);
-
-    final Widget? descriptionWidget =
-        description ??
-        (descriptionText != null
-            ? Text(
-                descriptionText!,
-                style: typography.t4Regular.copyWith(
-                  color: colors.fg.neutralMuted,
-                ),
-              )
-            : null);
-
-    final bool hasHeader =
-        titleWidget != null || descriptionWidget != null || onClose != null;
-
-    final fitted = _fittedWidth(
-      context,
-      titleWidget,
-      descriptionWidget,
-      hasCloseButton: onClose != null,
+    final titleStyle = typography.t7Bold.copyWith(color: colors.fg.neutral);
+    final descriptionStyle = typography.t4Regular.copyWith(
+      color: colors.fg.neutralMuted,
     );
+    final titleWidget = title ?? (titleText == null ? null : Text(titleText!));
+    final descriptionWidget =
+        description ??
+        (descriptionText == null ? null : Text(descriptionText!));
+
+    final hasHeader =
+        titleWidget != null || descriptionWidget != null || onClose != null;
+    final effectiveMinWidth = math.min(minWidth, maxWidth);
+    final fitted = effectiveMinWidth == maxWidth
+        ? null
+        : _fittedWidth(
+            context,
+            titleWidget,
+            descriptionWidget,
+            hasCloseButton: onClose != null,
+            titleStyle: titleStyle,
+            descriptionStyle: descriptionStyle,
+          );
+    final headerSection = hasHeader
+        ? Padding(
+            // The end inset reserves the 22px icon and its official 6px gap.
+            padding: EdgeInsetsDirectional.fromSTEB(
+              SeedDimension.x6,
+              SeedDimension.x6,
+              onClose != null ? 52 : SeedDimension.x6,
+              SeedDimension.x4,
+            ),
+            child: ConstrainedBox(
+              // A close button without text still needs its own room.
+              constraints: BoxConstraints(
+                minHeight: titleWidget == null && descriptionWidget == null
+                    ? 25
+                    : 0,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (titleWidget != null)
+                    DefaultTextStyle.merge(
+                      style: titleStyle,
+                      child: titleWidget,
+                    ),
+                  if (titleWidget != null && descriptionWidget != null)
+                    const SizedBox(height: SeedDimension.x1_5),
+                  if (descriptionWidget != null)
+                    DefaultTextStyle.merge(
+                      style: descriptionStyle,
+                      child: descriptionWidget,
+                    ),
+                ],
+              ),
+            ),
+          )
+        : const SizedBox.shrink();
+    final bodySection = body == null
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.symmetric(horizontal: SeedDimension.x6),
+            child: scrollBody
+                ? SeedScrollArea(
+                    placements: showScrollFog
+                        ? const {SeedScrollFogPlacement.bottom}
+                        : const {},
+                    fogOnlyWhenScrollable: true,
+                    fogSize: SeedDimension.x12,
+                    showScrolledDivider: true,
+                    child: body!,
+                  )
+                : body!,
+          );
+    final footerSection = footer == null
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.fromLTRB(
+              SeedDimension.x6,
+              SeedDimension.x4,
+              SeedDimension.x6,
+              SeedDimension.x6,
+            ),
+            // CSS lets min-content overflow, which keeps labels readable.
+            child: LayoutBuilder(
+              builder: (context, constraints) => constraints.maxWidth < 72
+                  ? OverflowBox(
+                      fit: OverflowBoxFit.deferToChild,
+                      maxWidth: double.infinity,
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: IntrinsicWidth(child: footer!),
+                    )
+                  : footer!,
+            ),
+          );
     return Container(
       constraints: BoxConstraints(
-        minWidth: minWidth,
+        minWidth: effectiveMinWidth,
         maxWidth: fitted == null
             ? maxWidth
-            : fitted.clamp(minWidth, maxWidth).toDouble(),
+            : fitted.clamp(effectiveMinWidth, maxWidth).toDouble(),
         maxHeight: maxHeight,
       ),
       decoration: BoxDecoration(
@@ -218,86 +295,18 @@ class SeedPopover extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: Stack(
         children: [
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (hasHeader)
-                Padding(
-                  // The end inset reserves the 22px icon and its official 6px gap.
-                  padding: EdgeInsetsDirectional.fromSTEB(
-                    SeedDimension.x6,
-                    SeedDimension.x6,
-                    onClose != null ? 52 : SeedDimension.x6,
-                    SeedDimension.x4,
-                  ),
-                  child: ConstrainedBox(
-                    // A close button without text still needs its own room.
-                    constraints: BoxConstraints(
-                      minHeight:
-                          onClose != null &&
-                              titleWidget == null &&
-                              descriptionWidget == null
-                          ? 25
-                          : 0,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        ?titleWidget,
-                        if (descriptionWidget != null) ...[
-                          const SizedBox(height: SeedDimension.x1_5),
-                          descriptionWidget,
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              if (body != null)
-                Flexible(
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      SeedDimension.x6,
-                      0,
-                      SeedDimension.x6,
-                      footer != null ? 0 : SeedDimension.x12,
-                    ),
-                    child: scrollBody
-                        ? SeedScrollArea(
-                            placements: showScrollFog
-                                ? const {SeedScrollFogPlacement.bottom}
-                                : const {},
-                            // The official band exists only while overflowing.
-                            fogOnlyWhenScrollable: true,
-                            fogSize: SeedDimension.x12,
-                            showScrolledDivider: true,
-                            child: body!,
-                          )
-                        : body!,
-                  ),
-                ),
-              if (footer != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    SeedDimension.x6,
-                    SeedDimension.x4,
-                    SeedDimension.x6,
-                    SeedDimension.x6,
-                  ),
-                  // CSS lets min-content overflow, which keeps labels readable.
-                  child: LayoutBuilder(
-                    builder: (context, constraints) => constraints.maxWidth < 72
-                        ? OverflowBox(
-                            fit: OverflowBoxFit.deferToChild,
-                            maxWidth: double.infinity,
-                            alignment: AlignmentDirectional.centerEnd,
-                            child: IntrinsicWidth(child: footer!),
-                          )
-                        : footer!,
-                  ),
-                ),
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) => SingleChildScrollView(
+              primary: false,
+              child: _PopoverSections(
+                viewportHeight: constraints.maxHeight,
+                minBodyHeight: body == null
+                    ? 0
+                    : MediaQuery.textScalerOf(context)
+                          .scale(typography.t4Regular.fontSize!),
+                children: [headerSection, bodySection, footerSection],
+              ),
+            ),
           ),
           if (onClose != null)
             // The icon sits at top 27 / end 24; the 52px target extends 15px
@@ -337,6 +346,99 @@ class SeedPopover extends StatelessWidget {
       ),
     );
   }
+}
+
+// Measure the fixed sections before granting the body its scroll viewport.
+// If there is too little room for a body line, let the whole card scroll so
+// every section remains reachable.
+class _PopoverSections extends MultiChildRenderObjectWidget {
+  const _PopoverSections({
+    required this.viewportHeight,
+    required this.minBodyHeight,
+    required super.children,
+  });
+
+  final double viewportHeight;
+  final double minBodyHeight;
+
+  @override
+  _RenderPopoverSections createRenderObject(BuildContext context) =>
+      _RenderPopoverSections(viewportHeight, minBodyHeight);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderPopoverSections renderObject,
+  ) {
+    renderObject.update(viewportHeight, minBodyHeight);
+  }
+}
+
+class _PopoverSectionParentData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderPopoverSections extends RenderBox
+    with
+        ContainerRenderObjectMixin<
+          RenderBox,
+          ContainerBoxParentData<RenderBox>
+        >,
+        RenderBoxContainerDefaultsMixin<
+          RenderBox,
+          ContainerBoxParentData<RenderBox>
+        > {
+  _RenderPopoverSections(this._viewportHeight, this._minBodyHeight);
+
+  double _viewportHeight;
+  double _minBodyHeight;
+
+  void update(double viewportHeight, double minBodyHeight) {
+    if (_viewportHeight == viewportHeight && _minBodyHeight == minBodyHeight) {
+      return;
+    }
+    _viewportHeight = viewportHeight;
+    _minBodyHeight = minBodyHeight;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _PopoverSectionParentData) {
+      child.parentData = _PopoverSectionParentData();
+    }
+  }
+
+  @override
+  void performLayout() {
+    final header = firstChild!;
+    final body = childAfter(header)!;
+    final footer = childAfter(body)!;
+    final width = constraints.maxWidth;
+    final slotConstraints = BoxConstraints.tightFor(width: width);
+    header.layout(slotConstraints, parentUsesSize: true);
+    footer.layout(slotConstraints, parentUsesSize: true);
+    final available = _viewportHeight - header.size.height - footer.size.height;
+    body.layout(
+      slotConstraints.copyWith(
+        maxHeight: available >= _minBodyHeight ? available : _viewportHeight,
+      ),
+      parentUsesSize: true,
+    );
+
+    var top = 0.0;
+    for (final slot in [header, body, footer]) {
+      (slot.parentData! as _PopoverSectionParentData).offset = Offset(0, top);
+      top += slot.size.height;
+    }
+    size = constraints.constrain(Size(width, top));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      defaultPaint(context, offset);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      defaultHitTestChildren(result, position: position);
 }
 
 /// Shows popover content in a Flutter modal dialog route at [anchorRect].
@@ -537,72 +639,7 @@ class SeedPopoverTrigger extends StatefulWidget {
 }
 
 class _SeedPopoverTriggerState extends State<SeedPopoverTrigger> {
-  // React's PopoverDismissibleLayer listens for Escape independently of where
-  // keyboard focus resides. The underlying anchored overlay's local shortcut
-  // cannot receive Escape when a persistent popover leaves focus on an
-  // external placement selector.
-  static final List<_SeedPopoverTriggerState> _openStack = [];
-  static bool _stackUpdateScheduled = false;
   final SeedOverlayController _localController = SeedOverlayController();
-  FocusScopeNode? _overlayFocusScope;
-  FocusNode? _triggerFocus;
-  bool _globalEscapeRegistered = false;
-
-  SeedOverlayController get _controller =>
-      widget.controller ?? _localController;
-  bool get _isOpen => widget.open ?? _controller.isOpen;
-
-  // Dismissible layers handle only the topmost outside interaction. Otherwise
-  // Flutter TapRegion sends the same outside pointer to every nested portal,
-  // closing both the inner and outer Popover on one tap. React's dismissible
-  // layer preserves the parent until the following interaction.
-  bool get _isTopmostOrClosed =>
-      !_isOpen || _openStack.isEmpty || identical(_openStack.last, this);
-
-  static void _notifyOpenStackChanged() {
-    if (_stackUpdateScheduled) return;
-    _stackUpdateScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _stackUpdateScheduled = false;
-      for (final state in List<_SeedPopoverTriggerState>.of(_openStack)) {
-        if (state.mounted) state.setState(() {});
-      }
-    });
-    WidgetsBinding.instance.scheduleFrame();
-  }
-
-  void _trackOpen(bool open) {
-    var changed = false;
-    if (open) {
-      if (!_openStack.contains(this)) {
-        _openStack.add(this);
-        changed = true;
-      }
-    } else {
-      changed = _openStack.remove(this);
-    }
-    if (changed) _notifyOpenStackChanged();
-  }
-
-  void _onControllerChanged() {
-    if (mounted && widget.open == null) _trackOpen(_isOpen);
-  }
-
-  void _syncGlobalEscapeHandler() {
-    // Escape is independent from outside-pointer dismissal. When focus-out
-    // dismissal is disabled, keyboard focus can leave an open popover even if
-    // outside pointer dismissal remains enabled. The overlay-local shortcut
-    // then cannot receive Escape, so keep the topmost popover listening.
-    final shouldRegister =
-        !widget.closeOnInteractOutside || !widget.closeOnFocusOut;
-    if (shouldRegister == _globalEscapeRegistered) return;
-    if (shouldRegister) {
-      HardwareKeyboard.instance.addHandler(_handleGlobalKey);
-    } else {
-      HardwareKeyboard.instance.removeHandler(_handleGlobalKey);
-    }
-    _globalEscapeRegistered = shouldRegister;
-  }
 
   @override
   void initState() {
@@ -612,80 +649,28 @@ class _SeedPopoverTriggerState extends State<SeedPopoverTrigger> {
         widget.defaultOpen) {
       _localController.open();
     }
-    _controller.addListener(_onControllerChanged);
-    _trackOpen(_isOpen);
-    _syncGlobalEscapeHandler();
-  }
-
-  @override
-  void didUpdateWidget(covariant SeedPopoverTrigger oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
-      (oldWidget.controller ?? _localController).removeListener(
-        _onControllerChanged,
-      );
-      _controller.addListener(_onControllerChanged);
-    }
-    _trackOpen(_isOpen);
-    _syncGlobalEscapeHandler();
-  }
-
-  void _onOpenChanged(bool open, SeedOverlayDismissReason reason) {
-    _trackOpen(open);
-    widget.onOpenChanged?.call(open, reason);
-  }
-
-  bool _handleGlobalKey(KeyEvent event) {
-    if (event is! KeyDownEvent ||
-        event.logicalKey != LogicalKeyboardKey.escape ||
-        !_isOpen ||
-        _openStack.isEmpty ||
-        !identical(_openStack.last, this) ||
-        _overlayFocusScope?.hasFocus == true ||
-        _triggerFocus?.hasFocus == true ||
-        ModalRoute.of(context)?.isCurrent == false) {
-      return false;
-    }
-    // Local Escape shortcuts may have already closed the popup earlier in the
-    // same event. A controller read above keeps the callback single-shot.
-    _onOpenChanged(false, SeedOverlayDismissReason.escapeKey);
-    if (widget.open == null) {
-      _controller.close(SeedOverlayDismissReason.escapeKey);
-    }
-    return true;
   }
 
   @override
   void dispose() {
-    if (_globalEscapeRegistered) {
-      HardwareKeyboard.instance.removeHandler(_handleGlobalKey);
-    }
-    _openStack.remove(this);
-    _controller.removeListener(_onControllerChanged);
     _localController.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => SeedAnchoredOverlay(
+  Widget build(BuildContext context) => SeedPopoverAnchoredOverlay(
     triggerBuilder: (context, open, toggle) => Builder(
-      builder: (inside) {
-        _triggerFocus = Focus.of(inside);
-        return Semantics(
-          expanded: open,
-          child: widget.triggerBuilder(inside, open, toggle),
-        );
-      },
+      builder: (inside) => Semantics(
+        expanded: open,
+        child: widget.triggerBuilder(inside, open, toggle),
+      ),
     ),
-    overlayBuilder: (context) {
-      _overlayFocusScope = FocusScope.of(context);
-      return widget.builder(context);
-    },
+    overlayBuilder: widget.builder,
     anchor: widget.anchor,
-    controller: _controller,
+    controller: widget.controller ?? _localController,
     open: widget.open,
     defaultOpen: widget.defaultOpen,
-    onOpenChanged: _onOpenChanged,
+    onOpenChange: widget.onOpenChange,
     side: widget.side,
     align: widget.align,
     flip: widget.flip,
@@ -695,7 +680,10 @@ class _SeedPopoverTriggerState extends State<SeedPopoverTrigger> {
     maxWidth: widget.maxWidth,
     maxHeight: widget.maxHeight,
     autoFocus: widget.autoFocus,
-    closeOnInteractOutside: widget.closeOnInteractOutside && _isTopmostOrClosed,
+    enterCurve: SeedCurves.enter,
+    // The controller plays backward on exit, unlike the CSS exit keyframes.
+    exitCurve: const FlippedCurve(SeedCurves.exit),
+    closeOnInteractOutside: widget.closeOnInteractOutside,
     closeOnFocusOut: widget.closeOnFocusOut,
   );
 }
