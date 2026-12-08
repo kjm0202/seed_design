@@ -3,8 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 const _orderedFallbacks = <SeedOverlaySide>[
   SeedOverlaySide.right,
@@ -626,18 +626,26 @@ void main() {
         expect(rect.top, greaterThanOrEqualTo(15.5));
         expect(rect.bottom, lessThanOrEqualTo(624.5));
         expect(find.text('Pinned footer action'), findsOneWidget);
-        final descendants = find.descendant(
-          of: popup,
+        final body = find.byType(SeedScrollArea);
+        final scrollable = find.descendant(
+          of: body,
           matching: find.byType(Scrollable),
         );
-        expect(descendants, findsWidgets);
+        expect(scrollable, findsOneWidget);
+        final position = tester.state<ScrollableState>(scrollable).position;
+        expect(position.maxScrollExtent, greaterThan(0));
+        final footer = find.text('Pinned footer action');
+        final footerPosition = tester.getTopLeft(footer);
+        await tester.drag(
+          find.text('Scrollable item 0').hitTestable(),
+          const Offset(0, -120),
+        );
+        await tester.pumpAndSettle();
         expect(
-          tester
-              .state<ScrollableState>(descendants.first)
-              .position
-              .maxScrollExtent,
+          tester.state<ScrollableState>(scrollable).position.pixels,
           greaterThan(0),
         );
+        expect(tester.getTopLeft(footer), footerPosition);
         expect(tester.takeException(), isNull);
       });
     }

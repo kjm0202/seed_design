@@ -184,7 +184,11 @@ export 'src/components/layout/seed_middle_truncate.dart';
 export 'src/components/list/seed_list.dart';
 
 // Components - Overlay
-export 'src/components/overlay/seed_anchored_overlay.dart';
+export 'src/components/overlay/seed_anchored_overlay.dart'
+    hide
+        SeedPopoverAnchoredOverlay,
+        SeedSelectAnchoredOverlay,
+        SeedTooltipAnchoredOverlay;
 export 'src/components/overlay/seed_modal_trigger.dart';
 export 'src/components/overlay/seed_dialog.dart';
 export 'src/components/overlay/seed_bottom_sheet.dart';
