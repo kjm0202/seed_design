@@ -1,12 +1,13 @@
-import 'dart:ui' show PointerDeviceKind;
+import 'dart:ui' show ImageByteFormat, PointerDeviceKind;
 
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 import 'package:flutter/semantics.dart';
 
@@ -1142,6 +1143,10 @@ void main() {
                         label: 'Last',
                         onTap: () => selected.add('last'),
                       ),
+                      const SeedMenuItemData(
+                        label: 'Disabled tail',
+                        enabled: false,
+                      ),
                     ],
                   ),
                 ],
@@ -1162,6 +1167,172 @@ void main() {
     }
   });
 
+  group('MenuSheet item slots', () {
+    Finder action(String label) => find
+        .ancestor(of: find.text(label), matching: find.byType(SeedPressable))
+        .first;
+
+    testWidgets('centers the icon and text together in an overridden group', (
+      tester,
+    ) async {
+      const startIcon = Key('start icon');
+      const centerIcon = Key('center icon');
+      const endIcon = Key('end icon');
+      var selected = 0;
+      await tester.pumpWidget(
+        fontApp(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showSeedMenuSheet<void>(
+                context: context,
+                enableDrag: false,
+                closeOnSelect: false,
+                groupLabelAlignments: const [TextAlign.center],
+                groups: [
+                  SeedMenuGroupData(
+                    items: [
+                      SeedMenuItemData(
+                        label: 'Centered action',
+                        description: 'More',
+                        prefixIcon: const Icon(Icons.edit, key: centerIcon),
+                        onTap: () => selected++,
+                      ),
+                    ],
+                  ),
+                  const SeedMenuGroupData(
+                    items: [
+                      SeedMenuItemData(
+                        label: 'Start action',
+                        prefixIcon: Icon(Icons.edit, key: startIcon),
+                        suffixIcon: Icon(Icons.check, key: endIcon),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+
+      final row = tester.getRect(action('Centered action'));
+      final prefix = tester.getRect(find.byKey(centerIcon));
+      final label = tester.getRect(find.text('Centered action'));
+      final description = tester.getRect(find.text('More'));
+      expect(prefix.right, lessThan(label.left));
+      expect(label.center.dx, closeTo(description.center.dx, 0.01));
+      expect(
+        prefix.expandToInclude(label).center.dx,
+        closeTo(row.center.dx, 0.01),
+      );
+      final startRow = tester.getRect(action('Start action'));
+      expect(tester.getTopLeft(find.byKey(startIcon)).dx, startRow.left + 16);
+      expect(tester.getTopRight(find.byKey(endIcon)).dx, startRow.right - 16);
+
+      await tester.tapAt(Offset(row.left + 2, row.center.dy));
+      await tester.tapAt(Offset(row.right - 2, row.center.dy));
+      expect(selected, 2);
+    });
+
+    testWidgets(
+      'wraps centered text at narrow widths without losing row hits',
+      (tester) async {
+        const text = 'An action with a long title';
+        const details = 'An explanation that also wraps';
+        var selected = 0;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpWidget(
+          seedAppSized(
+            SeedMenuSheet(
+              labelAlign: TextAlign.center,
+              showCancelButton: false,
+              showHandle: false,
+              closeOnSelect: false,
+              groups: [
+                SeedMenuGroupData(
+                  items: [
+                    SeedMenuItemData(
+                      label: text,
+                      description: details,
+                      prefixIcon: const Icon(Icons.edit),
+                      onTap: () => selected++,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            width: 200,
+          ),
+        );
+
+        final row = tester.getRect(action(text));
+        expect(tester.takeException(), isNull);
+        expect(tester.getSize(find.text(text)).height, greaterThan(50));
+        expect(tester.getSize(find.text(details)).height, greaterThan(40));
+        expect(
+          tester.getBottomRight(find.text(details)).dx,
+          lessThan(row.right),
+        );
+        await tester.tapAt(Offset(row.right - 2, row.center.dy));
+        expect(selected, 1);
+      },
+    );
+
+    testWidgets(
+      'shows the shared suffix after the badge in a centered RTL row',
+      (tester) async {
+        const prefix = Key('prefix');
+        const suffix = Key('suffix');
+        var selected = 0;
+        await tester.pumpWidget(
+          seedAppSized(
+            Directionality(
+              textDirection: TextDirection.rtl,
+              child: SeedMenuSheet(
+                labelAlign: TextAlign.center,
+                closeOnSelect: false,
+                groups: [
+                  SeedMenuGroupData(
+                    items: [
+                      SeedMenuItemData(
+                        label: 'Edit',
+                        prefixIcon: const Icon(Icons.edit, key: prefix),
+                        badge: 'New',
+                        suffixIcon: const Icon(Icons.check, key: suffix),
+                        onTap: () => selected++,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        final trailing = find.byKey(suffix);
+        expect(trailing, findsOneWidget);
+        final suffixRect = tester.getRect(trailing);
+        final prefixRect = tester.getRect(find.byKey(prefix));
+        final badge = tester.getRect(find.byType(SeedBadge));
+        final label = tester.getRect(find.text('Edit'));
+        final row = tester.getRect(action('Edit'));
+        expect(suffixRect.right, lessThan(badge.left));
+        expect(badge.right, lessThanOrEqualTo(label.left));
+        expect(label.right, lessThan(prefixRect.left));
+        expect(
+          suffixRect.expandToInclude(prefixRect).center.dx,
+          closeTo(row.center.dx, 0.01),
+        );
+        await tester.tap(trailing);
+        expect(selected, 1);
+      },
+    );
+  });
+
   group('menu sheet item height', () {
     testWidgets('menu sheet items keep the official 52px minimum height', (
       tester,
@@ -1176,11 +1347,143 @@ void main() {
           width: 390,
         ),
       );
-      final item = find.ancestor(
-        of: find.text('추가'),
-        matching: find.byType(InkWell),
-      );
-      expect(tester.getSize(item.first).height, greaterThanOrEqualTo(52));
+      final item = tester.getSemantics(find.text('추가'));
+      expect(item.rect.height, greaterThanOrEqualTo(52));
     });
+  });
+
+  group('menu sheet press feedback and dividers', () {
+    const sheet = SeedMenuSheet(
+      showHandle: false,
+      cancelLabel: 'Close',
+      closeOnSelect: false,
+      groups: [
+        SeedMenuGroupData(
+          items: [
+            SeedMenuItemData(label: 'First'),
+            SeedMenuItemData(label: 'Last'),
+          ],
+        ),
+      ],
+    );
+
+    testWidgets(
+      'item presses scale content, while close presses scale the whole surface',
+      (tester) async {
+        await tester.pumpWidget(seedAppCentered(sheet));
+        await tester.pumpAndSettle();
+        for (final label in ['First', 'Close']) {
+          final text = find.text(label);
+          final surface = find
+              .ancestor(of: text, matching: find.byType(Container))
+              .first;
+          final beforeText = tester.getRect(text);
+          final beforeSurface = tester.getRect(surface);
+          final gesture = await tester.startGesture(tester.getCenter(text));
+          await tester.pump(const Duration(milliseconds: 150));
+          await tester.pumpAndSettle();
+          expect(tester.getRect(text).width, lessThan(beforeText.width));
+          expect(
+            tester.getRect(surface).width,
+            label == 'First'
+                ? equals(beforeSurface.width)
+                : lessThan(beforeSurface.width),
+          );
+          await gesture.cancel();
+          await tester.pumpAndSettle();
+          expect(tester.getRect(text), beforeText);
+        }
+      },
+    );
+
+    testWidgets(
+      'paints a one-pixel divider without a gap between hit targets',
+      (tester) async {
+        const key = Key('sheet');
+        await tester.pumpWidget(
+          seedAppCentered(const RepaintBoundary(key: key, child: sheet)),
+        );
+        await tester.pumpAndSettle();
+        Rect target(String label) =>
+            tester.getRect(find.bySemanticsLabel(label));
+        final first = target('First');
+        final last = target('Last');
+        expect(first.bottom, last.top);
+        final origin = tester.getTopLeft(find.byKey(key));
+        final x = (first.center.dx - origin.dx).floor();
+        final y = (first.bottom - origin.dy).round();
+        final bottom = (last.bottom - origin.dy).round();
+        final boundary = tester.renderObject<RenderRepaintBoundary>(
+          find.byKey(key),
+        );
+        await tester.runAsync(() async {
+          final image = await boundary.toImage();
+          try {
+            final bytes = (await image.toByteData(
+              format: ImageByteFormat.rawRgba,
+            ))!;
+            int pixel(int row) => bytes.getUint32((row * image.width + x) * 4);
+            // Only the bottom pixel of the first row is painted as a divider.
+            expect(pixel(y - 1), isNot(pixel(y - 2)));
+            expect(pixel(y), pixel(y - 2));
+            expect(pixel(bottom - 1), pixel(y));
+          } finally {
+            image.dispose();
+          }
+        });
+      },
+    );
+  });
+
+  group('menu group spacing', () {
+    for (final size in [SeedMenuSize.small, SeedMenuSize.medium]) {
+      testWidgets('uses $size group, heading and suffix spacing', (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          seedAppCentered(
+            SeedMenu(
+              size: size,
+              groups: const [
+                SeedMenuGroupData(items: [SeedMenuItemData(label: 'First')]),
+                SeedMenuGroupData(
+                  label: 'Heading',
+                  items: [
+                    SeedMenuItemData(
+                      label: 'Last',
+                      suffixIcon: SizedBox.square(
+                        key: Key('suffix'),
+                        dimension: 16,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+        Rect row(String label) => tester.getRect(
+          find.ancestor(
+            of: find.text(label),
+            matching: find.byType(SeedPressable),
+          ),
+        );
+        final divider = tester.getRect(find.byType(SeedDivider));
+        final heading = tester.getRect(find.text('Heading'));
+        final padding = size == SeedMenuSize.small ? 8.0 : 10.0;
+        expect(divider.top - row('First').bottom, 8);
+        expect(heading.top - divider.bottom, 8 + padding);
+        expect(row('Last').top - heading.bottom, padding);
+        final body = tester.getRect(
+          find
+              .ancestor(of: find.text('Last'), matching: find.byType(Column))
+              .first,
+        );
+        expect(
+          tester.getTopLeft(find.byKey(const Key('suffix'))).dx - body.right,
+          size == SeedMenuSize.small ? 8 : 12,
+        );
+      });
+    }
   });
 }

@@ -2,8 +2,9 @@ import 'dart:async';
 
 import 'dart:ui' show SemanticsRole;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport, RenderBox;
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'seed_anchored_overlay.dart';
 
@@ -96,8 +97,9 @@ class SeedMenuGroupData {
 ///
 /// Keyboard behavior follows React's menu navigation: Arrow Up/Down move
 /// among enabled entries, Home/End jump to first/last, and typing searches
-/// [SeedMenuItemData.typeaheadLabel] (or its label). Keyboard opening focuses
-/// the first enabled item; pointer opening initially focuses the menu root.
+/// [SeedMenuItemData.typeaheadLabel] (or its label). Opening with Arrow Up
+/// focuses the last enabled item. Arrow Down and other keyboard opening
+/// focus the first enabled item. Pointer opening initially focuses the root.
 /// Place this surface inside [SeedAnchoredOverlay] for outside/Escape handling.
 class SeedMenu extends StatefulWidget {
   /// Creates a grouped menu whose [groups] provide its actions.
@@ -127,7 +129,12 @@ class SeedMenu extends StatefulWidget {
   /// (the React MenuContent aria-labelledby/aria-label contract).
   final String? semanticsLabel;
 
-  /// The groups of items in the menu.
+  /// The groups of items in the menu. When there are no items, the menu can
+  /// still open and be dismissed. The surface retains [semanticsLabel] and
+  /// omits the menu role.
+  ///
+  /// Reuse a [SeedMenuItemData] instance when moving an item to retain its
+  /// keyboard focus.
   final List<SeedMenuGroupData> groups;
 
   /// Width of the menu container.
@@ -137,13 +144,24 @@ class SeedMenu extends StatefulWidget {
   State<SeedMenu> createState() => _SeedMenuState();
 }
 
+typedef _MenuItemIdentity = (ObjectKey, int);
+typedef _MenuRowPosition = ({int index, int group});
+
 class _SeedMenuState extends State<SeedMenu> {
-  final List<FocusNode> _nodes = [];
+  var _items = <SeedMenuItemData>[];
+  var _itemKeys = <UniqueKey>[];
+  var _itemKeysByIdentity = <_MenuItemIdentity, UniqueKey>{};
+  var _itemPositions = <UniqueKey, _MenuRowPosition>{};
+  final _groupStarts = <int>[];
+  final _enabled = <int>[];
+  final _enabledPositions = <int, int>{};
+  final _mountedRows = <UniqueKey, _SeedMenuItemFocus>{};
+  final _scroll = ScrollController();
   final FocusNode _rootFocus = FocusNode(debugLabel: 'SeedMenu');
   String _search = '';
   Timer? _searchReset;
-  List<SeedMenuItemData> get _items =>
-      widget.groups.expand((group) => group.items).toList();
+  int? _pendingFocus;
+  bool _seekScheduled = false;
   SeedMenuSize get size => widget.size == SeedMenuSize.responsive
       ? (MediaQuery.sizeOf(context).width >= 1280
             ? SeedMenuSize.small
@@ -153,17 +171,105 @@ class _SeedMenuState extends State<SeedMenu> {
   bool _wasOpen = false;
 
   @override
+  void initState() {
+    super.initState();
+    _indexItems();
+  }
+
+  @override
+  void didUpdateWidget(covariant SeedMenu oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final pending = _pendingFocus;
+    final active = pending == null ? _focusedRow?.itemKey : _itemKeys[pending];
+    final previous = _itemPositions[active];
+    // Consumers can update a group by mutating and resupplying the same list.
+    _indexItems();
+    if (active == null) return;
+    final current = _itemPositions[active];
+    if (current == null || !_items[current.index].enabled) {
+      _pendingFocus = null;
+      _rootFocus.requestFocus();
+    } else if (pending != null) {
+      _pendingFocus = current.index;
+    } else if (previous?.group != current.group) {
+      // A row in another sliver gets a new element and focus node.
+      _pendingFocus = current.index;
+      _rootFocus.requestFocus();
+      _scheduleSeek(tryEdge: true);
+    }
+  }
+
+  void _indexItems() {
+    final items = <SeedMenuItemData>[];
+    final positions = <_MenuItemIdentity, _MenuRowPosition>{};
+    _groupStarts.clear();
+    _enabled.clear();
+    _enabledPositions.clear();
+    // An instance can appear more than once, including canonical const items.
+    final occurrences = Map<SeedMenuItemData, int>.identity();
+    for (var group = 0; group < widget.groups.length; group++) {
+      _groupStarts.add(items.length);
+      for (final item in widget.groups[group].items) {
+        final index = items.length;
+        final occurrence = occurrences.update(
+          item,
+          (count) => count + 1,
+          ifAbsent: () => 0,
+        );
+        positions[(ObjectKey(item), occurrence)] = (index: index, group: group);
+        if (item.enabled) {
+          _enabledPositions[index] = _enabled.length;
+          _enabled.add(index);
+        }
+        items.add(item);
+      }
+    }
+
+    // Reserve moved items' keys before matching recreated data in place.
+    final retained = <UniqueKey>{
+      for (final identity in positions.keys) ?_itemKeysByIdentity[identity],
+    };
+    final itemKeys = <UniqueKey>[];
+    final keysByIdentity = <_MenuItemIdentity, UniqueKey>{};
+    final itemPositions = <UniqueKey, _MenuRowPosition>{};
+    for (final MapEntry(key: identity, value: position) in positions.entries) {
+      var key = _itemKeysByIdentity[identity];
+      final index = position.index;
+      if (key == null && index < _items.length) {
+        final oldKey = _itemKeys[index];
+        final oldItem = _items[index];
+        final item = items[index];
+        if (!retained.contains(oldKey) &&
+            _itemPositions[oldKey]?.group == position.group &&
+            oldItem.label == item.label &&
+            oldItem.typeaheadLabel == item.typeaheadLabel) {
+          key = oldKey;
+        }
+      }
+      key ??= UniqueKey();
+      itemKeys.add(key);
+      keysByIdentity[identity] = key;
+      itemPositions[key] = position;
+    }
+    _items = items;
+    _itemKeys = itemKeys;
+    _itemKeysByIdentity = keysByIdentity;
+    _itemPositions = itemPositions;
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final isOpen = SeedOverlayScope.maybeOf(context)?.isOpen ?? false;
     if (isOpen && !_wasOpen) _scheduleOpeningFocus();
+    if (!isOpen && _wasOpen) _pendingFocus = null;
     _wasOpen = isOpen;
   }
 
   void _scheduleOpeningFocus() {
     // The overlay itself initially receives keyboard focus. As in React Menu's
-    // list navigation, a keyboard open focuses the first enabled action while
-    // a pointer open focuses the root, so the first arrow key lands on it.
+    // list navigation, a keyboard open selects an edge and a pointer open
+    // focuses the root, leaving selection to the next input.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || SeedOverlayScope.maybeOf(context)?.isOpen != true) return;
       if (seedLastInputWasPointer) {
@@ -172,13 +278,8 @@ class _SeedMenuState extends State<SeedMenu> {
       }
       final last =
           SeedOverlayScope.maybeOf(context)?.focusLastMenuItem ?? false;
-      final index = last
-          ? _items.lastIndexWhere((item) => item.enabled)
-          : _items.indexWhere((item) => item.enabled);
-      if (index >= 0 && index < _nodes.length) {
-        _nodes[index].requestFocus();
-        final target = _nodes[index].context;
-        if (target != null) Scrollable.ensureVisible(target);
+      if (_enabled.isNotEmpty) {
+        _focusItem(last ? _enabled.last : _enabled.first);
       }
     });
   }
@@ -186,38 +287,136 @@ class _SeedMenuState extends State<SeedMenu> {
   @override
   void dispose() {
     _searchReset?.cancel();
+    _scroll.dispose();
     _rootFocus.dispose();
-    for (final node in _nodes) {
-      node.dispose();
-    }
     super.dispose();
   }
 
-  void _move(int delta, {bool edge = false}) {
-    final items = _items;
-    final enabled = [
-      for (var i = 0; i < items.length; i++)
-        if (items[i].enabled) i,
-    ];
-    if (enabled.isEmpty) return;
-    final current = enabled.indexWhere((i) => _nodes[i].hasFocus);
-    final index = edge
-        ? (delta > 0 ? enabled.first : enabled.last)
-        : enabled[(current < 0
-                  ? (delta > 0 ? 0 : enabled.length - 1)
-                  : current + delta) %
-              enabled.length];
-    _nodes[index].requestFocus();
-    final target = _nodes[index].context;
-    if (target != null) Scrollable.ensureVisible(target);
+  int? get _activePosition {
+    if (_pendingFocus case final index?) return _enabledPositions[index];
+    return _enabledPositions[_itemPositions[_focusedRow?.itemKey]?.index];
   }
 
-  KeyEventResult _typeahead(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent ||
+  _SeedMenuItemFocus? get _focusedRow {
+    var focus = FocusManager.instance.primaryFocus;
+    while (focus != null && !identical(focus, _rootFocus)) {
+      if (focus is _SeedMenuItemFocus &&
+          identical(_mountedRows[focus.itemKey], focus)) {
+        return focus;
+      }
+      focus = focus.parent;
+    }
+    return null;
+  }
+
+  void _move(int delta, {bool edge = false}) {
+    if (_enabled.isEmpty) return;
+    final current = edge ? null : _activePosition;
+    final position = current == null
+        ? (delta > 0 ? 0 : _enabled.length - 1)
+        : (current + delta) % _enabled.length;
+    _focusItem(_enabled[position]);
+  }
+
+  bool _focusMountedItem(int index) {
+    final node = _mountedRows[_itemKeys[index]];
+    final target = node?.context;
+    if (node == null || target == null) return false;
+    final render = target.findRenderObject();
+    if (render is! RenderBox || !render.hasSize || !render.attached) {
+      return false;
+    }
+    node.requestFocus();
+    Scrollable.ensureVisible(target);
+    return true;
+  }
+
+  void _focusItem(int index) {
+    _pendingFocus = null;
+    if (_focusMountedItem(index)) return;
+    _pendingFocus = index;
+    // While the destination mounts, keep keyboard activation in the menu
+    // root so it cannot run the previously focused action by mistake.
+    _rootFocus.requestFocus();
+    _seekToItem(tryEdge: true);
+  }
+
+  void _seekToItem({bool tryEdge = false}) {
+    final target = _pendingFocus;
+    if (target == null || !_scroll.hasClients) return;
+    if (_focusMountedItem(target)) {
+      _pendingFocus = null;
+      return;
+    }
+
+    // A distant target has no geometry until Flutter lays out its variable
+    // height row. Use the known scroll edges or advance by one viewport to
+    // bring it into the layout cache, then focus the actual action.
+    final position = _scroll.position;
+    double? next;
+    if (tryEdge && target == 0) {
+      next = position.minScrollExtent;
+    } else if (tryEdge && target == _items.length - 1) {
+      next = position.maxScrollExtent;
+    }
+    if (next == null || next == position.pixels) {
+      final nearest = _nearestMountedItem(position);
+      final direction = nearest != null && target < nearest ? -1 : 1;
+      next = position.pixels + position.viewportDimension * direction;
+    }
+    next = next.clamp(position.minScrollExtent, position.maxScrollExtent);
+    if (next == position.pixels) {
+      _pendingFocus = null;
+      return;
+    }
+    position.jumpTo(next);
+    _scheduleSeek();
+  }
+
+  void _scheduleSeek({bool tryEdge = false}) {
+    if (_seekScheduled) return;
+    _seekScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _seekScheduled = false;
+      if (mounted) _seekToItem(tryEdge: tryEdge);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  int? _nearestMountedItem(ScrollPosition position) {
+    int? nearest;
+    var distance = double.infinity;
+    for (final MapEntry(key: key, value: node) in _mountedRows.entries) {
+      final location = _itemPositions[key];
+      if (location == null) continue;
+      final box = node.context?.findRenderObject();
+      if (box is! RenderBox || !box.attached || !box.hasSize) continue;
+      final viewport = RenderAbstractViewport.of(box);
+      final offset = viewport.getOffsetToReveal(box, 0).offset;
+      final currentDistance = (offset - position.pixels).abs();
+      if (currentDistance < distance) {
+        nearest = location.index;
+        distance = currentDistance;
+      }
+    }
+    return nearest;
+  }
+
+  KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
+    if ((event is! KeyDownEvent && event is! KeyRepeatEvent) ||
         HardwareKeyboard.instance.isControlPressed ||
         HardwareKeyboard.instance.isMetaPressed ||
         HardwareKeyboard.instance.isAltPressed) {
       return KeyEventResult.ignored;
+    }
+    if (_pendingFocus case final index? when event is KeyDownEvent) {
+      if (!HardwareKeyboard.instance.isShiftPressed &&
+          (event.logicalKey == LogicalKeyboardKey.enter ||
+              event.logicalKey == LogicalKeyboardKey.numpadEnter ||
+              event.logicalKey == LogicalKeyboardKey.space)) {
+        _activate(_items[index]);
+        return KeyEventResult.handled;
+      }
     }
     final character = event.character?.toLowerCase();
     if (character == null || character.trim().isEmpty) {
@@ -230,22 +429,25 @@ class _SeedMenuState extends State<SeedMenu> {
     final query = _search.split('').every((c) => c == character)
         ? character
         : _search;
-    final items = _items;
-    if (items.isEmpty) return KeyEventResult.ignored;
-    final current = _nodes.indexWhere((node) => node.hasFocus);
-    for (var step = query.length > 1 ? 0 : 1; step <= items.length; step++) {
-      final index = (current + step) % items.length;
-      if (items[index].enabled &&
-          (items[index].typeaheadLabel ?? items[index].label)
-              .toLowerCase()
-              .startsWith(query)) {
-        _nodes[index].requestFocus();
-        final target = _nodes[index].context;
-        if (target != null) Scrollable.ensureVisible(target);
+    final current = _activePosition ?? -1;
+    final start = current + (query.length > 1 ? 0 : 1);
+    for (var step = 0; step < _enabled.length; step++) {
+      final index = _enabled[(start + step) % _enabled.length];
+      final item = _items[index];
+      if ((item.typeaheadLabel ?? item.label).toLowerCase().startsWith(query)) {
+        _focusItem(index);
         return KeyEventResult.handled;
       }
     }
     return KeyEventResult.ignored;
+  }
+
+  void _activate(SeedMenuItemData item) {
+    item.onTap?.call();
+    if (mounted && widget.closeOnSelect) {
+      SeedOverlayScope.maybeOf(context)
+          ?.close(SeedOverlayDismissReason.itemClick);
+    }
   }
 
   @override
@@ -254,16 +456,8 @@ class _SeedMenuState extends State<SeedMenu> {
     final typography = context.seedTypography;
     final shadows = context.seedShadows;
 
-    final items = _items;
-    while (_nodes.length < items.length) {
-      _nodes.add(FocusNode());
-    }
-    while (_nodes.length > items.length) {
-      _nodes.removeLast().dispose();
-    }
-    var itemIndex = 0;
     return Semantics(
-      role: SemanticsRole.menu,
+      role: _items.isEmpty ? SemanticsRole.none : SemanticsRole.menu,
       label: widget.semanticsLabel,
       // Above the root Focus so the keys also work before any item is active.
       child: CallbackShortcuts(
@@ -277,68 +471,35 @@ class _SeedMenuState extends State<SeedMenu> {
         },
         child: Focus(
           focusNode: _rootFocus,
-          onKeyEvent: _typeahead,
-          child: Container(
-            constraints: BoxConstraints(maxHeight: widget.maxHeight),
-            width: widget.width ?? (size == SeedMenuSize.small ? 200 : 240),
-            decoration: BoxDecoration(
-              color: colors.bg.layerFloating,
-              borderRadius: SeedBorderRadius.r5,
-              boxShadow: shadows.s3,
-            ),
-            padding: const EdgeInsets.symmetric(vertical: SeedDimension.x2),
-            child: SingleChildScrollView(
-              primary: false,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (int g = 0; g < widget.groups.length; g++) ...[
-                    if (g > 0)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: SeedDimension.x4,
-                        ),
-                        child: SeedDivider(),
-                      ),
-                    Semantics(
-                      container: true,
-                      explicitChildNodes: true,
-                      label: widget.groups[g].label,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (widget.groups[g].label != null)
-                            ExcludeSemantics(
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: SeedDimension.x4,
-                                  vertical: SeedDimension.x2_5,
-                                ),
-                                child: Text(
-                                  widget.groups[g].label!,
-                                  style:
-                                      (size == SeedMenuSize.small
-                                              ? typography.t3Regular
-                                              : typography.t4Medium)
-                                          .copyWith(
-                                            color: colors.fg.neutralSubtle,
-                                          ),
-                                ),
-                              ),
-                            ),
-                          ...widget.groups[g].items.map(
-                            (item) => _buildMenuItem(
-                              context,
-                              item,
-                              colors,
-                              typography,
-                              _nodes[itemIndex++],
-                            ),
+          onKeyEvent: _handleKey,
+          child: Listener(
+            onPointerDown: (_) => _pendingFocus = null,
+            child: Container(
+              constraints: BoxConstraints(maxHeight: widget.maxHeight),
+              width: widget.width ?? (size == SeedMenuSize.small ? 200 : 240),
+              decoration: BoxDecoration(
+                color: colors.bg.layerFloating,
+                borderRadius: SeedBorderRadius.r5,
+                boxShadow: shadows.s3,
+              ),
+              padding: const EdgeInsets.symmetric(vertical: SeedDimension.x2),
+              child: CustomScrollView(
+                controller: _scroll,
+                primary: false,
+                shrinkWrap: true,
+                slivers: [
+                  for (var group = 0; group < _groupStarts.length; group++) ...[
+                    if (group > 0)
+                      const SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: SeedDimension.x4,
+                            vertical: SeedDimension.x2,
                           ),
-                        ],
+                          child: SeedDivider(),
+                        ),
                       ),
-                    ),
+                    _buildGroup(group, colors, typography),
                   ],
                 ],
               ),
@@ -349,8 +510,67 @@ class _SeedMenuState extends State<SeedMenu> {
     );
   }
 
+  Widget _buildGroup(
+    int group,
+    SeedColorScheme colors,
+    SeedTypography typography,
+  ) {
+    final label = widget.groups[group].label;
+    final start = _groupStarts[group];
+    final end = group + 1 < _groupStarts.length
+        ? _groupStarts[group + 1]
+        : _items.length;
+    return SliverSemantics(
+      container: true,
+      explicitChildNodes: true,
+      label: label,
+      sliver: SliverMainAxisGroup(
+        slivers: [
+          if (label != null)
+            SliverToBoxAdapter(
+              child: ExcludeSemantics(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: SeedDimension.x4,
+                    vertical: size == SeedMenuSize.small
+                        ? SeedDimension.x2
+                        : SeedDimension.x2_5,
+                  ),
+                  child: Text(
+                    label,
+                    style:
+                        (size == SeedMenuSize.small
+                                ? typography.t3Regular
+                                : typography.t4Medium)
+                            .copyWith(color: colors.fg.neutralSubtle),
+                  ),
+                ),
+              ),
+            ),
+          SliverList.builder(
+            itemCount: end - start,
+            addSemanticIndexes: false,
+            findChildIndexCallback: (key) {
+              final index = _itemPositions[key]?.index;
+              if (index == null || index < start || index >= end) return null;
+              return index - start;
+            },
+            itemBuilder: (context, offset) {
+              final index = start + offset;
+              return _SeedMenuRow(
+                itemKey: _itemKeys[index],
+                nodes: _mountedRows,
+                builder: (node) =>
+                    _buildMenuItem(_items[index], colors, typography, node),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildMenuItem(
-    BuildContext context,
     SeedMenuItemData item,
     SeedColorScheme colors,
     SeedTypography typography,
@@ -373,13 +593,7 @@ class _SeedMenuState extends State<SeedMenu> {
       semanticsRole: SemanticsRole.menuItem,
       focusRingInside: true,
       focusBorderRadius: SeedBorderRadius.r3,
-      onTap: () {
-        item.onTap?.call();
-        if (widget.closeOnSelect && context.mounted) {
-          SeedOverlayScope.maybeOf(context)
-              ?.close(SeedOverlayDismissReason.itemClick);
-        }
-      },
+      onTap: () => _activate(item),
       builder: (context, engaged) => Stack(
         children: [
           // The official highlight insets from the menu while pressed.
@@ -405,8 +619,11 @@ class _SeedMenuState extends State<SeedMenu> {
                 vertical: size == SeedMenuSize.small ? 10 : 12,
               ),
               child: Row(
+                spacing: size == SeedMenuSize.small
+                    ? SeedDimension.x2
+                    : SeedDimension.x3,
                 children: [
-                  if (item.prefixIcon != null) ...[
+                  if (item.prefixIcon != null)
                     IconTheme(
                       data: IconThemeData(
                         size: size == SeedMenuSize.small ? 18 : 22,
@@ -418,12 +635,6 @@ class _SeedMenuState extends State<SeedMenu> {
                       ),
                       child: item.prefixIcon!,
                     ),
-                    SizedBox(
-                      width: size == SeedMenuSize.small
-                          ? SeedDimension.x2
-                          : SeedDimension.x3,
-                    ),
-                  ],
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -455,15 +666,13 @@ class _SeedMenuState extends State<SeedMenu> {
                       ],
                     ),
                   ),
-                  if (item.badge != null) ...[
+                  if (item.badge != null)
                     SeedBadge(
                       label: item.badge!,
                       tone: item.isDestructive
                           ? SeedBadgeTone.critical
                           : SeedBadgeTone.neutral,
                     ),
-                    const SizedBox(width: SeedDimension.x2),
-                  ],
                   if (item.suffixIcon != null)
                     IconTheme(
                       data: IconThemeData(
@@ -483,6 +692,56 @@ class _SeedMenuState extends State<SeedMenu> {
         ],
       ),
     );
+  }
+}
+
+class _SeedMenuItemFocus extends FocusNode {
+  _SeedMenuItemFocus(this.itemKey);
+
+  final UniqueKey itemKey;
+}
+
+class _SeedMenuRow extends StatefulWidget {
+  const _SeedMenuRow({
+    required this.itemKey,
+    required this.nodes,
+    required this.builder,
+  }) : super(key: itemKey);
+
+  final Map<UniqueKey, _SeedMenuItemFocus> nodes;
+  final UniqueKey itemKey;
+  final Widget Function(FocusNode) builder;
+
+  @override
+  State<_SeedMenuRow> createState() => _SeedMenuRowState();
+}
+
+class _SeedMenuRowState extends State<_SeedMenuRow>
+    with AutomaticKeepAliveClientMixin {
+  late final node = _SeedMenuItemFocus(widget.itemKey);
+
+  @override
+  void initState() {
+    super.initState();
+    widget.nodes[widget.itemKey] = node;
+    node.addListener(updateKeepAlive);
+  }
+
+  @override
+  bool get wantKeepAlive => node.hasFocus;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.builder(node);
+  }
+
+  @override
+  void dispose() {
+    final nodes = widget.nodes;
+    if (identical(nodes[widget.itemKey], node)) nodes.remove(widget.itemKey);
+    node.dispose();
+    super.dispose();
   }
 }
 
@@ -515,6 +774,8 @@ class SeedMenuTrigger extends SeedAnchoredOverlay {
     super.skipAnimation,
   }) : super(
          overlayBuilder: builder,
+         enterCurve: SeedCurves.enter,
+         exitCurve: const FlippedCurve(SeedCurves.exit),
          tabExitsContent: true,
          // MIN_HEIGHT in React's useMenu.
          fitMinExtent: 200,
