@@ -8,6 +8,7 @@ import '../../foundations/colors/seed_palette.dart';
 import '../../foundations/dimensions/seed_dimension.dart';
 import '../../theme/seed_theme.dart';
 import '../layout/seed_divider.dart';
+import 'seed_tab_bar.dart';
 import 'seed_top_navigation_button.dart';
 
 /// Selects how [SeedTopNavigation] aligns its title by default.
@@ -34,8 +35,7 @@ class SeedTopNavigation extends StatelessWidget implements PreferredSizeWidget {
   final Widget? title;
 
   /// A custom, growing AppBar.Slot between the leading and trailing areas.
-  /// Unlike [title], [slot] uses the official Stackflow AppBar flex geometry
-  /// rather than the centered-title NavigationToolbar geometry.
+  /// Uses the official Stackflow AppBar flex geometry.
   final Widget? slot;
 
   /// Text title rendered in SEED typography; mutually exclusive with [title].
@@ -48,12 +48,19 @@ class SeedTopNavigation extends StatelessWidget implements PreferredSizeWidget {
   final List<Widget>? actions;
 
   /// Title alignment override; null follows the selected [platform].
+  ///
+  /// A centered Cupertino title stays at the safe area's midpoint and
+  /// clears the wider action area on both sides.
   final bool? centerTitle;
 
   /// Infers a drawer, back, or end-drawer button when possible; defaults true.
+  /// The automatic back button follows [ModalRoute.impliesAppBarDismissal].
   final bool automaticallyImplyLeading;
 
   /// Additional preferred-size widget placed below the 56-pixel bar.
+  ///
+  /// With a [SeedTabBar], pass
+  /// `tabs.withPreferredSize(context)` to reserve space for larger labels.
   final PreferredSizeWidget? bottom;
 
   /// Text-scaling override for [titleText] and [subtitle]. By default the
@@ -138,42 +145,38 @@ class SeedTopNavigation extends StatelessWidget implements PreferredSizeWidget {
   Widget build(BuildContext context) {
     final colors = context.seedColor;
     final typography = context.seedTypography;
-    final ModalRoute<dynamic>? parentRoute = ModalRoute.of(context);
-    final bool canPop = parentRoute?.canPop ?? false;
 
     final cupertino =
         platform == SeedTopNavigationPlatform.cupertino ||
         (platform == SeedTopNavigationPlatform.adaptive &&
             Theme.of(context).platform == TargetPlatform.iOS);
     final bool effectiveCenterTitle = centerTitle ?? cupertino;
+    final bool centerInSafeArea = cupertino && effectiveCenterTitle;
     final bool hasSubtitle = subtitle != null || subtitleWidget != null;
     final bool isTransparent = tone == SeedTopNavigationButtonTone.transparent;
     final TextScaler clampedScaler =
         titleTextScaler ??
         MediaQuery.textScalerOf(context)
             .clamp(minScaleFactor: 1.0, maxScaleFactor: 1.2);
-    final scaffold = Scaffold.maybeOf(context);
-
     Widget? effectiveLeading = leading;
-    if (effectiveLeading == null &&
-        automaticallyImplyLeading &&
-        scaffold?.hasDrawer == true) {
-      effectiveLeading = const DrawerButton();
-    } else if (effectiveLeading == null &&
-        automaticallyImplyLeading &&
-        canPop) {
-      effectiveLeading = SeedTopNavigationIconButton(
-        semanticsLabel: SeedLocalizations.label(context, SeedLabel.back),
-        tone: tone,
-        // The official AppBarBackButton is a chevron on every theme.
-        icon: const Icon(Icons.chevron_left_rounded),
-        onPressed: () => Navigator.maybePop(context),
-      );
+    if (effectiveLeading == null && automaticallyImplyLeading) {
+      if (Scaffold.hasDrawer(context)) {
+        effectiveLeading = const DrawerButton();
+      } else if (ModalRoute.of(context)?.impliesAppBarDismissal ?? false) {
+        effectiveLeading = SeedTopNavigationIconButton(
+          semanticsLabel: SeedLocalizations.label(context, SeedLabel.back),
+          tone: tone,
+          // The official AppBarBackButton is a chevron on every theme.
+          icon: const Icon(Icons.chevron_left_rounded),
+          onPressed: () => Navigator.maybePop(context),
+        );
+      }
     }
 
     final effectiveActions =
         actions ??
-        (automaticallyImplyLeading && scaffold?.hasEndDrawer == true
+        (automaticallyImplyLeading &&
+                Scaffold.maybeOf(context)?.hasEndDrawer == true
             ? const <Widget>[EndDrawerButton()]
             : null);
 
@@ -188,6 +191,7 @@ class SeedTopNavigation extends StatelessWidget implements PreferredSizeWidget {
         ? Text(
             titleText!,
             textScaler: clampedScaler,
+            textAlign: centerInSafeArea ? TextAlign.center : null,
             style: (hasSubtitle ? typography.t5Bold : typography.t6Bold)
                 .copyWith(color: titleColor),
             maxLines: 1,
@@ -221,6 +225,7 @@ class SeedTopNavigation extends StatelessWidget implements PreferredSizeWidget {
                   Text(
                     subtitle!,
                     textScaler: clampedScaler,
+                    textAlign: centerInSafeArea ? TextAlign.center : null,
                     style: typography.t2Regular.copyWith(color: subtitleColor),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -233,13 +238,66 @@ class SeedTopNavigation extends StatelessWidget implements PreferredSizeWidget {
         effectiveLeading == null &&
         middleWidget != null) {
       middleWidget = Padding(
-        padding: const EdgeInsets.only(left: SeedDimension.x3),
+        padding: const EdgeInsetsDirectional.only(start: SeedDimension.x3),
         child: middleWidget,
       );
     }
 
-    return SeedTopNavigationScope(
+    final toolbarLeading = effectiveLeading == null
+        ? null
+        : Padding(
+            padding: centerInSafeArea
+                ? const EdgeInsetsDirectional.only(start: SeedDimension.x1_5)
+                : const EdgeInsets.only(left: SeedDimension.x1_5),
+            child: effectiveLeading,
+          );
+    final toolbarTrailing =
+        effectiveActions == null ||
+            (centerInSafeArea && effectiveActions.isEmpty)
+        ? null
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ...effectiveActions,
+              const SizedBox(width: SeedDimension.x1_5),
+            ],
+          );
+
+    final Widget toolbar;
+    if (slot != null) {
+      toolbar = _SeedAppBarSlotLayout(
+        slot: slot!,
+        leading: effectiveLeading,
+        actions: effectiveActions,
+        android: !cupertino,
+      );
+    } else if (centerInSafeArea) {
+      toolbar = CustomMultiChildLayout(
+        delegate: _SeedCenteredTitleLayout(Directionality.of(context)),
+        children: [
+          if (toolbarLeading != null)
+            LayoutId(id: _SeedToolbarPart.leading, child: toolbarLeading),
+          if (middleWidget != null)
+            LayoutId(id: _SeedToolbarPart.title, child: middleWidget),
+          if (toolbarTrailing != null)
+            LayoutId(id: _SeedToolbarPart.trailing, child: toolbarTrailing),
+        ],
+      );
+    } else {
+      toolbar = NavigationToolbar(
+        leading: toolbarLeading,
+        middle: middleWidget,
+        trailing: toolbarTrailing,
+        centerMiddle: effectiveCenterTitle,
+        middleSpacing: effectiveCenterTitle
+            ? SeedDimension.x2
+            : SeedDimension.x1_5,
+      );
+    }
+
+    return resolvedTopNavigationScope(
       tone: tone,
+      cupertino: cupertino,
       child: Container(
         decoration: BoxDecoration(
           color: effectiveGradient == null ? effectiveBgColor : null,
@@ -252,37 +310,7 @@ class SeedTopNavigation extends StatelessWidget implements PreferredSizeWidget {
             children: [
               SizedBox(
                 height: 56.0 - (showBottomDivider ? 1.0 : 0.0),
-                child: slot != null
-                    ? _SeedAppBarSlotLayout(
-                        slot: slot!,
-                        leading: effectiveLeading,
-                        actions: effectiveActions,
-                        android: !cupertino,
-                      )
-                    : NavigationToolbar(
-                        leading: effectiveLeading != null
-                            ? Padding(
-                                padding: const EdgeInsets.only(
-                                  left: SeedDimension.x1_5,
-                                ),
-                                child: effectiveLeading,
-                              )
-                            : null,
-                        middle: middleWidget,
-                        trailing: effectiveActions != null
-                            ? Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  ...effectiveActions,
-                                  const SizedBox(width: SeedDimension.x1_5),
-                                ],
-                              )
-                            : null,
-                        centerMiddle: effectiveCenterTitle,
-                        middleSpacing: effectiveCenterTitle
-                            ? SeedDimension.x2
-                            : SeedDimension.x1_5,
-                      ),
+                child: toolbar,
               ),
               if (showBottomDivider) const SeedDivider(),
               ?bottom,
@@ -292,6 +320,74 @@ class SeedTopNavigation extends StatelessWidget implements PreferredSizeWidget {
       ),
     );
   }
+}
+
+enum _SeedToolbarPart { leading, title, trailing }
+
+class _SeedCenteredTitleLayout extends MultiChildLayoutDelegate {
+  _SeedCenteredTitleLayout(this.textDirection);
+
+  final TextDirection textDirection;
+
+  @override
+  void performLayout(Size size) {
+    final rtl = textDirection == TextDirection.rtl;
+    var leadingWidth = 0.0;
+    var trailingWidth = 0.0;
+
+    if (hasChild(_SeedToolbarPart.leading)) {
+      final leading = layoutChild(
+        _SeedToolbarPart.leading,
+        BoxConstraints(
+          maxWidth: size.width,
+          minHeight: size.height,
+          maxHeight: size.height,
+        ),
+      );
+      leadingWidth = leading.width;
+      positionChild(
+        _SeedToolbarPart.leading,
+        Offset(rtl ? size.width - leading.width : 0, 0),
+      );
+    }
+    if (hasChild(_SeedToolbarPart.trailing)) {
+      final trailing = layoutChild(
+        _SeedToolbarPart.trailing,
+        BoxConstraints.loose(size),
+      );
+      trailingWidth = trailing.width;
+      positionChild(
+        _SeedToolbarPart.trailing,
+        Offset(
+          rtl ? 0 : size.width - trailing.width,
+          (size.height - trailing.height) / 2,
+        ),
+      );
+    }
+    if (hasChild(_SeedToolbarPart.title)) {
+      // The outer SafeArea already accounts for the physical insets.
+      final sideExtent =
+          math.max(leadingWidth, trailingWidth) + SeedDimension.x2;
+      final title = layoutChild(
+        _SeedToolbarPart.title,
+        BoxConstraints(
+          maxWidth: math.max(0.0, size.width - 2 * sideExtent),
+          maxHeight: size.height,
+        ),
+      );
+      positionChild(
+        _SeedToolbarPart.title,
+        Offset(
+          (size.width - title.width) / 2,
+          (size.height - title.height) / 2,
+        ),
+      );
+    }
+  }
+
+  @override
+  bool shouldRelayout(_SeedCenteredTitleLayout oldDelegate) =>
+      textDirection != oldDelegate.textDirection;
 }
 
 /// React Stackflow `AppBar` geometry around a custom `AppBar.Slot`.

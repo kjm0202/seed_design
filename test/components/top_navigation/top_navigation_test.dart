@@ -301,4 +301,55 @@ void main() {
     expect(find.text('Title'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Cupertino text actions default to a 96px maximum and honor explicit widths',
+    (tester) async {
+      const label = 'A long navigation action';
+      final theme = SeedThemeData.light();
+      for (final (platform, host, width, expected)
+          in <(SeedTopNavigationPlatform?, TargetPlatform, double?, double?)>[
+            (
+              SeedTopNavigationPlatform.cupertino,
+              TargetPlatform.android,
+              null,
+              96,
+            ),
+            (SeedTopNavigationPlatform.cupertino, TargetPlatform.iOS, 144, 144),
+            (SeedTopNavigationPlatform.android, TargetPlatform.iOS, null, null),
+            (SeedTopNavigationPlatform.adaptive, TargetPlatform.iOS, null, 96),
+            (null, TargetPlatform.iOS, null, null),
+          ]) {
+        final button = SeedTopNavigationTextButton(
+          text: label,
+          onPressed: () {},
+          maxWidth: width,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme.toThemeData().copyWith(platform: host),
+            home: Scaffold(
+              body: platform == null
+                  ? Center(child: button)
+                  : SeedTopNavigation(
+                      platform: platform,
+                      centerTitle: false,
+                      actions: [button],
+                    ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.getSize(find.byType(SeedTopNavigationTextButton)).width,
+          expected ?? greaterThan(96),
+        );
+        expect(find.bySemanticsLabel(label), findsOneWidget);
+        expect(
+          tester.widget<Text>(find.text(label)).overflow,
+          TextOverflow.ellipsis,
+        );
+      }
+    },
+  );
 }

@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
-import 'package:flutter/services.dart';
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, PointerEnterEvent, PointerExitEvent;
 import 'package:material_ui/material_ui.dart';
 
 import '../../foundations/dimensions/seed_dimension.dart';
@@ -18,7 +18,7 @@ import '../overlay/seed_menu.dart' show SeedMenuSize;
 const double _kMinAvailableHeight = 200;
 
 /// Coordinates a set of hover-disclosure flyouts (React
-/// `NavigationMenu.Provider`, `@seed-design/react` 3.3.0).
+/// `NavigationMenu.Provider`, `@seed-design/react` 3.5.0).
 ///
 /// Tracks which [SeedNavigationMenuRoot] is open — at most one, identified by
 /// its [SeedNavigationMenuRoot.value] — and wraps [child] in a shared
@@ -29,15 +29,21 @@ const double _kMinAvailableHeight = 200;
 /// state, the flyout is non-modal and has no menu role or arrow-key roving
 /// focus. Mouse hover opens after [openDelay] and closes after [closeDelay];
 /// touch and click toggle. Hover and pointer clicks never move focus into a
-/// flyout; Enter/Space on a trigger opens it, focuses its first item, and
-/// Escape or selection returns focus to the trigger.
+/// flyout. Enter/Space on the trigger requests opening the flyout or activates
+/// a flyout already opened by hover. When the flyout opens from that request
+/// or is activated, focus moves to its first item and returns to the trigger
+/// on Escape or selection. A foreground dialog handles Escape before a
+/// flyout on the route behind it.
 ///
 /// ```dart
 /// SeedNavigationMenu(
 ///   child: Row(children: [
 ///     SeedNavigationMenuRoot(
 ///       value: 'products',
-///       trigger: const SeedNavigationMenuTrigger(child: Text('Products')),
+///       trigger: const SeedNavigationMenuTrigger(
+///         child: Text('Products'),
+///         focusBorderRadius: BorderRadius.all(Radius.circular(8)),
+///       ),
 ///       content: SeedNavigationMenuContent(children: [
 ///         SeedNavigationMenuGroup(label: 'Apps', children: [
 ///           SeedNavigationMenuItem(label: 'Karrot', onTap: () {}),
@@ -186,6 +192,13 @@ class _SeedNavigationMenuScope extends InheritedWidget {
 
 enum _OpenReason { hover, click, keyboard }
 
+class _OpenRequest {
+  _OpenRequest(this.reason, {required this.instant});
+
+  final _OpenReason reason;
+  final bool instant;
+}
+
 /// One disclosure flyout — a [trigger] and its [content] — inside a
 /// [SeedNavigationMenu] (React `NavigationMenu.Root`).
 class SeedNavigationMenuRoot extends StatefulWidget {
@@ -251,16 +264,15 @@ class _SeedNavigationMenuRootState extends State<SeedNavigationMenuRoot> {
   late _SeedNavigationMenuScope _scope;
   SeedTooltipDelayGroupLink? _link;
   Timer? _openTimer, _closeTimer;
+  _OpenRequest? _openRequest;
   _OpenReason _reason = _OpenReason.click;
   // Focus management only for keyboard activation, like React's
   // `focusManaged`; kept through the close so focus can return.
   bool _focusManaged = false;
   bool _pendingFocus = false;
   bool _instant = false;
-  bool _openInstant = false;
   bool _closeInstant = false;
   bool _wasOpen = false;
-  bool _keyHandlerAdded = false;
 
   bool get _isOpen => _scope.value == widget.value;
   bool get _enabled => !widget.disabled;
@@ -288,6 +300,7 @@ class _SeedNavigationMenuRootState extends State<SeedNavigationMenuRoot> {
   void didUpdateWidget(SeedNavigationMenuRoot oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.disabled && !oldWidget.disabled) _cancelTimers();
+    if (widget.disabled || widget.value != oldWidget.value) _openRequest = null;
     _syncOpen();
   }
 
@@ -297,12 +310,12 @@ class _SeedNavigationMenuRootState extends State<SeedNavigationMenuRoot> {
     _wasOpen = open;
     _cancelTimers();
     if (open) {
-      // A parent can reopen the controlled value without an activation. Do
-      // not reuse focus management from a previous keyboard-opened flyout.
-      if (!_pendingFocus) _focusManaged = false;
-      _instant = _openInstant;
-      _openInstant = false;
-      _setKeyHandler(true);
+      final request = _openRequest;
+      _openRequest = null;
+      _reason = request?.reason ?? _OpenReason.click;
+      _focusManaged = _reason == _OpenReason.keyboard && _triggerGuard.hasFocus;
+      _pendingFocus = _focusManaged;
+      _instant = request?.instant ?? false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _isOpen) _link?.open(this, _closeFromGroup);
       });
@@ -312,32 +325,8 @@ class _SeedNavigationMenuRootState extends State<SeedNavigationMenuRoot> {
       // delay-group instant phase.
       _instant = _closeInstant || _scope.value != null;
       _closeInstant = false;
-      _setKeyHandler(false);
       _link?.close(this);
     }
-  }
-
-  void _setKeyHandler(bool add) {
-    if (add == _keyHandlerAdded) return;
-    _keyHandlerAdded = add;
-    add
-        ? HardwareKeyboard.instance.addHandler(_handleKey)
-        : HardwareKeyboard.instance.removeHandler(_handleKey);
-  }
-
-  // React's useDismiss listens for Escape on the document. Focus inside the
-  // trigger or flyout is handled by the overlay's own shortcuts instead.
-  bool _handleKey(KeyEvent event) {
-    if (!mounted ||
-        !_isOpen ||
-        event is! KeyDownEvent ||
-        event.logicalKey != LogicalKeyboardKey.escape ||
-        _triggerGuard.hasFocus ||
-        _contentGuard.hasFocus) {
-      return false;
-    }
-    _requestClose();
-    return true;
   }
 
   void _closeFromGroup() {
@@ -356,15 +345,23 @@ class _SeedNavigationMenuRootState extends State<SeedNavigationMenuRoot> {
   void _requestOpen(_OpenReason reason) {
     _cancelTimers();
     if (!_enabled) return;
-    _reason = reason;
-    _focusManaged = reason == _OpenReason.keyboard;
-    _pendingFocus = _focusManaged;
     if (_isOpen) {
       // Already open (e.g. hover, then Enter): only the focus policy changes.
+      _reason = reason;
+      _focusManaged = reason == _OpenReason.keyboard;
+      _pendingFocus = _focusManaged;
       if (_pendingFocus) setState(() {});
       return;
     }
-    _openInstant = _anotherOpen;
+    final request = _OpenRequest(reason, instant: _anotherOpen);
+    _openRequest = request;
+    // Give the parent's next build a chance to accept the proposal. A later
+    // value update is a separate opening, even if the trigger still has focus.
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      if (identical(_openRequest, request)) _openRequest = null;
+    });
+    binding.ensureVisualUpdate();
     _scope.state._request(widget.value);
   }
 
@@ -432,7 +429,6 @@ class _SeedNavigationMenuRootState extends State<SeedNavigationMenuRoot> {
   @override
   void dispose() {
     _cancelTimers();
-    _setKeyHandler(false);
     _link?.close(this);
     _triggerGuard.dispose();
     _contentGuard.dispose();
@@ -535,7 +531,8 @@ class SeedNavigationMenuTrigger extends StatelessWidget {
   /// [builder] receives whether the flyout is open and whether the trigger is
   /// pressed or hovered. [semanticsLabel] replaces the child's semantics.
   /// [selected] optionally marks the trigger as current. The focus ring is
-  /// drawn outside by default ([focusRingInside] false) with a 4px radius.
+  /// drawn outside by default ([focusRingInside] false). [focusBorderRadius]
+  /// defaults to `const BorderRadius.all(Radius.circular(4))`.
   const SeedNavigationMenuTrigger({
     super.key,
     this.child,

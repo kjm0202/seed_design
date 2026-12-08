@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
+import '../../support/seed_test_fonts.dart';
 
 final _outside = FocusNode(debugLabel: 'outside');
 
@@ -336,6 +336,60 @@ void main() {
   });
 
   group('keyboard', () {
+    testWidgets('Escape returns to the keyboard-activated hover trigger', (
+      tester,
+    ) async {
+      final outside = FocusNode();
+      addTearDown(outside.dispose);
+      final changes = <String?>[];
+      await tester.pumpWidget(
+        _app(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SeedButton(
+                focusNode: outside,
+                onPressed: () {},
+                label: 'Outside',
+              ),
+              SeedNavigationMenu(
+                onValueChange: changes.add,
+                child: _root('a', 'Alpha', [
+                  const SeedNavigationMenuItem(label: 'A1'),
+                ]),
+              ),
+            ],
+          ),
+        ),
+      );
+      outside.requestFocus();
+      await tester.pump();
+      expect(outside.hasPrimaryFocus, isTrue);
+
+      final mouse = await _mouse(tester);
+      await mouse.moveTo(tester.getCenter(find.text('Alpha')));
+      await tester.pumpAndSettle(const Duration(milliseconds: 200));
+      expect(find.text('A1').hitTestable(), findsOneWidget);
+      expect(outside.hasPrimaryFocus, isTrue);
+      expect(changes, ['a']);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(_focusOnTrigger(), isTrue);
+      final trigger = FocusManager.instance.primaryFocus;
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(_focusedItem(), 'A1');
+      expect(changes, ['a']);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('A1'), findsNothing);
+      expect(changes, ['a', null]);
+      expect(FocusManager.instance.primaryFocus, same(trigger));
+    });
+
     testWidgets('Enter moves focus in, Tab walks items, Escape returns', (
       tester,
     ) async {

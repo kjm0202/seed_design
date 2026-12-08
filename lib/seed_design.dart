@@ -162,7 +162,8 @@ export 'src/components/navigation/seed_tabs.dart'
 export 'src/components/navigation/seed_tab_bar.dart';
 export 'src/components/navigation/seed_tabs_view.dart';
 export 'src/components/navigation/seed_top_navigation.dart';
-export 'src/components/navigation/seed_top_navigation_button.dart';
+export 'src/components/navigation/seed_top_navigation_button.dart'
+    hide resolvedTopNavigationScope;
 export 'src/components/navigation/seed_bottom_navigation.dart';
 export 'src/components/navigation/seed_segmented_control.dart';
 export 'src/components/navigation/seed_pagination.dart';

@@ -34,7 +34,6 @@ class SeedSideNavSubItem {
   ///
   /// [badge] supplies optional trailing status text, [onTap] runs when selected,
   /// and [enabled]/[disabled] jointly determine whether it accepts input.
-  /// Both enable flags default to true/false respectively.
   const SeedSideNavSubItem({
     required this.id,
     required this.label,
@@ -44,7 +43,8 @@ class SeedSideNavSubItem {
     this.disabled = false,
   });
 
-  /// Stable submenu identity used for [SeedSideNavigation.selectedId].
+  /// Stable identity used by [SeedSideNavigation.selectedId] and for keyboard
+  /// focus when reordered within the parent item.
   final String id;
 
   /// Visible and accessible destination text.
@@ -56,10 +56,11 @@ class SeedSideNavSubItem {
   /// Optional activation callback for this destination.
   final VoidCallback? onTap;
 
-  /// Positive enable flag, true by default.
+  /// Dart compatibility flag, true by default. False disables the item.
   final bool enabled;
 
-  /// Explicit disabled flag, false by default.
+  /// Official SEED disabled flag, false by default. True disables the item
+  /// even when [enabled] is true.
   final bool disabled;
 
   /// Effective enable state: [enabled] is true and [disabled] is false.
@@ -92,7 +93,8 @@ class SeedSideNavItem {
   }) : onOpenChanged = onOpenChange ?? onOpenChanged,
        assert(onOpenChange == null || onOpenChanged == null);
 
-  /// Stable item identity used by [SeedSideNavigation.selectedId].
+  /// Stable identity used by [SeedSideNavigation.selectedId] and for keyboard
+  /// focus when reordered within the group.
   final String id;
 
   /// Visible and accessible main-menu label.
@@ -110,10 +112,11 @@ class SeedSideNavItem {
   /// Callback when a selectable item is activated.
   final VoidCallback? onTap;
 
-  /// Positive enable flag; true by default.
+  /// Dart compatibility flag, true by default. False disables the item.
   final bool enabled;
 
-  /// Explicit disable flag; false by default.
+  /// Official SEED disabled flag, false by default. True disables the item
+  /// even when [enabled] is true.
   final bool disabled;
 
   /// Controlled expanded state when non-null; otherwise state is internal.
@@ -153,20 +156,25 @@ class SeedSideNavGroup {
 /// Read it with [SeedSideNavigationProvider.of] or
 /// [SeedSideNavigationProvider.maybeOf].
 class SeedSideNavigationContextValue {
-  const SeedSideNavigationContextValue._(this.collapsed, this._setCollapsed);
+  const SeedSideNavigationContextValue._(
+    this.collapsed,
+    this._readCollapsed,
+    this._setCollapsed,
+  );
 
   /// Whether the side navigation is collapsed to its icon-only width.
   final bool collapsed;
 
+  final bool Function() _readCollapsed;
   final ValueChanged<bool> _setCollapsed;
 
   /// Requests the given collapsed state. A parent-controlled navigation only
   /// reports the request through its `onCollapsedChange`.
   void setCollapsed(bool collapsed) => _setCollapsed(collapsed);
 
-  /// Requests the opposite of the current [collapsed] state, as the official
-  /// `SideNavigation.Trigger` does.
-  void toggle() => _setCollapsed(!collapsed);
+  /// Requests the opposite of the owner's current state. Uncontrolled
+  /// changes are visible to the next toggle even before a rebuild.
+  void toggle() => _setCollapsed(!_readCollapsed());
 }
 
 class _SeedSideNavigationScope extends InheritedWidget {
@@ -250,7 +258,11 @@ class _SeedSideNavigationProviderState
 
   @override
   Widget build(BuildContext context) => _SeedSideNavigationScope(
-    value: SeedSideNavigationContextValue._(_collapsed, _setCollapsed),
+    value: SeedSideNavigationContextValue._(
+      _collapsed,
+      () => _collapsed,
+      _setCollapsed,
+    ),
     child: widget.child,
   );
 }
@@ -332,8 +344,9 @@ class SeedSideNavigation extends StatefulWidget {
 
   /// The currently active item or sub-item ID.
   ///
-  /// Changing this value also expands the matching subitem's parent, but
-  /// ordinary rebuilds do not reopen a parent that the user closed manually.
+  /// An active sub-item reveals its parent, including when it loads later.
+  /// A manually closed parent stays closed for the same selection.
+  /// When provided, [SeedSideNavItem.open] controls its expansion.
   final String? selectedId;
 
   final bool? _isCollapsed;
@@ -387,7 +400,8 @@ class SeedSideNavigation extends StatefulWidget {
 }
 
 class _SeedSideNavigationState extends State<SeedSideNavigation> {
-  final Set<String> _expandedItemIds = {};
+  // A false entry records a manual close for the current selection.
+  final Map<String, bool> _itemExpansion = {};
   final Set<String> _knownItemIds = {};
   final ScrollController _scrollController = ScrollController();
   late bool _uncontrolledCollapsed = widget.defaultCollapsed;
@@ -404,7 +418,9 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
       SeedSideNavigationProvider.maybeOf(context);
 
   bool get _collapsed =>
-      (widget._isCollapsed ?? _provider?.collapsed ?? _uncontrolledCollapsed) ||
+      (widget._isCollapsed ??
+          _provider?._readCollapsed() ??
+          _uncontrolledCollapsed) ||
       (widget.collapseBelow != null &&
           MediaQuery.sizeOf(context).width < widget.collapseBelow!);
 
@@ -412,17 +428,16 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
   void initState() {
     super.initState();
     _scrollController.addListener(_updateScrolled);
-    _initExpandedItems();
+    _syncItemState();
   }
 
   @override
   void didUpdateWidget(SeedSideNavigation oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Initialize newly introduced identities without resetting prior choices.
-    _initNewExpandedItems();
-    // Only a newly selected item reveals its parent. Rebuilds must not reopen a
-    // parent the user closed.
-    if (oldWidget.selectedId != widget.selectedId) _expandSelectedParent();
+    if (oldWidget.selectedId != widget.selectedId) {
+      _itemExpansion.removeWhere((_, expanded) => !expanded);
+    }
+    _syncItemState();
   }
 
   @override
@@ -439,51 +454,41 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
     }
   }
 
-  void _initExpandedItems() {
-    _initNewExpandedItems();
-    _expandSelectedParent();
-  }
-
-  void _initNewExpandedItems() {
-    final currentIds = {
-      for (final group in widget.groups)
-        for (final item in group.items) item.id,
-    };
-    _knownItemIds.retainAll(currentIds);
-    _expandedItemIds.retainAll(currentIds);
+  void _syncItemState() {
+    final currentIds = <String>{};
+    final selectedId = widget.selectedId;
+    String? availableFlyout;
     for (final group in widget.groups) {
       for (final item in group.items) {
+        currentIds.add(item.id);
         if (_knownItemIds.add(item.id) && item.defaultOpen) {
-          _expandedItemIds.add(item.id);
+          _itemExpansion[item.id] = true;
+        }
+        if (selectedId != null &&
+            _itemExpansion[item.id] == null &&
+            item.subItems?.any((sub) => sub.id == selectedId) == true) {
+          _itemExpansion[item.id] = true;
+        }
+        if (item.id == _flyout &&
+            item.isEnabled &&
+            item.subItems?.isNotEmpty == true) {
+          availableFlyout = item.id;
         }
       }
     }
-  }
-
-  void _expandSelectedParent() {
-    for (final group in widget.groups) {
-      for (final item in group.items) {
-        if (item.subItems?.any((sub) => sub.id == widget.selectedId) ?? false) {
-          _expandedItemIds.add(item.id);
-        }
-      }
-    }
+    _knownItemIds.retainAll(currentIds);
+    _itemExpansion.removeWhere((id, _) => !currentIds.contains(id));
+    _flyout = availableFlyout;
   }
 
   bool _isItemExpanded(SeedSideNavItem item) =>
-      item.open ?? _expandedItemIds.contains(item.id);
+      item.open ?? _itemExpansion[item.id] ?? false;
 
   void _toggleExpand(SeedSideNavItem item) {
     if (!item.isEnabled) return;
     final next = !_isItemExpanded(item);
     if (item.open == null) {
-      setState(() {
-        if (next) {
-          _expandedItemIds.add(item.id);
-        } else {
-          _expandedItemIds.remove(item.id);
-        }
-      });
+      setState(() => _itemExpansion[item.id] = next);
     }
     item.onOpenChanged?.call(next);
   }
@@ -536,7 +541,11 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
     // Header and footer widgets read the effective state, including a
     // collapse forced by [SeedSideNavigation.collapseBelow].
     return _SeedSideNavigationScope(
-      value: SeedSideNavigationContextValue._(_collapsed, _requestCollapsed),
+      value: SeedSideNavigationContextValue._(
+        _collapsed,
+        () => _collapsed,
+        _requestCollapsed,
+      ),
       child: _buildNavigation(
         context,
         colors: colors,
@@ -675,48 +684,57 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
                     size: SeedMenuSize.responsive,
                     child: Stack(
                       children: [
-                        ListView.separated(
-                          controller: _scrollController,
-                          padding: const EdgeInsets.fromLTRB(0, 8, 0, 24),
-                          itemCount: widget.groups.length,
-                          separatorBuilder: (_, _) => SizedBox(
-                            height: _collapsed ? 0 : SeedDimension.x2,
-                          ),
-                          itemBuilder: (context, groupIndex) {
-                            final group = widget.groups[groupIndex];
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (group.label != null)
-                                  _SeedSideNavPanel(
-                                    expanded: !_collapsed,
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                        vertical: SeedDimension.x1_5,
-                                      ),
-                                      child: Text(
-                                        group.label!,
-                                        maxLines: 1,
-                                        softWrap: false,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: typography.t4Bold.copyWith(
-                                          color: colors.fg.neutralMuted,
+                        NotificationListener<ScrollMetricsNotification>(
+                          onNotification: (notification) {
+                            if (notification.depth == 0) _updateScrolled();
+                            return false;
+                          },
+                          child: ListView.separated(
+                            controller: _scrollController,
+                            padding: const EdgeInsets.fromLTRB(0, 8, 0, 24),
+                            itemCount: widget.groups.length,
+                            separatorBuilder: (_, _) => SizedBox(
+                              height: _collapsed ? 0 : SeedDimension.x2,
+                            ),
+                            itemBuilder: (context, groupIndex) {
+                              final group = widget.groups[groupIndex];
+                              final keyedIds = <String>{};
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (group.label != null)
+                                    _SeedSideNavPanel(
+                                      expanded: !_collapsed,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: SeedDimension.x1_5,
+                                        ),
+                                        child: Text(
+                                          group.label!,
+                                          maxLines: 1,
+                                          softWrap: false,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: typography.t4Bold.copyWith(
+                                            color: colors.fg.neutralMuted,
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                ...group.items.map(
-                                  (item) => _buildMenuItem(
-                                    context,
-                                    item,
-                                    colors,
-                                    typography,
-                                  ),
-                                ),
-                              ],
-                            );
-                          },
+                                  for (final item in group.items)
+                                    KeyedSubtree(
+                                      key: _itemKey(item.id, keyedIds),
+                                      child: _buildMenuItem(
+                                        context,
+                                        item,
+                                        colors,
+                                        typography,
+                                      ),
+                                    ),
+                                ],
+                              );
+                            },
+                          ),
                         ),
                         if (_scrolled)
                           const Positioned(
@@ -758,6 +776,11 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
     );
   }
 
+  // Repeated IDs cannot identify distinct siblings. Keep duplicate entries
+  // renderable without giving them conflicting keys.
+  Key? _itemKey(String id, Set<String> keyedIds) =>
+      keyedIds.add(id) ? ValueKey(id) : null;
+
   Widget _buildMenuItem(
     BuildContext context,
     SeedSideNavItem item,
@@ -768,6 +791,7 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
     final hasSubItems = item.subItems != null && item.subItems!.isNotEmpty;
     final isExpanded = _isItemExpanded(item);
     final isItemEnabled = item.isEnabled;
+    final keyedSubIds = <String>{};
     final inactiveIconColor = colors.isDark
         ? SeedPalette.gray600Dark
         : SeedPalette.gray600Light;
@@ -811,6 +835,7 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
                   children: [
                     for (final sub in item.subItems!)
                       SeedNavigationMenuItem(
+                        key: _itemKey(sub.id, keyedSubIds),
                         label: sub.label,
                         current: sub.id == widget.selectedId,
                         // Only an explicit disable disables it; a missing
@@ -950,6 +975,7 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
                 final isSubSelected = sub.id == widget.selectedId;
                 final isSubEnabled = isItemEnabled && sub.isEnabled;
                 return Padding(
+                  key: _itemKey(sub.id, keyedSubIds),
                   padding: const EdgeInsets.symmetric(
                     horizontal: SeedDimension.x2,
                   ),
@@ -963,9 +989,9 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
                     builder: (context, isEngaged) => _SeedSideNavItemSurface(
                       selected: isSubSelected,
                       engaged: isEngaged,
-                      padding: const EdgeInsets.only(
-                        left: SeedDimension.x10,
-                        right: SeedDimension.x3,
+                      padding: const EdgeInsetsDirectional.only(
+                        start: SeedDimension.x10,
+                        end: SeedDimension.x3,
                         top: SeedDimension.x1_5,
                         bottom: SeedDimension.x1_5,
                       ),
