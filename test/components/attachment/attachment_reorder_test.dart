@@ -4,6 +4,8 @@ import 'package:seed_design/seed_design.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
+import '../../support/seed_test_host.dart';
+
 Widget _host(Widget child) => MaterialApp(
   supportedLocales: const [Locale('en'), Locale('ko')],
   locale: const Locale('ko'),
@@ -136,7 +138,6 @@ Future<void> holdDragAtEdge(
   double frameMs = 16,
 }) async {
   final gesture = await tester.startGesture(start);
-  await tester.pump(const Duration(milliseconds: 650));
   await gesture.moveTo(Offset(edgeX, start.dy));
   await tester.pump(const Duration(milliseconds: 160));
   for (var i = 0; i < frames; i++) {
@@ -247,7 +248,6 @@ Future<void> _dragToEdge(
 }) async {
   final start = tester.getCenter(find.byKey(ValueKey(itemId)));
   final gesture = await tester.startGesture(start);
-  await tester.pump(const Duration(milliseconds: 650));
   await gesture.moveTo(Offset(edgeX, start.dy));
   await tester.pump(const Duration(milliseconds: 160));
   for (var frame = 0; frame < 75; ++frame) {
@@ -257,59 +257,107 @@ Future<void> _dragToEdge(
   await tester.pumpAndSettle();
 }
 
+Widget _reorderMotionHost(Widget child, {bool reduceMotion = false}) => seedApp(
+  MediaQuery(
+    data: MediaQueryData(disableAnimations: reduceMotion),
+    child: Center(child: child),
+  ),
+);
+
+Widget _reorderableImages({double width = 320, ReorderCallback? onReorder}) {
+  final entries = [
+    for (var i = 0; i < 10; i++)
+      SeedAttachmentItem(id: 'item-$i', type: SeedAttachmentType.image),
+  ];
+  return SizedBox(
+    width: width,
+    child: StatefulBuilder(
+      builder: (context, setState) => SeedAttachmentInput(
+        items: entries,
+        showTrigger: false,
+        onReorder: (from, to) {
+          onReorder?.call(from, to);
+          setState(() {
+            entries.insert(to > from ? to - 1 : to, entries.removeAt(from));
+          });
+        },
+      ),
+    ),
+  );
+}
+
+Finder _imageTile(int i) => find.byKey(ValueKey('item-$i'));
+
+Future<TestGesture> _holdImageTile(WidgetTester tester, Offset at) async {
+  final gesture = await tester.startGesture(at);
+  await tester.pump(const Duration(milliseconds: 600));
+  await tester.pump(const Duration(milliseconds: 250));
+  return gesture;
+}
+
+Future<void> _pumpAutoscrollFrames(WidgetTester tester) async {
+  for (var i = 0; i < 6; i++) {
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+}
+
 void main() {
-  group('long-press reorder', () {
-    testWidgets(
-      'Reorderable delayed long-press drag changes the actual image order',
-      (tester) async {
-        tester.view.physicalSize = const Size(390, 540);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        var entries = _items(SeedAttachmentType.image, 4);
-        var reorderCallbacks = 0;
-        await tester.pumpWidget(
-          _host(
-            SizedBox(
-              width: 390,
-              child: StatefulBuilder(
-                builder: (context, setState) => SeedAttachmentInput(
-                  items: entries,
-                  maxCount: 5,
-                  scrollPadding: const EdgeInsets.symmetric(horizontal: 16),
-                  onReorder: (from, to) {
-                    reorderCallbacks++;
-                    setState(() {
-                      final reordered = List<SeedAttachmentItem>.of(entries);
-                      final moved = reordered.removeAt(from);
-                      reordered.insert(to > from ? to - 1 : to, moved);
-                      entries = reordered;
-                    });
-                  },
-                ),
+  group('pointer reorder', () {
+    testWidgets('Horizontal drag immediately changes the actual image order', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 540);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var entries = _items(SeedAttachmentType.image, 4);
+      var reorderCallbacks = 0;
+      await tester.pumpWidget(
+        _host(
+          SizedBox(
+            width: 390,
+            child: StatefulBuilder(
+              builder: (context, setState) => SeedAttachmentInput(
+                items: entries,
+                maxCount: 5,
+                scrollPadding: const EdgeInsets.symmetric(horizontal: 16),
+                onReorder: (from, to) {
+                  reorderCallbacks++;
+                  setState(() {
+                    final reordered = List<SeedAttachmentItem>.of(entries);
+                    final moved = reordered.removeAt(from);
+                    reordered.insert(to > from ? to - 1 : to, moved);
+                    entries = reordered;
+                  });
+                },
               ),
             ),
           ),
-        );
-        await tester.pumpAndSettle();
-        expect(entries.first.id, 'item-0');
-        final firstItem = find.byKey(const ValueKey('item-0'));
-        final gesture = await tester.startGesture(tester.getCenter(firstItem));
-        await tester.pump(const Duration(milliseconds: 650));
-        await gesture.moveBy(const Offset(190, 0));
-        await tester.pump(const Duration(milliseconds: 900));
-        await gesture.up();
-        await tester.pumpAndSettle();
-        expect(
-          reorderCallbacks,
-          greaterThan(0),
-          reason: 'Actual drag, not direct callback invocation',
-        );
-        expect(entries.first.id, isNot('item-0'));
-        expect(tester.getRect(find.byType(CustomScrollView)).width, 390);
-        expect(tester.takeException(), isNull);
-      },
-    );
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(entries.first.id, 'item-0');
+      final firstItem = find.byKey(const ValueKey('item-0'));
+      final gesture = await tester.startGesture(tester.getCenter(firstItem));
+      await gesture.moveBy(const Offset(190, 0));
+      await tester.pump();
+      expect(firstItem, findsOneWidget);
+      expect(
+        find.ancestor(of: firstItem, matching: find.byType(CustomScrollView)),
+        findsNothing,
+      );
+      expect(reorderCallbacks, 0);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(
+        reorderCallbacks,
+        greaterThan(0),
+        reason: 'Actual drag, not direct callback invocation',
+      );
+      expect(entries.first.id, isNot('item-0'));
+      expect(tester.getRect(find.byType(CustomScrollView)).width, 390);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('dropzone and edge autoscroll', () {
@@ -481,6 +529,103 @@ void main() {
     );
   });
 
+  group('pointer edge autoscroll', () {
+    testWidgets(
+      'autoscroll starts when the pointer enters the 24px edge band',
+      (tester) async {
+        await tester.pumpWidget(_reorderMotionHost(_reorderableImages()));
+        final edge = tester.getRect(find.byType(CustomScrollView)).right;
+        final position = tester
+            .state<ScrollableState>(find.byType(Scrollable))
+            .position;
+        final rect = tester.getRect(_imageTile(1));
+        final start = Offset(rect.right - 4, rect.center.dy);
+        final gesture = await _holdImageTile(tester, start);
+        await gesture.moveTo(Offset(edge - 24, start.dy));
+        await _pumpAutoscrollFrames(tester);
+        expect(position.pixels, 0);
+        await gesture.moveTo(Offset(edge - 23.5, start.dy));
+        await _pumpAutoscrollFrames(tester);
+        expect(position.pixels, greaterThan(0));
+        await gesture.up();
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets('tile overflow alone leaves the scroll position unchanged', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_reorderMotionHost(_reorderableImages()));
+      final edge = tester.getRect(find.byType(CustomScrollView)).right;
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable))
+          .position;
+      final start = tester.getCenter(_imageTile(1));
+      final gesture = await _holdImageTile(tester, start);
+      await gesture.moveTo(Offset(edge - 25, start.dy));
+      await _pumpAutoscrollFrames(tester);
+      expect(position.pixels, 0);
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a drag toward the center ignores its starting edge', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_reorderMotionHost(_reorderableImages()));
+      final edge = tester.getRect(find.byType(CustomScrollView)).right;
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable))
+          .position;
+      final y = tester.getCenter(_imageTile(3)).dy;
+      final gesture = await _holdImageTile(tester, Offset(edge - 5, y));
+      // Pick up the tile with horizontal movement before probing inside the band.
+      await gesture.moveTo(Offset(edge - 30, y));
+      await gesture.moveTo(Offset(edge - 10, y));
+      await _pumpAutoscrollFrames(tester);
+      expect(position.pixels, 0);
+      await gesture.moveTo(Offset(edge - 3, y));
+      await _pumpAutoscrollFrames(tester);
+      expect(position.pixels, greaterThan(0));
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+  });
+
+  group('reorder gap and drop motion', () {
+    for (final reduced in [true, false]) {
+      testWidgets('reorder gap and drop honor disableAnimations=$reduced', (
+        tester,
+      ) async {
+        final calls = <(int, int)>[];
+        await tester.pumpWidget(
+          _reorderMotionHost(
+            _reorderableImages(
+              width: 500,
+              onReorder: (from, to) => calls.add((from, to)),
+            ),
+            reduceMotion: reduced,
+          ),
+        );
+        final from = tester.getCenter(_imageTile(1));
+        final to = tester.getCenter(_imageTile(2));
+        final gesture = await _holdImageTile(tester, from);
+        await gesture.moveBy((to - from) * 0.8);
+        await tester.pump();
+        expect(tester.getCenter(_imageTile(2)), reduced ? from : to);
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(tester.getCenter(_imageTile(2)), from);
+        await gesture.up();
+        await tester.pump();
+        expect(calls, reduced ? [(1, 3)] : isEmpty);
+        if (reduced) expect(tester.getCenter(_imageTile(1)), to);
+        await tester.pumpAndSettle();
+        expect(calls, [(1, 3)]);
+        expect(tester.getCenter(_imageTile(1)), to);
+      });
+    }
+  });
+
   group('RTL edge autoscroll', () {
     for (final width in [320.0, 390.0, 800.0]) {
       for (final type in [SeedAttachmentType.image, SeedAttachmentType.file]) {
@@ -566,11 +711,6 @@ void main() {
           expect(key.currentState!.entries.last.id, isNot('file-18'));
           expect(tester.takeException(), isNull);
         },
-        // Confirmed RED on Flutter stable 3.47.9: the framework's
-        // SliverReorderableListState._dragEnd calls _itemOffsetAt, where an
-        // offscreen RTL target has no laid-out child. Keep the regression case
-        // for an upstream fix without breaking unrelated project suites.
-        skip: width != 800,
       );
     }
 
@@ -1027,7 +1167,16 @@ void main() {
         'keyboard reorder announces start, cancel and drop in $locale',
         (tester) async {
           final announced = recordAnnouncements(tester);
-          var entries = [file('a'), file('b'), file('c')];
+          const name = '사진{position}{name}.png';
+          var entries = [
+            SeedAttachmentItem(
+              id: 'a',
+              name: name,
+              type: SeedAttachmentType.file,
+            ),
+            file('b'),
+            file('c'),
+          ];
           final calls = <(int, int)>[];
           await tester.pumpWidget(
             host(
@@ -1055,14 +1204,14 @@ void main() {
           await tester.pump();
           expect(
             announced.last,
-            ko ? 'a.pdf 항목 순서 변경을 시작했어요.' : 'Started reordering a.pdf.',
+            ko ? '$name 항목 순서 변경을 시작했어요.' : 'Started reordering $name.',
           );
           await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
           await tester.sendKeyEvent(LogicalKeyboardKey.escape);
           await tester.pump();
           expect(
             announced.last,
-            ko ? 'a.pdf 항목 순서 변경을 취소했어요.' : 'Canceled reordering a.pdf.',
+            ko ? '$name 항목 순서 변경을 취소했어요.' : 'Canceled reordering $name.',
           );
           expect(calls, isEmpty);
 
@@ -1073,7 +1222,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(
             announced.last,
-            ko ? 'a.pdf 항목을 3번째에 놓았어요.' : 'Moved a.pdf to position 3.',
+            ko ? '$name 항목을 3번째에 놓았어요.' : 'Moved $name to position 3.',
           );
           expect(calls, [(0, 3)]);
           expect(entries.map((entry) => entry.id), ['b', 'c', 'a']);

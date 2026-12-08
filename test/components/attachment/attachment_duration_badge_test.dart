@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_host.dart';
+import '../../support/seed_test_host.dart';
 
 // React 3.5.0 / CSS 3.5.0: AttachmentInput·AttachmentDisplay ItemDurationBadge
 // and the representative badge's backdrop blur.
@@ -274,6 +274,108 @@ void main() {
     final above = row.shift(const Offset(0, -3));
     expect(badged.mean(above), plain.mean(above));
     expect(badged.contrast(above), plain.contrast(above));
+  });
+
+  group('Duration formatting', () {
+    testWidgets(
+      'updates duration badge content and its accessible name across item changes',
+      (tester) async {
+        const item = SeedAttachmentItem(
+          id: 'preview',
+          duration: Duration(seconds: 125),
+          durationLabel: 'Play teaser',
+        );
+        const custom = SeedAttachmentItem(
+          id: 'video',
+          duration: Duration(seconds: 125),
+          durationLabel: 'unused duration text',
+          durationBadge: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [Icon(Icons.play_arrow), Text('Clip')],
+          ),
+          durationSemanticsLabel: 'Teaser, two minutes and five seconds',
+        );
+        const file = SeedAttachmentItem(
+          id: 'file',
+          type: SeedAttachmentType.file,
+          durationBadge: Text('File duration'),
+        );
+        final controller = SeedAttachmentController(
+          items: const [item, custom, file],
+          maxCount: 3,
+        );
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(
+          seedAppCentered(
+            SeedAttachmentDisplayField(controller: controller, maxEntries: 3),
+          ),
+        );
+        const name = 'Teaser, two minutes and five seconds';
+        expect(find.text('Play teaser'), findsOneWidget);
+        expect(find.bySemanticsLabel('Duration 2 min 5 sec'), findsOneWidget);
+        expect(find.text('Clip'), findsOneWidget);
+        expect(find.text('unused duration text'), findsNothing);
+        expect(find.text('File duration'), findsNothing);
+        expect(find.bySemanticsLabel('Clip'), findsNothing);
+        expect(
+          tester.getSemantics(find.bySemanticsLabel(name)),
+          matchesSemantics(label: name, isImage: true),
+        );
+
+        controller.updateStatus(
+          'video',
+          SeedAttachmentStatus.loading,
+          progress: .5,
+        );
+        await tester.pump();
+        expect(controller.items[1].durationBadge, same(custom.durationBadge));
+        expect(controller.items[1].durationSemanticsLabel, name);
+        controller.updateStatus('video', SeedAttachmentStatus.completed);
+        await tester.pump();
+        expect(find.bySemanticsLabel(name), findsOneWidget);
+
+        controller.replaceItems([
+          item,
+          custom.copyWith(clearDuration: true),
+          file,
+        ]);
+        await tester.pump();
+        expect(find.text('Clip'), findsNothing);
+        expect(find.bySemanticsLabel(name), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'renders duration badge content independently of its accessible name',
+      (tester) async {
+        await tester.pumpWidget(
+          seedAppCentered(
+            const SeedAttachmentInput(
+              items: [
+                SeedAttachmentItem(
+                  id: 'indicator',
+                  durationBadge: Text('Short clip'),
+                ),
+                SeedAttachmentItem(
+                  id: 'name-only',
+                  durationSemanticsLabel: 'Hidden name',
+                ),
+                SeedAttachmentItem(
+                  id: 'label-only',
+                  durationLabel: 'Label only',
+                ),
+              ],
+              maxCount: 3,
+              showTrigger: false,
+            ),
+          ),
+        );
+        expect(find.text('Short clip'), findsOneWidget);
+        expect(find.bySemanticsLabel('Short clip'), findsOneWidget);
+        expect(find.bySemanticsLabel('Label only'), findsOneWidget);
+        expect(find.bySemanticsLabel('Hidden name'), findsNothing);
+      },
+    );
   });
 }
 

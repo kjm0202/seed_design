@@ -52,13 +52,11 @@ Widget _host(Widget child) => MaterialApp(
   ),
 );
 
-// The delayed drag starts after kLongPressTimeout; the proxy animation then
-// takes 250ms. Pump past both so the scale feedback is fully applied.
+// Pump past the 250ms proxy animation so the scale feedback is fully applied.
 Future<TestGesture> _startDrag(WidgetTester tester, String id) async {
   final gesture = await tester.startGesture(
     tester.getCenter(find.byKey(ValueKey(id))),
   );
-  await tester.pump(const Duration(milliseconds: 650));
   await gesture.moveBy(const Offset(24, 0));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));

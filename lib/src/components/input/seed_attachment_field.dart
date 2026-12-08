@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../localization/seed_localizations.dart';
+import 'attachment_display_scope.dart';
 import 'seed_attachment_input.dart';
 import 'seed_field.dart';
 
@@ -53,11 +55,14 @@ class SeedAttachmentController extends ChangeNotifier {
       replaceItems([entries.first]);
       return;
     }
+    final room = maxCount - _items.length;
+    if (room <= 0) return;
     final ids = _items.map((entry) => entry.id).toSet();
-    final added = entries
-        .where((entry) => ids.add(entry.id))
-        .take((maxCount - _items.length).clamp(0, maxCount));
-    replaceItems([..._items, ...added]);
+    final next = [
+      ..._items,
+      ...entries.where((entry) => ids.add(entry.id)).take(room),
+    ];
+    if (next.length != _items.length) replaceItems(next);
   }
 
   /// Replaces the status for entry [id] with [status] and optional [progress].
@@ -101,8 +106,10 @@ class SeedAttachmentController extends ChangeNotifier {
     }
     final item = _items[from];
     if (item.readOnly || !item.enabled) return;
+    final destination = to > from ? to - 1 : to;
+    if (from == destination) return;
     final items = List.of(_items)..removeAt(from);
-    items.insert(to > from ? to - 1 : to, item);
+    items.insert(destination, item);
     replaceItems(items);
   }
 }
@@ -115,7 +122,8 @@ class SeedAttachmentDisplayField extends StatefulWidget {
   /// [onEntriesChanged] are deprecated aliases; [onEntriesChange] reports proposals.
   ///
   /// [onTrigger] receives the active controller for application-owned selection;
-  /// [onRetry] receives an item and controller. [maxEntries] defaults to 1.
+  /// omitting it disables file selection. [onRetry] receives an item and
+  /// controller. [maxEntries] defaults to 1.
   /// [enabled] gates addition; [readOnly] additionally blocks removal.
   /// [reorderable] enables item dragging. [itemBuilder] overrides the default list.
   /// [label], [description], [indicator], [labelWeight], [showRequiredIndicator]
@@ -149,6 +157,7 @@ class SeedAttachmentDisplayField extends StatefulWidget {
     this.indicator,
     this.labelWeight = SeedFieldLabelWeight.medium,
     this.itemBuilder,
+    this.previewSemanticLabelBuilder,
     this.inset = EdgeInsets.zero,
     this.showDropzone = false,
     this.isDraggingOver = false,
@@ -175,6 +184,7 @@ class SeedAttachmentDisplayField extends StatefulWidget {
   final SeedAttachmentController? controller;
 
   /// Controlled attachment list; the parent commits proposed updates.
+  /// Controller edits accumulate until the field rebuilds with this list.
   final List<SeedAttachmentItem>? entries;
   @Deprecated('Use defaultEntries instead.')
   /// Deprecated initial-list alias; use [defaultEntries].
@@ -210,10 +220,12 @@ class SeedAttachmentDisplayField extends StatefulWidget {
   /// Optional custom icon for the add tile.
   final Widget? triggerIcon;
 
-  /// Badge text for the representative item. Existing callers retain '대표'.
   final String? _representativeLabel;
 
-  /// Representative image badge text; defaults to '대표'.
+  /// Explicit representative badge text, or the legacy getter value `대표`.
+  ///
+  /// When omitted, the rendered badge uses [SeedLabel.representative] from
+  /// [SeedLocalizations], which defaults to `Cover` in English and `대표` in Korean.
   String get representativeLabel => _representativeLabel ?? '대표';
 
   /// Optional field label, helper description and error message.
@@ -235,6 +247,12 @@ class SeedAttachmentDisplayField extends StatefulWidget {
   /// Custom item-list builder, called with the live attachment controller.
   final Widget Function(BuildContext, SeedAttachmentController)? itemBuilder;
 
+  /// Optional accessibility name for each image in the built-in preview list.
+  /// Return the entry's name or a description. A null or blank result makes the
+  /// preview decorative, as does omitting the builder. Applies to fallback
+  /// icons too. File tiles and custom [itemBuilder] lists have their own semantics.
+  final String? Function(SeedAttachmentItem)? previewSemanticLabelBuilder;
+
   /// Padding around attachment content (default [EdgeInsets.zero]).
   final EdgeInsetsGeometry inset;
 
@@ -253,6 +271,8 @@ class SeedAttachmentDisplayField extends StatefulWidget {
 class _SeedAttachmentDisplayFieldState
     extends State<SeedAttachmentDisplayField> {
   late SeedAttachmentController _controller;
+  bool _hasPendingEntries = false;
+
   @override
   void initState() {
     super.initState();
@@ -277,11 +297,8 @@ class _SeedAttachmentDisplayFieldState
 
   void _changed() {
     if (mounted) {
-      final next = _controller.items;
-      if (widget.entries != null) {
-        _controller.replaceItems(widget.entries!, notify: false);
-      }
-      widget.onEntriesChanged?.call(next);
+      _hasPendingEntries = widget.entries != null;
+      widget.onEntriesChange?.call(_controller.items);
       setState(() {});
     }
   }
@@ -292,12 +309,19 @@ class _SeedAttachmentDisplayFieldState
     if (oldWidget.controller != widget.controller) {
       _controller.removeListener(_changed);
       if (oldWidget.controller == null) _controller.dispose();
+      _hasPendingEntries = false;
       _attach();
     } else {
       _configure();
     }
-    if (widget.entries != null && oldWidget.entries != widget.entries) {
-      _controller.replaceItems(widget.entries!, notify: false);
+    final entries = widget.entries;
+    if (entries != null && oldWidget.entries != entries) {
+      _controller.replaceItems(entries, notify: false);
+      _hasPendingEntries = false;
+    } else if (entries == null && _hasPendingEntries) {
+      // A transition to uncontrolled starts from the last committed value.
+      _controller.replaceItems(oldWidget.entries!, notify: false);
+      _hasPendingEntries = false;
     }
   }
 
@@ -310,7 +334,16 @@ class _SeedAttachmentDisplayFieldState
 
   @override
   Widget build(BuildContext context) {
+    final entries = widget.entries;
+    if (_hasPendingEntries && entries != null) {
+      // A parent can reject a proposal without rebuilding, or reuse its list.
+      // Reconcile before either the built-in or a custom list reads the value.
+      _controller.replaceItems(entries, notify: false);
+      _hasPendingEntries = false;
+    }
     final invalid = widget.invalid ?? widget.errorMessage != null;
+    final onTrigger = widget.onTrigger;
+    final selectFiles = onTrigger == null ? null : () => onTrigger(_controller);
     return SeedField(
       label: widget.label,
       labelWeight: widget.labelWeight,
@@ -328,27 +361,31 @@ class _SeedAttachmentDisplayFieldState
               SeedAttachmentDropzone(
                 enabled: _controller.canAdd,
                 isDraggingOver: widget.isDraggingOver,
-                onTap: () => widget.onTrigger?.call(_controller),
+                onTap: selectFiles,
               ),
               const SizedBox(height: 8),
             ],
             widget.itemBuilder?.call(context, _controller) ??
-                SeedAttachmentInput(
-                  items: widget.entries ?? _controller.items,
-                  maxCount: widget.maxEntries,
-                  enabled: widget.enabled,
-                  readOnly: widget.readOnly,
-                  itemSize: widget.itemSize,
-                  triggerIcon: widget.triggerIcon,
-                  representativeLabel: widget._representativeLabel,
-                  showTrigger: !widget.showDropzone,
-                  onAdd: () => widget.onTrigger?.call(_controller),
-                  onRemove: (item) => _controller.remove(item.id),
-                  onRetry: widget.onRetry == null
-                      ? null
-                      : (item) => widget.onRetry!(item, _controller),
-                  onReorder: widget.reorderable ? _controller.reorder : null,
-                  extendSafeAreaX: widget.extendSafeAreaX,
+                AttachmentDisplayScope(
+                  previewSemanticLabelBuilder:
+                      widget.previewSemanticLabelBuilder,
+                  child: SeedAttachmentInput(
+                    items: entries ?? _controller.items,
+                    maxCount: widget.maxEntries,
+                    enabled: widget.enabled,
+                    readOnly: widget.readOnly,
+                    itemSize: widget.itemSize,
+                    triggerIcon: widget.triggerIcon,
+                    representativeLabel: widget._representativeLabel,
+                    showTrigger: !widget.showDropzone,
+                    onAdd: selectFiles,
+                    onRemove: (item) => _controller.remove(item.id),
+                    onRetry: widget.onRetry == null
+                        ? null
+                        : (item) => widget.onRetry!(item, _controller),
+                    onReorder: widget.reorderable ? _controller.reorder : null,
+                    extendSafeAreaX: widget.extendSafeAreaX,
+                  ),
                 ),
           ],
         ),
@@ -385,6 +422,7 @@ class SeedAttachmentField extends SeedAttachmentDisplayField {
     super.indicator,
     super.labelWeight,
     super.itemBuilder,
+    super.previewSemanticLabelBuilder,
     super.inset,
     super.showDropzone,
     super.isDraggingOver,

@@ -7,9 +7,9 @@
 //  * classes are renamed with a `Seed` prefix and are not exported;
 //  * [SeedSliverReorderableList.canReorderItem] removes the move
 //    accessibility actions from items that cannot be reordered. The Flutter
-//    list attaches them to every item unconditionally.
-// Keep other behavior identical to the SDK so pointer dragging, proxy
-// animation and edge auto-scrolling stay in sync when this copy is refreshed.
+//    list attaches them to every item unconditionally;
+//  * edge scrolling follows the pointer as in Lynx Sortable, and gap/drop
+//    motion respects the list's MediaQuery.
 // ignore_for_file: public_member_api_docs
 
 import 'package:flutter/foundation.dart';
@@ -47,6 +47,7 @@ class SeedSliverReorderableList extends StatefulWidget {
   const SeedSliverReorderableList({
     super.key,
     required this.itemBuilder,
+    required this.itemId,
     this.findChildIndexCallback,
     required this.itemCount,
     @Deprecated(
@@ -58,6 +59,7 @@ class SeedSliverReorderableList extends StatefulWidget {
     this.onReorderItem,
     this.onReorderStart,
     this.onReorderEnd,
+    this.onDragReset,
     this.itemExtent,
     this.itemExtentBuilder,
     this.prototypeItem,
@@ -65,7 +67,8 @@ class SeedSliverReorderableList extends StatefulWidget {
     this.dragBoundaryProvider,
     this.canReorderItem,
     double? autoScrollerVelocityScalar,
-  }) : autoScrollerVelocityScalar = autoScrollerVelocityScalar ?? _kDefaultAutoScrollVelocityScalar,
+  }) : autoScrollerVelocityScalar =
+           autoScrollerVelocityScalar ?? _kDefaultAutoScrollVelocityScalar,
        assert(itemCount >= 0),
        assert(
          (itemExtent == null && prototypeItem == null) ||
@@ -83,8 +86,17 @@ class SeedSliverReorderableList extends StatefulWidget {
   // An eyeballed value for a smooth scrolling experience.
   static const double _kDefaultAutoScrollVelocityScalar = 50;
 
-  /// {@macro flutter.widgets.reorderable_list.itemBuilder}
-  final IndexedWidgetBuilder itemBuilder;
+  /// Builds the keyed list item. The proxy uses the subtree's content with
+  /// its own element, since an overlay can outlive a list rebuild by a frame.
+  final KeyedSubtree Function(
+    BuildContext,
+    int,
+    Map<CustomSemanticsAction, VoidCallback>,
+  )
+  itemBuilder;
+
+  /// Returns the identity at a display index, or null beyond the current list.
+  final Object? Function(int) itemId;
 
   /// {@macro flutter.widgets.SliverChildBuilderDelegate.findChildIndexCallback}
   final ChildIndexGetter? findChildIndexCallback;
@@ -108,6 +120,9 @@ class SeedSliverReorderableList extends StatefulWidget {
 
   /// {@macro flutter.widgets.reorderable_list.onReorderEnd}
   final void Function(int)? onReorderEnd;
+
+  /// Called after an active drag's proxy and gaps are cleared on drop or cancel.
+  final VoidCallback? onDragReset;
 
   /// {@macro flutter.widgets.reorderable_list.proxyDecorator}
   final ReorderItemProxyDecorator? proxyDecorator;
@@ -138,7 +153,8 @@ class SeedSliverReorderableList extends StatefulWidget {
   final bool Function(int index)? canReorderItem;
 
   @override
-  SeedSliverReorderableListState createState() => SeedSliverReorderableListState();
+  SeedSliverReorderableListState createState() =>
+      SeedSliverReorderableListState();
 
   /// The state from the closest instance of this class that encloses the given
   /// context.
@@ -244,14 +260,15 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
   OverlayEntry? _overlayEntry;
   int? _dragIndex;
   _DragInfo? _dragInfo;
+  List<Object?>? _dragOrder;
   int? _insertIndex;
   Offset? _finalDropPosition;
   MultiDragGestureRecognizer? _recognizer;
-  int? _recognizerPointer;
 
   EdgeDraggingAutoScroller? _autoScroller;
 
   late ScrollableState _scrollable;
+  late bool _disableAnimations;
   Axis get _scrollDirection => axisDirectionToAxis(_scrollable.axisDirection);
   bool get _reverse => axisDirectionIsReversed(_scrollable.axisDirection);
 
@@ -259,6 +276,7 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _disableAnimations = MediaQuery.disableAnimationsOf(context);
     _scrollable = Scrollable.of(context);
     if (_autoScroller?.scrollable != _scrollable) {
       _autoScroller?.stopAutoScroll();
@@ -274,11 +292,17 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
   @override
   void didUpdateWidget(covariant SeedSliverReorderableList oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.itemCount != oldWidget.itemCount) {
+    final index = _dragIndex;
+    if (index != null &&
+        (widget.itemCount != oldWidget.itemCount ||
+            _dragOrderChanged() ||
+            widget.itemId(index) == null ||
+            !(widget.canReorderItem?.call(index) ?? true))) {
       cancelReorder();
     }
 
-    if (widget.autoScrollerVelocityScalar != oldWidget.autoScrollerVelocityScalar) {
+    if (widget.autoScrollerVelocityScalar !=
+        oldWidget.autoScrollerVelocityScalar) {
       _autoScroller?.stopAutoScroll();
       _autoScroller = EdgeDraggingAutoScroller(
         _scrollable,
@@ -288,11 +312,20 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
     }
   }
 
+  bool _dragOrderChanged() {
+    final order = _dragOrder;
+    if (order == null) return false;
+    if (widget.itemId(order.length) != null) return true;
+    for (var i = 0; i < order.length; i++) {
+      if (widget.itemId(i) != order[i]) return true;
+    }
+    return false;
+  }
+
   @protected
   @override
   void dispose() {
     _dragReset();
-    _recognizer?.dispose();
     super.dispose();
   }
 
@@ -313,29 +346,34 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
     required MultiDragGestureRecognizer recognizer,
   }) {
     assert(0 <= index && index < widget.itemCount);
-    setState(() {
-      if (_dragInfo != null) {
-        cancelReorder();
-      } else if (_recognizer != null && _recognizerPointer != event.pointer) {
-        _recognizer!.dispose();
-        _recognizer = null;
-        _recognizerPointer = null;
+    if (_dragInfo != null) {
+      recognizer.dispose();
+      return;
+    }
+    _dragReset();
+    final item = _items[index];
+    final id = widget.itemId(index);
+    if (item == null ||
+        id == null ||
+        !(widget.canReorderItem?.call(index) ?? true)) {
+      recognizer.dispose();
+      return;
+    }
+    _dragIndex = index;
+    _recognizer = recognizer
+      ..onStart = (position) {
+        if (!identical(_recognizer, recognizer) ||
+            !identical(_items[index], item) ||
+            widget.itemId(index) != id ||
+            !(widget.canReorderItem?.call(index) ?? true)) {
+          return null;
+        }
+        return _dragStart(item, position);
       }
-
-      if (_items.containsKey(index)) {
-        _dragIndex = index;
-        _recognizer = recognizer
-          ..onStart = _dragStart
-          ..addPointer(event);
-        _recognizerPointer = event.pointer;
-      } else {
-        // TODO(darrenaustin): Can we handle this better, maybe scroll to the item?
-        throw Exception('Attempting to start a drag on a non-visible item');
-      }
-    });
+      ..addPointer(event);
   }
 
-  /// Cancel any item drag in progress.
+  /// Cancel a pending or active item drag.
   ///
   /// This should be called before any major changes to the item list
   /// occur so that any item drags will not get confused by
@@ -344,7 +382,7 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
   /// If a drag operation is in progress, this will immediately reset
   /// the list to back to its pre-drag state.
   ///
-  /// If no drag is active, this will do nothing.
+  /// If no drag is pending or active, this will do nothing.
   void cancelReorder() {
     setState(() {
       _dragReset();
@@ -353,7 +391,13 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
 
   void _registerItem(_ReorderableItemState item) {
     if (_dragInfo != null && _items[item.index] != item) {
-      item.updateForGap(_dragInfo!.index, _dragInfo!.index, _dragInfo!.itemExtent, false, _reverse);
+      item.updateForGap(
+        _dragInfo!.index,
+        _dragInfo!.index,
+        _dragInfo!.itemExtent,
+        false,
+        _reverse,
+      );
     }
     _items[item.index] = item;
     if (item.index == _dragInfo?.index) {
@@ -369,15 +413,18 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
     }
   }
 
-  Drag? _dragStart(Offset position) {
+  Drag _dragStart(_ReorderableItemState item, Offset position) {
     assert(_dragInfo == null);
-    final _ReorderableItemState item = _items[_dragIndex!]!;
+    _dragOrder = List.generate(
+      widget.itemCount,
+      widget.itemId,
+      growable: false,
+    );
     item.dragging = true;
-    widget.onReorderStart?.call(_dragIndex!);
-    item.rebuild();
+    widget.onReorderStart?.call(item.index);
 
     _insertIndex = item.index;
-    _dragInfo = _DragInfo(
+    final drag = _dragInfo = _DragInfo(
       item: item,
       initialPosition: position,
       scrollDirection: _scrollDirection,
@@ -388,37 +435,51 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
       proxyDecorator: widget.proxyDecorator,
       tickerProvider: this,
     );
-    _dragInfo!.startDrag();
+    drag.startDrag();
 
     final OverlayState overlay = Overlay.of(context, debugRequiredFor: widget);
     assert(_overlayEntry == null);
-    _overlayEntry = OverlayEntry(builder: _dragInfo!.createProxy);
+    _overlayEntry = OverlayEntry(
+      builder: (context) => identical(_dragInfo, drag)
+          ? drag.createProxy(context)
+          : const SizedBox.shrink(),
+    );
     overlay.insert(_overlayEntry!);
 
     for (final _ReorderableItemState childItem in _items.values) {
       if (childItem == item || !childItem.mounted) {
         continue;
       }
-      childItem.updateForGap(_insertIndex!, _insertIndex!, _dragInfo!.itemExtent, false, _reverse);
+      childItem.updateForGap(
+        _insertIndex!,
+        _insertIndex!,
+        _dragInfo!.itemExtent,
+        false,
+        _reverse,
+      );
     }
-    return _dragInfo;
+    return drag;
   }
 
   void _dragUpdate(_DragInfo item, Offset position, Offset delta) {
-    setState(() {
-      _overlayEntry?.markNeedsBuild();
-      _dragUpdateItems();
-      _autoScroller?.startAutoScrollIfNecessary(_dragTargetRect);
-    });
+    if (!identical(_dragInfo, item)) return;
+    _overlayEntry?.markNeedsBuild();
+    _dragUpdateItems();
+    _updateAutoScroll(item);
   }
 
   void _dragCancel(_DragInfo item) {
-    setState(() {
-      _dragReset();
-    });
+    if (identical(_dragInfo, item)) cancelReorder();
   }
 
   void _dragEnd(_DragInfo item) {
+    if (!identical(_dragInfo, item)) return;
+    _autoScroller?.stopAutoScroll();
+    if (_disableAnimations) {
+      widget.onReorderEnd?.call(_insertIndex!);
+      _dropCompleted();
+      return;
+    }
     setState(() {
       if (_insertIndex! - item.index == 1) {
         // When returning to original position from below, _insertIndex equals
@@ -429,10 +490,11 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
         // No movement - animate to current position
         _finalDropPosition = _itemOffsetAt(_insertIndex!);
       } else if (_reverse) {
-        if (_insertIndex! >= _items.length) {
-          // Drop at the starting position of the last element and offset its own extent
+        // _items contains only laid-out children, not all logical indices.
+        if (_insertIndex! == widget.itemCount) {
           _finalDropPosition =
-              _itemOffsetAt(_items.length - 1) - _extentOffset(item.itemExtent, _scrollDirection);
+              _itemOffsetAt(widget.itemCount - 1) -
+              _extentOffset(item.itemExtent, _scrollDirection);
         } else {
           // Drop at the end of the current element occupying the insert position
           _finalDropPosition =
@@ -442,23 +504,32 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
       } else {
         if (_insertIndex! == 0) {
           // Drop at the starting position of the first element and offset its own extent
-          _finalDropPosition = _itemOffsetAt(0) - _extentOffset(item.itemExtent, _scrollDirection);
+          _finalDropPosition =
+              _itemOffsetAt(0) -
+              _extentOffset(item.itemExtent, _scrollDirection);
         } else {
           // Drop at the end of the previous element occupying the insert position
           final int atIndex = _insertIndex! - 1;
           _finalDropPosition =
-              _itemOffsetAt(atIndex) + _extentOffset(_itemExtentAt(atIndex), _scrollDirection);
+              _itemOffsetAt(atIndex) +
+              _extentOffset(_itemExtentAt(atIndex), _scrollDirection);
         }
       }
     });
     widget.onReorderEnd?.call(_insertIndex!);
+    item._proxyAnimation!.reverse();
   }
 
   void _dropCompleted() {
     final int oldIndex = _dragIndex!;
     final int newIndex = _insertIndex!;
 
-    _handleReorderItem(oldIndex, newIndex);
+    // A consumer can mutate its list before the next widget update, including
+    // when reduced motion commits directly in the pointer-up handler.
+    if (!_dragOrderChanged() &&
+        (widget.canReorderItem?.call(oldIndex) ?? true)) {
+      _handleReorderItem(oldIndex, newIndex);
+    }
 
     setState(() {
       _dragReset();
@@ -466,24 +537,26 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
   }
 
   void _dragReset() {
-    if (_dragInfo != null) {
-      if (_dragIndex != null && _items.containsKey(_dragIndex)) {
-        final _ReorderableItemState dragItem = _items[_dragIndex!]!;
-        dragItem._dragging = false;
-        dragItem.rebuild();
-        _dragIndex = null;
-      }
-      _dragInfo?.dispose();
-      _dragInfo = null;
+    final item = _items[_dragIndex];
+    final drag = _dragInfo;
+    _dragIndex = null;
+    _dragInfo = null;
+    _dragOrder = null;
+    _insertIndex = null;
+    _finalDropPosition = null;
+    if (drag != null) {
+      item?.dragging = false;
       _autoScroller?.stopAutoScroll();
       _resetItemGap();
-      _recognizer?.dispose();
-      _recognizer = null;
       _overlayEntry?.remove();
       _overlayEntry?.dispose();
       _overlayEntry = null;
-      _finalDropPosition = null;
+      drag.dispose();
     }
+    final recognizer = _recognizer;
+    _recognizer = null;
+    recognizer?.dispose();
+    if (drag != null) widget.onDragReset?.call();
   }
 
   void _resetItemGap() {
@@ -509,12 +582,12 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
   }
 
   void _handleScrollableAutoScrolled() {
-    if (_dragInfo == null) {
+    final item = _dragInfo;
+    if (item == null || _finalDropPosition != null) {
       return;
     }
     _dragUpdateItems();
-    // Continue scrolling if the drag is still in progress.
-    _autoScroller?.startAutoScrollIfNecessary(_dragTargetRect);
+    _updateAutoScroll(item);
   }
 
   void _dragUpdateItems() {
@@ -534,7 +607,9 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
       }
 
       final Rect geometry = item.targetGeometry();
-      final double itemStart = _scrollDirection == Axis.vertical ? geometry.top : geometry.left;
+      final double itemStart = _scrollDirection == Axis.vertical
+          ? geometry.top
+          : geometry.left;
       final double itemExtent = _scrollDirection == Axis.vertical
           ? geometry.height
           : geometry.width;
@@ -548,7 +623,8 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
           // the new index.
           newIndex = item.index;
           break;
-        } else if (itemMiddle >= proxyItemStart && proxyItemStart >= itemStart) {
+        } else if (itemMiddle >= proxyItemStart &&
+            proxyItemStart >= itemStart) {
           // The end of the proxy is in the ending half of the item, so
           // we should swap the item with the gap and we are done looking for
           // the new index.
@@ -566,7 +642,8 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
           if (itemMiddle <= proxyItemEnd && proxyItemEnd <= itemEnd) {
             newIndex = _dragIndex!;
           }
-        } else if (itemStart <= proxyItemStart && proxyItemStart <= itemMiddle) {
+        } else if (itemStart <= proxyItemStart &&
+            proxyItemStart <= itemMiddle) {
           // The start of the proxy is in the beginning half of the item, so
           // we should swap the item with the gap and we are done looking for
           // the new index.
@@ -592,18 +669,48 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
         if (item.index == _dragIndex! || !item.mounted) {
           continue;
         }
-        item.updateForGap(_dragIndex!, newIndex, gapExtent, true, _reverse);
+        item.updateForGap(
+          _dragIndex!,
+          newIndex,
+          gapExtent,
+          !_disableAnimations,
+          _reverse,
+        );
       }
     }
   }
 
-  Rect get _dragTargetRect {
-    final Offset origin = _dragInfo!.dragPosition - _dragInfo!.dragOffset;
-    return Rect.fromLTWH(
-      origin.dx,
-      origin.dy,
-      _dragInfo!.itemSize.width,
-      _dragInfo!.itemSize.height,
+  void _updateAutoScroll(_DragInfo item) {
+    // Lynx Sortable compares the finger with the physical viewport edge, and
+    // measures drag direction in content space (including scroll since pickup).
+    const edgeBand = 24.0;
+    const scrollStep = 12.0;
+    final box = _scrollable.context.findRenderObject()! as RenderBox;
+    final viewport = MatrixUtils.transformRect(
+      box.getTransformTo(null),
+      Offset.zero & box.size,
+    );
+    final pointer = item._rawDragPosition;
+    final axis = _scrollDirection;
+    final displacement = _offsetExtent(
+      pointer + _scrollable.deltaToScrollOrigin - item._startAtScrollOrigin,
+      axis,
+    );
+    final coordinate = _offsetExtent(pointer, axis);
+    final start = _offsetExtent(viewport.topLeft, axis);
+    final end = _offsetExtent(viewport.bottomRight, axis);
+    final double target;
+    if (displacement < 0 && coordinate < start + edgeBand) {
+      target = start - scrollStep;
+    } else if (displacement > 0 && coordinate > end - edgeBand) {
+      target = end + scrollStep;
+    } else {
+      _autoScroller?.stopAutoScroll();
+      return;
+    }
+    // The SDK scroller expects an out-of-bounds target; use a point, not the tile.
+    _autoScroller?.startAutoScrollIfNecessary(
+      (pointer + _extentOffset(target - coordinate, axis)) & Size.zero,
     );
   }
 
@@ -622,37 +729,41 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
         Axis.vertical => SizedBox(height: _dragInfo!.itemExtent),
       };
     }
-    final Widget child = widget.itemBuilder(context, index);
+    final child = widget.itemBuilder(context, index, _moveActions(index));
     assert(child.key != null, 'All list items must have a key');
-    final OverlayState overlay = Overlay.of(context, debugRequiredFor: widget);
     return _ReorderableItem(
       key: _ReorderableItemGlobalKey(child.key!, index, this),
       index: index,
-      capturedThemes: InheritedTheme.capture(from: context, to: overlay.context),
-      child: _wrapWithSemantics(child, index),
+      child: child,
     );
   }
 
-  Widget _wrapWithSemantics(Widget child, int index) {
+  Map<CustomSemanticsAction, VoidCallback> _moveActions(int index) {
     // First, determine which semantics actions apply.
     final semanticsActions = <CustomSemanticsAction, VoidCallback>{};
     if (!(widget.canReorderItem?.call(index) ?? true)) {
-      return Semantics(container: true, child: child);
+      return semanticsActions;
     }
 
     // Create the appropriate semantics actions.
-    void moveToStart() => _handleReorderItem(index, 0);
-    void moveToEnd() => _handleReorderItem(index, widget.itemCount);
-    void moveBefore() => _handleReorderItem(index, index - 1);
+    void moveTo(int destination) {
+      if (_dragInfo == null) _handleReorderItem(index, destination);
+    }
+
+    void moveToStart() => moveTo(0);
+    void moveToEnd() => moveTo(widget.itemCount);
+    void moveBefore() => moveTo(index - 1);
     // To move after, go to index+2 because it is moved to the space
     // before index+2, which is after the space at index+1.
-    void moveAfter() => _handleReorderItem(index, index + 2);
+    void moveAfter() => moveTo(index + 2);
 
     final WidgetsLocalizations localizations = WidgetsLocalizations.of(context);
     final isHorizontal = _scrollDirection == Axis.horizontal;
     // If the item can move to before its current position in the list.
     if (index > 0) {
-      semanticsActions[CustomSemanticsAction(label: localizations.reorderItemToStart)] =
+      semanticsActions[CustomSemanticsAction(
+            label: localizations.reorderItemToStart,
+          )] =
           moveToStart;
       String reorderItemBefore = localizations.reorderItemUp;
       if (isHorizontal) {
@@ -660,7 +771,8 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
             ? localizations.reorderItemLeft
             : localizations.reorderItemRight;
       }
-      semanticsActions[CustomSemanticsAction(label: reorderItemBefore)] = moveBefore;
+      semanticsActions[CustomSemanticsAction(label: reorderItemBefore)] =
+          moveBefore;
     }
 
     // If the item can move to after its current position in the list.
@@ -671,17 +783,15 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
             ? localizations.reorderItemRight
             : localizations.reorderItemLeft;
       }
-      semanticsActions[CustomSemanticsAction(label: reorderItemAfter)] = moveAfter;
-      semanticsActions[CustomSemanticsAction(label: localizations.reorderItemToEnd)] = moveToEnd;
+      semanticsActions[CustomSemanticsAction(label: reorderItemAfter)] =
+          moveAfter;
+      semanticsActions[CustomSemanticsAction(
+            label: localizations.reorderItemToEnd,
+          )] =
+          moveToEnd;
     }
 
-    // Pass toWrap with a GlobalKey into the item so that when it
-    // gets dragged, the accessibility framework can preserve the selected
-    // state of the dragging item.
-    //
-    // Also apply the relevant custom accessibility actions for moving the item
-    // up, down, to the start, and to the end of the list.
-    return Semantics(container: true, customSemanticsActions: semanticsActions, child: child);
+    return semanticsActions;
   }
 
   @protected
@@ -694,7 +804,10 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
       findChildIndexCallback: widget.findChildIndexCallback,
     );
     if (widget.itemExtent != null) {
-      return SliverFixedExtentList(delegate: childrenDelegate, itemExtent: widget.itemExtent!);
+      return SliverFixedExtentList(
+        delegate: childrenDelegate,
+        itemExtent: widget.itemExtent!,
+      );
     } else if (widget.itemExtentBuilder != null) {
       return SliverVariedExtentList(
         delegate: childrenDelegate,
@@ -715,12 +828,10 @@ class _ReorderableItem extends StatefulWidget {
     required Key super.key,
     required this.index,
     required this.child,
-    required this.capturedThemes,
   });
 
   final int index;
-  final Widget child;
-  final CapturedThemes capturedThemes;
+  final KeyedSubtree child;
 
   @override
   _ReorderableItemState createState() => _ReorderableItemState();
@@ -738,7 +849,7 @@ class _ReorderableItemState extends State<_ReorderableItem> {
 
   bool get dragging => _dragging;
   set dragging(bool dragging) {
-    if (mounted) {
+    if (mounted && _dragging != dragging) {
       setState(() {
         _dragging = dragging;
       });
@@ -773,7 +884,10 @@ class _ReorderableItemState extends State<_ReorderableItem> {
   @override
   Widget build(BuildContext context) {
     if (_dragging) {
-      final Size size = _extentSize(_listState._dragInfo!.itemExtent, _listState._scrollDirection);
+      final Size size = _extentSize(
+        _listState._dragInfo!.itemExtent,
+        _listState._scrollDirection,
+      );
       return SizedBox.fromSize(size: size);
     }
     _listState._registerItem(this);
@@ -788,13 +902,21 @@ class _ReorderableItemState extends State<_ReorderableItem> {
 
   Offset get offset {
     if (_offsetAnimation != null) {
-      final double animValue = Curves.easeInOut.transform(_offsetAnimation!.value);
+      final double animValue = Curves.easeInOut.transform(
+        _offsetAnimation!.value,
+      );
       return Offset.lerp(_startOffset, _targetOffset, animValue)!;
     }
     return _targetOffset;
   }
 
-  void updateForGap(int dragIndex, int gapIndex, double gapExtent, bool animate, bool reverse) {
+  void updateForGap(
+    int dragIndex,
+    int gapIndex,
+    double gapExtent,
+    bool animate,
+    bool reverse,
+  ) {
     // An offset needs to be added to create a gap when we are between the
     // moving element (dragIndex) and the current gap position (gapIndex).
     // For how to update the gap position, refer to [_dragUpdateItems].
@@ -818,7 +940,10 @@ class _ReorderableItemState extends State<_ReorderableItem> {
       if (animate) {
         if (_offsetAnimation == null) {
           _offsetAnimation =
-              AnimationController(vsync: _listState, duration: const Duration(milliseconds: 250))
+              AnimationController(
+                  vsync: _listState,
+                  duration: const Duration(milliseconds: 250),
+                )
                 ..addListener(rebuild)
                 ..addStatusListener((AnimationStatus status) {
                   if (status.isCompleted) {
@@ -830,7 +955,9 @@ class _ReorderableItemState extends State<_ReorderableItem> {
                 ..forward();
         } else {
           // Animation interrupted - calculate current position from previous animation
-          final double currentAnimValue = Curves.easeInOut.transform(_offsetAnimation!.value);
+          final double currentAnimValue = Curves.easeInOut.transform(
+            _offsetAnimation!.value,
+          );
           final Offset currentPosition = Offset.lerp(
             _startOffset,
             previousTarget,
@@ -862,7 +989,8 @@ class _ReorderableItemState extends State<_ReorderableItem> {
 
   Rect targetGeometry() {
     final itemRenderBox = context.findRenderObject()! as RenderBox;
-    final Offset itemPosition = itemRenderBox.localToGlobal(Offset.zero) + _targetOffset;
+    final Offset itemPosition =
+        itemRenderBox.localToGlobal(Offset.zero) + _targetOffset;
     return itemPosition & itemRenderBox.size;
   }
 
@@ -897,6 +1025,7 @@ class SeedReorderableDragStartListener extends StatelessWidget {
     super.key,
     required this.child,
     required this.index,
+    this.axis,
     this.enabled = true,
   });
 
@@ -906,6 +1035,9 @@ class SeedReorderableDragStartListener extends StatelessWidget {
 
   /// The index of the associated item that will be dragged in the list.
   final int index;
+
+  /// Restricts recognition to movement along this axis when specified.
+  final Axis? axis;
 
   /// Whether the [child] item can be dragged and moved in the list.
   ///
@@ -918,7 +1050,9 @@ class SeedReorderableDragStartListener extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Listener(
-      onPointerDown: enabled ? (PointerDownEvent event) => _startDragging(context, event) : null,
+      onPointerDown: enabled
+          ? (PointerDownEvent event) => _startDragging(context, event)
+          : null,
       child: child,
     );
   }
@@ -926,16 +1060,22 @@ class SeedReorderableDragStartListener extends StatelessWidget {
   /// Provides the gesture recognizer used to indicate the start of a reordering
   /// drag operation.
   ///
-  /// By default this returns an [ImmediateMultiDragGestureRecognizer] but
-  /// subclasses can use this to customize the drag start gesture.
+  /// Uses an immediate multi-drag recognizer, restricted to [axis] when set.
+  /// Subclasses can override this method to customize the drag start gesture.
   @protected
   MultiDragGestureRecognizer createRecognizer() {
-    return ImmediateMultiDragGestureRecognizer(debugOwner: this);
+    return switch (axis) {
+      Axis.horizontal => HorizontalMultiDragGestureRecognizer(debugOwner: this),
+      Axis.vertical => VerticalMultiDragGestureRecognizer(debugOwner: this),
+      null => ImmediateMultiDragGestureRecognizer(debugOwner: this),
+    };
   }
 
   void _startDragging(BuildContext context, PointerDownEvent event) {
-    final DeviceGestureSettings? gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
-    final SeedSliverReorderableListState? list = SeedSliverReorderableList.maybeOf(context);
+    final DeviceGestureSettings? gestureSettings =
+        MediaQuery.maybeGestureSettingsOf(context);
+    final SeedSliverReorderableListState? list =
+        SeedSliverReorderableList.maybeOf(context);
     list?.startItemDragReorder(
       index: index,
       event: event,
@@ -958,7 +1098,8 @@ class SeedReorderableDragStartListener extends StatelessWidget {
 ///    its items.
 ///  * [ReorderableListView], a Material Design list that allows the user to
 ///    reorder its items.
-class SeedReorderableDelayedDragStartListener extends SeedReorderableDragStartListener {
+class SeedReorderableDelayedDragStartListener
+    extends SeedReorderableDragStartListener {
   /// Creates a listener for an drag following a long press event over the
   /// given child widget.
   ///
@@ -977,7 +1118,11 @@ class SeedReorderableDelayedDragStartListener extends SeedReorderableDragStartLi
   }
 }
 
-typedef _DragItemUpdate = void Function(_DragInfo item, Offset position, Offset delta);
+typedef _DragItemUpdate = void Function(
+  _DragInfo item,
+  Offset position,
+  Offset delta,
+);
 typedef _DragItemCallback = void Function(_DragInfo item);
 
 class _DragInfo extends Drag {
@@ -996,8 +1141,11 @@ class _DragInfo extends Drag {
     final itemRenderBox = item.context.findRenderObject()! as RenderBox;
     listState = item._listState;
     index = item.index;
-    child = item.widget.child;
-    capturedThemes = item.widget.capturedThemes;
+    child = item.widget.child.child;
+    capturedThemes = InheritedTheme.capture(
+      from: item.context,
+      to: Overlay.of(item.context).context,
+    );
     dragOffset = itemRenderBox.globalToLocal(initialPosition);
     itemSize = item.context.size!;
     _rawDragPosition = initialPosition;
@@ -1009,7 +1157,8 @@ class _DragInfo extends Drag {
     dragPosition = _adjustedDragOffset(initialPosition);
     itemExtent = _sizeExtent(itemSize, scrollDirection);
     itemLayoutConstraints = itemRenderBox.constraints;
-    scrollable = Scrollable.of(item.context);
+    _startAtScrollOrigin =
+        initialPosition + listState._scrollable.deltaToScrollOrigin;
   }
 
   final Axis scrollDirection;
@@ -1030,7 +1179,7 @@ class _DragInfo extends Drag {
   late BoxConstraints itemLayoutConstraints;
   late double itemExtent;
   late CapturedThemes capturedThemes;
-  ScrollableState? scrollable;
+  late Offset _startAtScrollOrigin;
   AnimationController? _proxyAnimation;
   late Offset _rawDragPosition;
 
@@ -1041,7 +1190,10 @@ class _DragInfo extends Drag {
 
   void startDrag() {
     _proxyAnimation =
-        AnimationController(vsync: tickerProvider, duration: const Duration(milliseconds: 250))
+        AnimationController(
+            vsync: tickerProvider,
+            duration: const Duration(milliseconds: 250),
+          )
           ..addStatusListener((AnimationStatus status) {
             if (status.isDismissed) {
               _dropCompleted();
@@ -1060,7 +1212,6 @@ class _DragInfo extends Drag {
 
   @override
   void end(DragEndDetails details) {
-    _proxyAnimation!.reverse();
     onEnd?.call(this);
   }
 
@@ -1105,7 +1256,10 @@ class _DragInfo extends Drag {
 }
 
 Offset _overlayOrigin(BuildContext context) {
-  final OverlayState overlay = Overlay.of(context, debugRequiredFor: context.widget);
+  final OverlayState overlay = Overlay.of(
+    context,
+    debugRequiredFor: context.widget,
+  );
   final overlayBox = overlay.context.findRenderObject()! as RenderBox;
   return overlayBox.localToGlobal(Offset.zero);
 }
@@ -1133,7 +1287,8 @@ class _DragItemProxy extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Widget proxyChild = proxyDecorator?.call(child, index, animation.view) ?? child;
+    final Widget proxyChild =
+        proxyDecorator?.call(child, index, animation.view) ?? child;
     final Offset overlayOrigin = _overlayOrigin(context);
 
     return MediaQuery(
@@ -1219,7 +1374,8 @@ Offset _restrictAxis(Offset offset, Axis scrollDirection) {
 // of the objects used to generate widgets.
 @optionalTypeArgs
 class _ReorderableItemGlobalKey extends GlobalObjectKey {
-  const _ReorderableItemGlobalKey(this.subKey, this.index, this.state) : super(subKey);
+  const _ReorderableItemGlobalKey(this.subKey, this.index, this.state)
+    : super(subKey);
 
   final Key subKey;
   final int index;

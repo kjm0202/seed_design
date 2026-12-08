@@ -5,7 +5,9 @@ import 'dart:ui' as ui show ImageFilter;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+
 import '../layout/seed_middle_truncate.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../foundations/colors/seed_color_scheme.dart';
@@ -19,6 +21,7 @@ import '../../theme/seed_theme.dart';
 import '../feedback/seed_progress_circle.dart';
 import '../button/seed_button.dart';
 import '../layout/seed_safe_area_x.dart';
+import 'attachment_display_scope.dart';
 import 'seed_reorderable_sliver.dart';
 
 /// Status of an individual attachment item.
@@ -87,6 +90,8 @@ class SeedAttachmentItem {
     this.removeEnabled = true,
     this.duration,
     this.durationLabel,
+    this.durationBadge,
+    this.durationSemanticsLabel,
   });
 
   /// Stable identifier used by controller updates and list keys.
@@ -122,19 +127,29 @@ class SeedAttachmentItem {
 
   /// Video duration shown in a badge at the top-left of an image item, like
   /// the React `AttachmentInputItemDurationBadge` / `AttachmentDisplayItem
-  /// DurationBadge` snippets' `seconds` (React 3.5.0). Null shows no badge.
+  /// DurationBadge` snippets' `seconds` (React 3.5.0).
   ///
   /// The badge reads `m:ss` below an hour and `h:mm:ss` from an hour on,
   /// such as `2:05` and `1:02:05`. Fractions of a second are dropped, hours
   /// keep counting past a day, and a negative duration shows `0:00`. Screen
-  /// readers hear a phrase such as "재생시간 1시간 2분 5초". File items do not
-  /// show the badge, as in the official `type=image`-only recipe.
+  /// readers hear a localized phrase such as "재생시간 1시간 2분 5초". Apps can
+  /// supply a complete phrase with [SeedLocalizations.attachmentDurationFormatter].
+  /// Only image items show the badge, as in the official recipe.
   final Duration? duration;
 
   /// Replaces the badge's visible text, like passing children to the official
   /// `ItemDurationBadge`. When [duration] is also set, screen readers still
   /// hear its spoken phrase; otherwise they hear this text.
   final String? durationLabel;
+
+  /// Custom content for the duration badge on image items. Takes precedence
+  /// over [durationLabel] and the text formatted from [duration].
+  final Widget? durationBadge;
+
+  /// Accessible name for the visible duration badge. When omitted, a supplied
+  /// [duration] or [durationLabel] names the badge. Custom content on its own
+  /// supplies its own semantics.
+  final String? durationSemanticsLabel;
 
   /// Returns [imageProvider], a [NetworkImage] for [thumbnailUrl], or null.
   ImageProvider? get effectiveImageProvider =>
@@ -144,7 +159,7 @@ class SeedAttachmentItem {
   /// Copies display values and status while preserving the original ID/type.
   /// Null arguments keep existing values; [clearProgress] explicitly clears
   /// [progress] instead of retaining its previous value, and [clearDuration]
-  /// clears [duration] and [durationLabel] to remove the duration badge.
+  /// clears the duration, visible content and accessible name of the badge.
   SeedAttachmentItem copyWith({
     String? name,
     String? sizeText,
@@ -177,12 +192,14 @@ class SeedAttachmentItem {
     isRepresentative: isRepresentative ?? this.isRepresentative,
     duration: clearDuration ? null : duration ?? this.duration,
     durationLabel: clearDuration ? null : durationLabel ?? this.durationLabel,
+    durationBadge: clearDuration ? null : durationBadge,
+    durationSemanticsLabel: clearDuration ? null : durationSemanticsLabel,
   );
 }
 
 /// A 120px dropzone component for file/attachment upload adhering to SEED Design.
 class SeedAttachmentDropzone extends StatelessWidget {
-  /// Select-files button callback; the dropzone surface itself is not clickable.
+  /// Select-files button callback. A null callback disables the button.
   final VoidCallback? onTap;
   final String? _label;
 
@@ -260,7 +277,11 @@ class SeedAttachmentDropzone extends StatelessWidget {
               const SizedBox(height: SeedDimension.x2),
               Text(
                 _label ?? SeedLocalizations.label(context, SeedLabel.dropFiles),
-                style: typography.t4Medium.copyWith(color: labelColor),
+                style: typography.t4Medium.copyWith(
+                  color: labelColor,
+                  // The dropzone uses the t4 font size for its line height.
+                  height: 1,
+                ),
                 textAlign: TextAlign.center,
               ),
             ],
@@ -315,8 +336,9 @@ class SeedAttachmentInput extends StatelessWidget {
   /// mutating its item list. [onReorder] enables item dragging with Flutter index
   /// semantics. [itemSize] defaults to 80 logical pixels. [triggerIcon] overrides
   /// the default camera glyph; [showTrigger] hides the add tile for dropzones.
-  /// [representativeLabel] defaults to '대표'. [scrollPadding] is Flutter-only
-  /// internal scrollport padding and defaults to [EdgeInsets.zero].
+  /// Omit [representativeLabel] to render the localized badge text.
+  /// [scrollPadding] is Flutter-only internal scrollport padding and defaults
+  /// to [EdgeInsets.zero].
   /// [extendSafeAreaX] bleeds the list under the horizontal safe-area insets.
   const SeedAttachmentInput({
     super.key,
@@ -345,6 +367,7 @@ class SeedAttachmentInput extends StatelessWidget {
   final int maxCount;
 
   /// Callback when user taps the trigger box to add a new attachment.
+  /// A null callback disables the trigger.
   final VoidCallback? onAdd;
 
   /// Callback when user removes an attachment.
@@ -356,10 +379,12 @@ class SeedAttachmentInput extends StatelessWidget {
   /// Size (width and height) of thumbnail squares.
   final double itemSize;
 
-  /// Label for representative thumbnail (e.g. '대표').
   final String? _representativeLabel;
 
-  /// Representative image badge text (default '대표').
+  /// Explicit representative badge text, or the legacy getter value `대표`.
+  ///
+  /// When omitted, the rendered badge uses [SeedLabel.representative] from
+  /// [SeedLocalizations], which defaults to `Cover` in English and `대표` in Korean.
   String get representativeLabel => _representativeLabel ?? '대표';
 
   /// Flutter composition option for React's separate image/general TriggerIcon.
@@ -378,6 +403,8 @@ class SeedAttachmentInput extends StatelessWidget {
 
   /// Inset applied *inside* the attachment scrollport (both reorderable and
   /// ordinary). The default remains zero for existing consumers.
+  /// The reorderable path uses [SliverPadding] in a [CustomScrollView].
+  /// The ordinary path uses [SingleChildScrollView.padding].
   ///
   /// React's --seed-attachment-input-extend-x enlarges the viewport while
   /// the scrollable container retains padding-inline. Use this when a parent
@@ -420,16 +447,13 @@ class SeedAttachmentInput extends StatelessWidget {
     );
   }
 
-  Widget _buildList(BuildContext context, SeedSafeAreaX insets) {
-    // React adds the safe-area insets to the container's padding-inline.
-    final listPadding = extendSafeAreaX
-        ? scrollPadding + insets.padding
-        : scrollPadding;
-    Widget revealing(Widget child) =>
-        SeedSafeAreaXFocusReveal(insets: insets, child: child);
-    final colors = context.seedColor;
-    final typography = context.seedTypography;
-    final canAdd = enabled && !readOnly && items.length < maxCount;
+  ({Widget widget, double width, double height}) _buildTrigger(
+    BuildContext context,
+    SeedColorScheme colors,
+    SeedTypography typography,
+  ) {
+    final canAdd =
+        onAdd != null && enabled && !readOnly && items.length < maxCount;
     final countPainter = TextPainter(
       text: TextSpan(
         text: '${items.length}/$maxCount',
@@ -458,12 +482,7 @@ class SeedAttachmentInput extends StatelessWidget {
                 ? colors.bg.transparentPressed
                 : colors.bg.transparent,
             borderRadius: SeedBorderRadius.r3,
-            border: Border.all(
-              color: canAdd
-                  ? colors.stroke.neutralWeak
-                  : colors.stroke.neutralMuted,
-              width: 1.0,
-            ),
+            border: Border.all(color: colors.stroke.neutralWeak, width: 1.0),
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -502,6 +521,28 @@ class SeedAttachmentInput extends StatelessWidget {
         );
       },
     );
+    return (widget: trigger, width: triggerWidth, height: triggerHeight);
+  }
+
+  Widget _buildList(BuildContext context, SeedSafeAreaX insets) {
+    if (!showTrigger && items.isEmpty) return const SizedBox.shrink();
+    // React adds the safe-area insets to the container's padding-inline.
+    final listPadding = extendSafeAreaX
+        ? scrollPadding + insets.padding
+        : scrollPadding;
+    Widget revealing(Widget child) =>
+        SeedSafeAreaXFocusReveal(insets: insets, child: child);
+    final colors = context.seedColor;
+    final typography = context.seedTypography;
+    final trigger = showTrigger
+        ? _buildTrigger(context, colors, typography)
+        : null;
+    // An all-immovable list should not advertise reorder actions.
+    final hasMovableItems =
+        items.isEmpty || items.any((item) => item.enabled && !item.readOnly);
+    final reorderable =
+        onReorder != null && enabled && !readOnly && hasMovableItems;
+    final display = AttachmentDisplayScope.maybeOf(context);
     // The drag proxy marks its subtree with [_AttachmentDragProxyScope], so the
     // copy built into the overlay renders the official `dragging` state
     // (React's [data-dragging]) instead of a drop shadow.
@@ -513,41 +554,52 @@ class SeedAttachmentInput extends StatelessWidget {
       builder: (context) {
         final dragging =
             item.isDragging || _AttachmentDragProxyScope.draggingOf(context);
-        final dimmed =
-            readOnly ||
-            item.readOnly ||
-            !item.enabled ||
-            (dragging && item.type == SeedAttachmentType.image);
+        final muted = readOnly || item.readOnly || dragging;
+        final image = item.type == SeedAttachmentType.image;
+        final remove = _removeAction(item, dragging: dragging);
         return Opacity(
-          opacity: dimmed ? 0.5 : 1,
-          child: item.type == SeedAttachmentType.file
-              ? _buildFileItem(
-                  context,
-                  item,
-                  colors,
-                  typography,
-                  dragging: dragging,
-                )
-              : _buildImageItem(
-                  context,
-                  item,
-                  colors,
-                  typography,
-                  dragging: dragging,
+          opacity: !item.enabled || (image && muted) ? 0.5 : 1,
+          child: Stack(
+            fit: StackFit.passthrough,
+            clipBehavior: Clip.none,
+            children: [
+              // Mask the entire surface, including its border and status layer,
+              // but leave the overhanging remove button outside that clip.
+              ClipPath(
+                clipper: remove != null ? const _RemoveButtonNotch() : null,
+                clipBehavior: remove != null ? Clip.antiAlias : Clip.none,
+                child: image
+                    ? _buildImageItem(
+                        context,
+                        item,
+                        colors,
+                        typography,
+                        display: display,
+                        reorderable: reorderable,
+                      )
+                    : _buildFileItem(
+                        context,
+                        item,
+                        colors,
+                        typography,
+                        muted: muted,
+                      ),
+              ),
+              if (remove != null)
+                Positioned(
+                  top: -SeedDimension.x1,
+                  right: -SeedDimension.x1,
+                  child: _buildRemoveButton(context, remove, colors),
                 ),
+            ],
+          ),
         );
       },
     );
-    if (!showTrigger && items.isEmpty) return const SizedBox.shrink();
-    // Flutter attaches reorder semantics to every child of its reorderable
-    // list, even when a particular child cannot start a drag. If no child can
-    // move, use the ordinary list so it does not advertise unusable actions.
-    final hasMovableItems =
-        items.isEmpty || items.any((item) => item.enabled && !item.readOnly);
-    if (onReorder != null && enabled && !readOnly && hasMovableItems) {
+    if (reorderable) {
       return SizedBox(
         height: math.max(
-          showTrigger ? triggerHeight : 0,
+          trigger?.height ?? 0,
           items.any((item) => item.type == SeedAttachmentType.file)
               ? _fileHeight(context, typography)
               : itemSize,
@@ -556,20 +608,27 @@ class SeedAttachmentInput extends StatelessWidget {
           items: items,
           padding: listPadding,
           revealInsets: insets,
-          header: showTrigger ? trigger : null,
-          headerWidth: showTrigger ? triggerWidth : 0,
+          header: trigger?.widget,
+          headerWidth: trigger?.width ?? 0,
           itemSize: itemSize,
           canReorder: (item) =>
               enabled && !readOnly && item.enabled && !item.readOnly,
           onReorder: onReorder!,
-          itemBuilder: (context, item, index) => Padding(
-            // CSS itemGroup gap is between siblings only. With no trigger
-            // (dropzone), the first preview starts at the scrollPadding.
-            padding: EdgeInsetsDirectional.only(
-              start: showTrigger || index > 0 ? 8 : 0,
-            ),
-            child: preview(item),
-          ),
+          itemActions: (context, item) {
+            final remove = _removeAction(
+              item,
+              dragging: _AttachmentDragProxyScope.draggingOf(context),
+            );
+            CustomSemanticsAction action(SeedLabel key) =>
+                CustomSemanticsAction(
+                  label: SeedLocalizations.label(context, key),
+                );
+            return {
+              action(SeedLabel.deleteFile): ?remove,
+              action(SeedLabel.retryUpload): ?_retryAction(item),
+            };
+          },
+          itemBuilder: preview,
         ),
       );
     }
@@ -581,7 +640,7 @@ class SeedAttachmentInput extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (showTrigger) revealing(trigger),
+          if (trigger != null) revealing(trigger.widget),
           for (var index = 0; index < items.length; index++)
             Padding(
               padding: EdgeInsetsDirectional.only(
@@ -599,11 +658,9 @@ class SeedAttachmentInput extends StatelessWidget {
     SeedAttachmentItem item,
     SeedColorScheme colors,
     SeedTypography typography, {
-    required bool dragging,
+    required bool muted,
   }) {
-    // type=file dragging uses fg.disabled for the thumbnail icon, name and
-    // size (attachment-input-item.yaml type=file.dragging).
-    final foreground = dragging ? colors.fg.disabled : null;
+    final foreground = muted ? colors.fg.disabled : null;
     return SizedBox(
       width: _attachmentFileTileWidth,
       height: _fileHeight(context, typography),
@@ -613,12 +670,8 @@ class SeedAttachmentInput extends StatelessWidget {
           borderRadius: SeedBorderRadius.r3,
           border: Border.all(color: colors.stroke.neutralWeak, width: 1),
         ),
-        child: Stack(
-          clipBehavior: Clip.none,
-          fit: StackFit.expand,
-          children: [
-            if (item.status.isLoading)
-              Center(
+        child: item.status.isLoading
+            ? Center(
                 child: Semantics(
                   label: SeedLocalizations.label(
                     context,
@@ -627,10 +680,9 @@ class SeedAttachmentInput extends StatelessWidget {
                   child: SeedProgressCircle(size: 24, value: item.progress),
                 ),
               )
-            else if (item.status == SeedAttachmentStatus.error)
-              _buildRetryAction(context, item, colors, typography)
-            else
-              Padding(
+            : _showsRetry(item)
+            ? _buildRetryAction(context, item, colors, typography)
+            : Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: SeedDimension.x4,
                   vertical: 8,
@@ -678,19 +730,21 @@ class SeedAttachmentInput extends StatelessWidget {
                   ],
                 ),
               ),
-            // The official removeButton is display:none while dragging,
-            // because the root also disables its matching mask cutout.
-            if (_showsRemove(item, dragging: dragging))
-              Positioned(
-                top: -SeedDimension.x1,
-                right: -SeedDimension.x1,
-                child: _buildRemoveButton(context, item, colors),
-              ),
-          ],
-        ),
       ),
     );
   }
+
+  bool _showsRetry(SeedAttachmentItem item) =>
+      item.status == SeedAttachmentStatus.error && onRetry != null;
+
+  VoidCallback? _retryAction(SeedAttachmentItem item) =>
+      _showsRetry(item) &&
+          enabled &&
+          !readOnly &&
+          item.enabled &&
+          !item.readOnly
+      ? () => onRetry!(item)
+      : null;
 
   Widget _buildRetryAction(
     BuildContext context,
@@ -699,19 +753,14 @@ class SeedAttachmentInput extends StatelessWidget {
     SeedTypography typography, {
     bool image = false,
   }) {
-    final canRetry =
-        enabled &&
-        !readOnly &&
-        item.enabled &&
-        !item.readOnly &&
-        onRetry != null;
+    final retry = _retryAction(item);
     final color = image ? const Color(0xFFFFFFFF) : colors.fg.neutralSubtle;
     return Tooltip(
       message: SeedLocalizations.label(context, SeedLabel.retryUpload),
       child: SeedPressable(
-        enabled: canRetry,
+        enabled: retry != null,
         semanticsLabel: SeedLocalizations.label(context, SeedLabel.retryUpload),
-        onTap: canRetry ? () => onRetry!(item) : null,
+        onTap: retry,
         focusBorderRadius: SeedBorderRadius.r3,
         builder: (context, isPressed) => ColoredBox(
           color: isPressed
@@ -740,48 +789,61 @@ class SeedAttachmentInput extends StatelessWidget {
     SeedAttachmentItem item,
     SeedColorScheme colors,
     SeedTypography typography, {
-    required bool dragging,
+    required AttachmentDisplayScope? display,
+    required bool reorderable,
   }) {
+    final uploadLabel = display == null ? item.name : null;
+    Widget fallback(IconData icon, {double? size}) {
+      final child = Center(
+        child: Icon(icon, color: colors.fg.neutralSubtle, size: size),
+      );
+      return uploadLabel == null
+          ? child
+          : Semantics(
+              container: true,
+              image: true,
+              label: uploadLabel,
+              child: child,
+            );
+    }
+
+    final imageProvider = item.effectiveImageProvider;
+    final thumbnail = Container(
+      width: itemSize,
+      height: itemSize,
+      decoration: BoxDecoration(
+        color: colors.bg.neutralWeak,
+        borderRadius: SeedBorderRadius.r3,
+        border: Border.all(color: colors.stroke.neutralSubtle, width: 1.0),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: imageProvider != null
+          ? Image(
+              image: imageProvider,
+              semanticLabel: uploadLabel,
+              excludeFromSemantics: display != null,
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) =>
+                  fallback(Icons.broken_image_outlined),
+            )
+          : fallback(Icons.insert_drive_file_outlined, size: 24),
+    );
+    final displayLabel = display?.previewSemanticLabelBuilder
+        ?.call(item)
+        ?.trim();
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        // Thumbnail square container
-        ClipPath(
-          clipper: _showsRemove(item, dragging: dragging)
-              ? const _RemoveButtonNotch()
-              : null,
-          child: Container(
-            width: itemSize,
-            height: itemSize,
-            decoration: BoxDecoration(
-              color: colors.bg.neutralWeak,
-              borderRadius: SeedBorderRadius.r3,
-              border: Border.all(
-                color: colors.stroke.neutralSubtle,
-                width: 1.0,
-              ),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: item.effectiveImageProvider != null
-                ? Image(
-                    image: item.effectiveImageProvider!,
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => Center(
-                      child: Icon(
-                        Icons.broken_image_outlined,
-                        color: colors.fg.neutralSubtle,
-                      ),
-                    ),
-                  )
-                : Center(
-                    child: Icon(
-                      Icons.insert_drive_file_outlined,
-                      color: colors.fg.neutralSubtle,
-                      size: 24,
-                    ),
-                  ),
-          ),
-        ),
+        if (displayLabel != null && displayLabel.isNotEmpty)
+          Semantics(
+            // In the reorderable list, the item node also owns the move actions.
+            container: !reorderable,
+            image: true,
+            label: displayLabel,
+            child: thumbnail,
+          )
+        else
+          thumbnail,
 
         // Representative badge at bottom. typeImage.enabled.badge blurs the
         // thumbnail behind it (backdropBlur 2px, CSS 3.5.0); CSS blur() and
@@ -824,13 +886,17 @@ class SeedAttachmentInput extends StatelessWidget {
             ),
           ),
 
-        if (item.duration != null || item.durationLabel != null)
+        if (item.duration != null ||
+            item.durationLabel != null ||
+            item.durationBadge != null)
           Positioned(
             top: SeedDimension.x1_5,
             left: SeedDimension.x1_5,
             child: _SeedAttachmentDurationBadge(
               duration: item.duration,
               label: item.durationLabel,
+              semanticsLabel: item.durationSemanticsLabel,
+              child: item.durationBadge,
             ),
           ),
 
@@ -853,7 +919,7 @@ class SeedAttachmentInput extends StatelessWidget {
           ),
 
         // Error overlay with retry
-        if (item.status == SeedAttachmentStatus.error)
+        if (_showsRetry(item))
           Positioned.fill(
             child: Container(
               decoration: BoxDecoration(
@@ -868,14 +934,6 @@ class SeedAttachmentInput extends StatelessWidget {
                 image: true,
               ),
             ),
-          ),
-
-        // Delete button in top right
-        if (_showsRemove(item, dragging: dragging))
-          Positioned(
-            top: -SeedDimension.x1,
-            right: -SeedDimension.x1,
-            child: _buildRemoveButton(context, item, colors),
           ),
       ],
     );
@@ -905,25 +963,30 @@ class SeedAttachmentInput extends StatelessWidget {
     );
   }
 
-  bool _showsRemove(SeedAttachmentItem item, {bool dragging = false}) =>
+  VoidCallback? _removeAction(
+    SeedAttachmentItem item, {
+    required bool dragging,
+  }) =>
       !readOnly &&
-      item.enabled &&
-      !item.readOnly &&
-      item.removeEnabled &&
-      !item.isDragging &&
-      !dragging &&
-      onRemove != null;
+          item.enabled &&
+          !item.readOnly &&
+          item.removeEnabled &&
+          !item.isDragging &&
+          !dragging &&
+          onRemove != null
+      ? () => onRemove!(item)
+      : null;
 
   Widget _buildRemoveButton(
     BuildContext context,
-    SeedAttachmentItem item,
+    VoidCallback remove,
     SeedColorScheme colors,
   ) {
     return _RemoveButtonHitTarget(
       child: SeedPressable(
         semanticsLabel: SeedLocalizations.label(context, SeedLabel.deleteFile),
         enableScale: true,
-        onTap: () => onRemove?.call(item),
+        onTap: remove,
         builder: (context, isPressed) {
           return Container(
             width: SeedDimension.x5,
@@ -966,6 +1029,7 @@ class _AttachmentReorderList extends StatefulWidget {
     required this.headerWidth,
     required this.itemSize,
     required this.canReorder,
+    required this.itemActions,
     required this.onReorder,
     required this.itemBuilder,
   });
@@ -979,24 +1043,27 @@ class _AttachmentReorderList extends StatefulWidget {
   final double headerWidth;
   final double itemSize;
   final bool Function(SeedAttachmentItem item) canReorder;
-  final ReorderCallback onReorder;
-  final Widget Function(
-    BuildContext context,
-    SeedAttachmentItem item,
-    int displayIndex,
+  final Map<CustomSemanticsAction, VoidCallback> Function(
+    BuildContext,
+    SeedAttachmentItem,
   )
-  itemBuilder;
+  itemActions;
+  final ReorderCallback onReorder;
+  final Widget Function(SeedAttachmentItem item) itemBuilder;
 
   @override
   State<_AttachmentReorderList> createState() => _AttachmentReorderListState();
 }
 
 class _AttachmentReorderListState extends State<_AttachmentReorderList> {
+  static final _announcementToken = RegExp(r'\{name\}|\{position\}');
+
   // Keyboard move in progress: the item's index in widget.items and the
   // position it is provisionally shown at.
   int? _from;
   int? _target;
   String? _movingId;
+  bool _pointerDrag = false;
 
   final ScrollController _controller = ScrollController();
 
@@ -1055,13 +1122,15 @@ class _AttachmentReorderListState extends State<_AttachmentReorderList> {
   @override
   void didUpdateWidget(_AttachmentReorderList oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final from = _from;
-    // The consumer changed the list under a provisional move.
-    if (from != null &&
-        (from >= widget.items.length ||
-            _target! >= widget.items.length ||
-            widget.items[from].id != _movingId ||
-            !widget.canReorder(widget.items[from]))) {
+    final from = _from, target = _target;
+    if (from == null || target == null) return;
+    // While dragging, keep the permutation valid so the sliver can detect
+    // an external change even when the new order matches the old preview.
+    if (from >= widget.items.length ||
+        target >= widget.items.length ||
+        (!_pointerDrag &&
+            (widget.items[from].id != _movingId ||
+                !widget.canReorder(widget.items[from])))) {
       _from = _target = _movingId = null;
     }
   }
@@ -1088,9 +1157,11 @@ class _AttachmentReorderListState extends State<_AttachmentReorderList> {
       (_hasHeader || display > 0 ? 8.0 : 0.0);
 
   void _announce(SeedLabel key, SeedAttachmentItem item, int index) {
-    final message = SeedLocalizations.label(context, key)
-        .replaceAll('{name}', item.name ?? '${index + 1}')
-        .replaceAll('{position}', '${index + 1}');
+    final position = '${index + 1}';
+    final message = SeedLocalizations.label(context, key).replaceAllMapped(
+      _announcementToken,
+      (match) => match[0] == '{name}' ? item.name ?? position : position,
+    );
     SemanticsService.sendAnnouncement(
       View.of(context),
       message,
@@ -1099,6 +1170,7 @@ class _AttachmentReorderListState extends State<_AttachmentReorderList> {
   }
 
   void _start(int index) {
+    if (_pointerDrag) return;
     final item = widget.items[index];
     setState(() {
       _from = _target = index;
@@ -1121,7 +1193,9 @@ class _AttachmentReorderListState extends State<_AttachmentReorderList> {
     if (from == null) return;
     setState(() => _from = _target = _movingId = null);
     _reveal(from);
-    if (announce) _announce(SeedLabel.reorderCanceled, widget.items[from], from);
+    if (announce) {
+      _announce(SeedLabel.reorderCanceled, widget.items[from], from);
+    }
   }
 
   void _commit() {
@@ -1133,6 +1207,41 @@ class _AttachmentReorderListState extends State<_AttachmentReorderList> {
     _announce(SeedLabel.reorderDropped, widget.items[from], target);
     if (target != from) {
       widget.onReorder(from, target > from ? target + 1 : target);
+    }
+  }
+
+  void _startPointerDrag(int _) {
+    // The sliver has already picked up the tile at its displayed index.
+    // Keep that layout until it removes the proxy and resets the gaps.
+    _pointerDrag = true;
+    if (_from != null) setState(() {});
+  }
+
+  void _resetPointerDrag() {
+    // The sliver rebuilds its children after resetting the drag.
+    _pointerDrag = false;
+    _from = _target = _movingId = null;
+  }
+
+  void _reorderDisplayedItem(int display, int destination) {
+    final from = _actual(display);
+    var to = destination;
+    final previewFrom = _from, previewTo = _target;
+    if (previewFrom != null && previewTo != null && from != previewFrom) {
+      // Translate the destination among the unaffected items, then put the
+      // keyboard-previewed item back in its original position. A shared gap
+      // uses the side of the previewed item where the pointer dropped.
+      final previewPosition = previewTo - (display < previewTo ? 1 : 0);
+      final originalPosition = previewFrom - (from < previewFrom ? 1 : 0);
+      final afterPreview = previewPosition < destination;
+      if (afterPreview) to--;
+      if (originalPosition < to || (originalPosition == to && afterPreview)) {
+        to++;
+      }
+    }
+    if (!_pointerDrag) _cancel(announce: false);
+    if (from != to && widget.canReorder(widget.items[from])) {
+      widget.onReorder(from, to > from ? to + 1 : to);
     }
   }
 
@@ -1157,43 +1266,67 @@ class _AttachmentReorderListState extends State<_AttachmentReorderList> {
     );
   }
 
-  Widget _buildItem(BuildContext context, int display) {
+  KeyedSubtree _buildItem(
+    BuildContext context,
+    int display,
+    Map<CustomSemanticsAction, VoidCallback> moveActions,
+  ) {
     final actual = _actual(display);
     final item = widget.items[actual];
+    final movable = widget.canReorder(item);
+    final preview = widget.itemBuilder(item);
+    final gap = _hasHeader || display > 0 ? 8.0 : 0.0;
     // The value key by item id is how consumers and tests locate an entry.
     final child = KeyedSubtree(
       key: ValueKey(item.id),
-      child: widget.itemBuilder(context, item, display),
+      child: Padding(
+        // Let a touch pan starting between tiles scroll the strip.
+        padding: EdgeInsetsDirectional.only(start: gap),
+        child: movable
+            ? SeedReorderableDragStartListener(
+                index: display,
+                axis: Axis.horizontal,
+                child: preview,
+              )
+            : preview,
+      ),
     );
     Widget revealing(Widget child) => SeedSafeAreaXFocusReveal(
       insets: widget.revealInsets,
       // The item box also holds the gap before it.
-      startGap: _hasHeader || display > 0 ? 8.0 : 0.0,
+      startGap: gap,
       child: child,
     );
+    final content = revealing(
+      movable
+          ? _AttachmentKeyboardReorder(
+              position: display,
+              count: widget.items.length,
+              moving: !_pointerDrag && _from == actual,
+              // Keys can arrive before the next build, so the handler
+              // reads the live state instead of the built flag.
+              isMoving: () => !_pointerDrag && _movingId == item.id,
+              onStart: () => _start(actual),
+              onMove: _move,
+              onCommit: _commit,
+              onCancel: _cancel,
+              child: child,
+            )
+          : child,
+    );
     return KeyedSubtree(
-      // A global key keeps the item's state, including keyboard focus, when
-      // a reorder moves it to another index.
+      // Preserve focus by item identity as the keyboard changes its position.
       key: _AttachmentItemGlobalKey(ValueKey(item.id), this),
-      child: revealing(
-        widget.canReorder(item)
-            ? SeedReorderableDelayedDragStartListener(
-                index: display,
-                child: _AttachmentKeyboardReorder(
-                  position: display,
-                  count: widget.items.length,
-                  moving: _from == actual,
-                  // Keys can arrive before the next build, so the handler
-                  // reads the live state instead of the built flag.
-                  isMoving: () => _movingId == item.id,
-                  onStart: () => _start(actual),
-                  onMove: _move,
-                  onCommit: _commit,
-                  onCancel: _cancel,
-                  child: child,
-                ),
-              )
-            : child,
+      child: Builder(
+        // Resolve actions in the preview's context, including the drag proxy.
+        builder: (context) => Semantics(
+          container: true,
+          customSemanticsActions: {
+            ...moveActions,
+            ...widget.itemActions(context, item),
+          },
+          child: content,
+        ),
       ),
     );
   }
@@ -1216,20 +1349,20 @@ class _AttachmentReorderListState extends State<_AttachmentReorderList> {
           padding: _listPadding,
           sliver: SeedSliverReorderableList(
             itemCount: widget.items.length,
+            itemId: (index) {
+              final actual = _actual(index);
+              return actual < widget.items.length
+                  ? widget.items[actual].id
+                  : null;
+            },
             itemExtentBuilder: (index, _) => _extent(index),
             itemBuilder: _buildItem,
             canReorderItem: (index) =>
                 widget.canReorder(widget.items[_actual(index)]),
             proxyDecorator: _proxyDecorator,
-            // A pointer drag or an accessibility move action replaces any
-            // provisional keyboard move.
-            onReorderStart: (_) => _cancel(announce: false),
-            onReorderItem: (from, to) {
-              _cancel(announce: false);
-              if (widget.canReorder(widget.items[from])) {
-                widget.onReorder(from, to > from ? to + 1 : to);
-              }
-            },
+            onReorderStart: _startPointerDrag,
+            onDragReset: _resetPointerDrag,
+            onReorderItem: _reorderDisplayedItem,
           ),
         ),
       ],
@@ -1468,7 +1601,9 @@ class _AttachmentKeyboardReorderState
 
   @override
   Widget build(BuildContext context) {
-    final hint = widget.moving
+    final moving =
+        widget.moving && !_AttachmentDragProxyScope.draggingOf(context);
+    final hint = moving
         ? SeedLocalizations.label(
             context,
             SeedLabel.reorderMovingHint,
@@ -1497,7 +1632,7 @@ class _AttachmentKeyboardReorderState
             clipBehavior: Clip.none,
             children: [
               widget.child,
-              if (widget.moving)
+              if (moving)
                 PositionedDirectional(
                   bottom: 0,
                   end: 0,
@@ -1668,24 +1803,66 @@ class _SeedAttachmentFileName extends StatelessWidget {
 // Official AttachmentInput/AttachmentDisplay ItemDurationBadge
 // (attachment-input-item.yaml typeImage.enabled.durationBadge, React 3.5.0).
 class _SeedAttachmentDurationBadge extends StatelessWidget {
-  const _SeedAttachmentDurationBadge({this.duration, this.label});
+  const _SeedAttachmentDurationBadge({
+    this.duration,
+    this.label,
+    this.semanticsLabel,
+    this.child,
+  });
 
   final Duration? duration;
   final String? label;
+  final String? semanticsLabel;
+  final Widget? child;
+
+  static final _blur = ui.ImageFilter.blur(
+    sigmaX: _attachmentBadgeBackdropBlur,
+    sigmaY: _attachmentBadgeBackdropBlur,
+  );
 
   @override
   Widget build(BuildContext context) {
-    final typography = context.seedTypography;
-    final text = label ?? _formatAttachmentDuration(duration!);
-    final spoken = duration == null
-        ? text
-        : SeedLocalizations.label(
-            context,
-            SeedLabel.playbackDuration,
-          ).replaceAll(
-            '{duration}',
-            _attachmentDurationPhrase(context, duration!),
-          );
+    final value = duration;
+    final spoken =
+        semanticsLabel ??
+        (value == null
+            ? label
+            : SeedLocalizations.attachmentDurationLabel(context, value) ??
+                  _attachmentDurationPhrase(context, value));
+    final style = context.seedTypography.t1Medium.copyWith(
+      color: SeedPalette.staticWhite,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    final content = child;
+    final badge = ClipRRect(
+      borderRadius: SeedBorderRadius.full,
+      child: BackdropFilter(
+        filter: _blur,
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: SeedDimension.x1_5,
+            vertical: SeedDimension.x0_5,
+          ),
+          color: SeedPalette.staticBlackAlpha800,
+          child: content == null
+              ? Text(
+                  label ?? _formatAttachmentDuration(value!),
+                  maxLines: 1,
+                  softWrap: false,
+                  style: style,
+                )
+              : DefaultTextStyle.merge(
+                  style: style,
+                  child: IconTheme.merge(
+                    data: const IconThemeData(color: SeedPalette.staticWhite),
+                    child: content,
+                  ),
+                ),
+        ),
+      ),
+    );
+    if (spoken == null) return badge;
+
     // The registry snippet gives the badge role="img" with this phrase, so
     // the visible digits are not read separately.
     return Semantics(
@@ -1693,31 +1870,7 @@ class _SeedAttachmentDurationBadge extends StatelessWidget {
       image: true,
       label: spoken,
       excludeSemantics: true,
-      child: ClipRRect(
-        borderRadius: SeedBorderRadius.full,
-        child: BackdropFilter(
-          filter: ui.ImageFilter.blur(
-            sigmaX: _attachmentBadgeBackdropBlur,
-            sigmaY: _attachmentBadgeBackdropBlur,
-          ),
-          child: Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: SeedDimension.x1_5,
-              vertical: SeedDimension.x0_5,
-            ),
-            color: SeedPalette.staticBlackAlpha800,
-            child: Text(
-              text,
-              maxLines: 1,
-              softWrap: false,
-              style: typography.t1Medium.copyWith(
-                color: SeedPalette.staticWhite,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-        ),
-      ),
+      child: badge,
     );
   }
 }
@@ -1755,5 +1908,11 @@ String _attachmentDurationPhrase(BuildContext context, Duration duration) {
     if (parts.minutes > 0) unit(SeedLabel.durationMinutes, parts.minutes),
     if (parts.seconds > 0) unit(SeedLabel.durationSeconds, parts.seconds),
   ];
-  return units.isEmpty ? unit(SeedLabel.durationSeconds, 0) : units.join(' ');
+  final amount = units.isEmpty
+      ? unit(SeedLabel.durationSeconds, 0)
+      : units.join(' ');
+  return SeedLocalizations.label(
+    context,
+    SeedLabel.playbackDuration,
+  ).replaceAll('{duration}', amount);
 }

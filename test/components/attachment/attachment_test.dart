@@ -1,13 +1,26 @@
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
-import 'support/seed_test_host.dart';
-
-import 'package:flutter/semantics.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 void main() {
+  group('Field indicator', () {
+    setUpAll(loadSeedTestFonts);
+    testWidgets('AttachmentDisplayField shows its indicator text', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        fontApp(
+          const SeedAttachmentDisplayField(label: 'Files', indicator: '(선택)'),
+        ),
+      );
+      expect(find.text('(선택)'), findsOneWidget);
+    });
+  });
+
   testWidgets('general file trigger can use a paperclip and fires once', (
     tester,
   ) async {
@@ -477,8 +490,8 @@ void main() {
         find.byType(SeedAttachmentInput),
       );
       expect(input.onRetry, isNull);
-      final retry = tester.getSemantics(find.byTooltip('Retry'));
-      expect(retry.getSemanticsData().hasAction(SemanticsAction.tap), isFalse);
+      expect(find.byTooltip('Retry'), findsNothing);
+      expect(find.text('failed.pdf'), findsOneWidget);
 
       SeedAttachmentItem? retried;
       SeedAttachmentController? usedController;
@@ -548,6 +561,151 @@ void main() {
           ),
         );
         expect(labelColor(), expected);
+      },
+    );
+  });
+
+  group('item action semantics', () {
+    int actionId(String label) => CustomSemanticsAction.getIdentifier(
+      CustomSemanticsAction(label: label),
+    );
+
+    testWidgets(
+      'move, remove and retry dispatch from the same attachment item',
+      (tester) async {
+        final calls = <String>[];
+        const failed = SeedAttachmentItem(
+          id: 'failed',
+          status: SeedAttachmentStatus.error,
+        );
+        const done = SeedAttachmentItem(id: 'done');
+        await tester.pumpWidget(
+          seedAppCentered(
+            SeedAttachmentInput(
+              items: const [failed, done],
+              showTrigger: false,
+              onReorder: (from, to) => calls.add('move $from $to'),
+              onRemove: (item) => calls.add('remove ${item.id}'),
+              onRetry: (item) => calls.add('retry ${item.id}'),
+            ),
+          ),
+        );
+        final node = tester.getSemantics(find.byKey(const ValueKey('failed')));
+        for (final label in ['Move right', 'Retry', 'Remove file']) {
+          expect(
+            node.getSemanticsData().customSemanticsActionIds,
+            contains(actionId(label)),
+          );
+          tester.binding.renderViews.single.owner!.semanticsOwner!
+              .performAction(
+                node.id,
+                SemanticsAction.customAction,
+                actionId(label),
+              );
+          await tester.pump();
+        }
+        expect(calls, ['move 0 2', 'retry failed', 'remove failed']);
+        final completed = tester
+            .getSemantics(find.byKey(const ValueKey('done')))
+            .getSemanticsData();
+        expect(
+          completed.customSemanticsActionIds,
+          contains(actionId('Remove file')),
+        );
+        expect(
+          completed.customSemanticsActionIds,
+          isNot(contains(actionId('Retry'))),
+        );
+      },
+    );
+
+    testWidgets(
+      'only editable items retain removal when the list is disabled',
+      (tester) async {
+        const item = SeedAttachmentItem(
+          id: 'one',
+          status: SeedAttachmentStatus.error,
+        );
+        final removed = <SeedAttachmentItem>[];
+        for (final readOnly in [false, true]) {
+          await tester.pumpWidget(
+            seedAppCentered(
+              SeedAttachmentInput(
+                enabled: false,
+                readOnly: readOnly,
+                items: const [item],
+                showTrigger: false,
+                onReorder: (_, _) {},
+                onRemove: removed.add,
+                onRetry: (_) {},
+              ),
+            ),
+          );
+          final button = find.bySemanticsLabel('Remove file');
+          if (readOnly) {
+            expect(button, findsNothing);
+          } else {
+            final node = tester.getSemantics(button);
+            expect(
+              node.getSemanticsData().hasAction(SemanticsAction.tap),
+              isTrue,
+            );
+            tester.binding.renderViews.single.owner!.semanticsOwner!
+                .performAction(node.id, SemanticsAction.tap);
+          }
+        }
+        expect(removed, [item]);
+      },
+    );
+
+    testWidgets(
+      'unavailable remove and retry buttons omit their custom actions',
+      (tester) async {
+        const failed = SeedAttachmentItem(
+          id: 'failed',
+          status: SeedAttachmentStatus.error,
+        );
+        Future<List<int>> actions(
+          SeedAttachmentItem item, {
+          bool callbacks = true,
+        }) async {
+          await tester.pumpWidget(
+            seedAppCentered(
+              SeedAttachmentInput(
+                items: [
+                  item,
+                  const SeedAttachmentItem(id: 'other'),
+                ],
+                showTrigger: false,
+                onReorder: (_, _) {},
+                onRemove: callbacks ? (_) {} : null,
+                onRetry: callbacks ? (_) {} : null,
+              ),
+            ),
+          );
+          return tester
+                  .getSemantics(find.byKey(const ValueKey('failed')))
+                  .getSemanticsData()
+                  .customSemanticsActionIds ??
+              [];
+        }
+
+        for (final item in [
+          failed.copyWith(isDragging: true),
+          failed.copyWith(removeEnabled: false),
+        ]) {
+          final ids = await actions(item);
+          expect(ids, isNot(contains(actionId('Remove file'))));
+          expect(ids, contains(actionId('Retry')));
+        }
+        for (final ids in [
+          await actions(failed.copyWith(readOnly: true)),
+          await actions(failed.copyWith(enabled: false)),
+          await actions(failed, callbacks: false),
+        ]) {
+          expect(ids, isNot(contains(actionId('Remove file'))));
+          expect(ids, isNot(contains(actionId('Retry'))));
+        }
       },
     );
   });
