@@ -143,7 +143,7 @@ export 'src/components/input/seed_text_input.dart';
 export 'src/components/input/seed_search_input.dart';
 export 'src/components/input/seed_segmented_text_input.dart';
 export 'src/components/input/seed_text_field.dart';
-export 'src/components/input/seed_field.dart';
+export 'src/components/input/seed_field.dart' hide availableFieldInputFocusNode;
 export 'src/components/input/seed_quantity_picker.dart';
 export 'src/components/input/seed_slider.dart';
 export 'src/components/input/seed_input_button.dart';

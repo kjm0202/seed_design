@@ -6,7 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import 'support/seed_test_fonts.dart';
+import '../../support/seed_test_fonts.dart';
+import '../../support/seed_test_host.dart';
 
 Widget _host(Widget child, {double textScale = 1}) => MaterialApp(
   locale: const Locale('ko'),
@@ -36,8 +37,44 @@ String _text(WidgetTester tester) =>
     tester.widget<EditableText>(_editable).controller.text;
 
 void main() {
+  group('Directional layout', () {
+    for (final direction in TextDirection.values) {
+      final rtl = direction == TextDirection.rtl;
+      Widget host(Widget child) => seedAppSized(
+        Directionality(textDirection: direction, child: child),
+        width: 320,
+      );
+
+      testWidgets('search input keeps its start and end in ${direction.name}', (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          host(
+            const SeedSearchInput(
+              defaultValue: 'query',
+              clearButtonLabel: 'Clear query',
+            ),
+          ),
+        );
+        final bounds = tester.getRect(find.byType(SeedSearchInput));
+        final input = tester.getRect(find.byType(EditableText));
+        final clear = find.bySemanticsLabel('Clear query');
+        final button = tester.getRect(clear);
+        expect(rtl ? bounds.right - input.right : input.left - bounds.left, 16);
+        expect(
+          rtl ? button.left - bounds.left : bounds.right - button.right,
+          4,
+        );
+        expect(button.size, const Size(44, 44));
+        await tester.tap(clear);
+        await tester.pumpAndSettle();
+        expect(find.text('query'), findsNothing);
+      });
+    }
+  });
+
   group('SeedPressable focus (why the clear button needs extra handling)', () {
-    testWidgets('a plain SeedPressable takes focus from a text field', (
+    testWidgets('a mouse click moves focus from input to pressable', (
       tester,
     ) async {
       final inputFocus = FocusNode();
@@ -60,7 +97,10 @@ void main() {
       await tester.pump();
       expect(inputFocus.hasFocus, isTrue);
 
-      await tester.tap(find.bySemanticsLabel('plain'));
+      await tester.tap(
+        find.bySemanticsLabel('plain'),
+        kind: PointerDeviceKind.mouse,
+      );
       await tester.pump();
       expect(inputFocus.hasFocus, isFalse);
     });
@@ -82,7 +122,7 @@ void main() {
       expect(decoration.color, theme.colorScheme.bg.neutralWeak);
       expect(decoration.borderRadius, SeedBorderRadius.r2_5);
       expect(
-        container.padding,
+        container.padding?.resolve(TextDirection.ltr),
         const EdgeInsets.only(left: SeedDimension.x4, right: SeedDimension.x1),
       );
 
@@ -409,6 +449,157 @@ void main() {
       );
       expect(_clearButton, findsNothing);
     });
+  });
+
+  group('SeedSearchInput focus node ownership', () {
+    testWidgets('replacing the focused search node keeps the editor active', (
+      tester,
+    ) async {
+      final first = FocusNode();
+      final second = FocusNode();
+      addTearDown(first.dispose);
+      addTearDown(second.dispose);
+      final changes = <String>[];
+
+      Widget build(FocusNode node) => seedAppSized(
+        SeedSearchInput(focusNode: node, onValueChange: changes.add),
+      );
+
+      await tester.pumpWidget(build(first));
+      await tester.tap(_editable);
+      await tester.pump();
+      expect(first.hasPrimaryFocus, isTrue);
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+
+      const composing = TextEditingValue(
+        text: '동네',
+        selection: TextSelection.collapsed(offset: 1),
+        composing: TextRange(start: 1, end: 2),
+      );
+      tester.testTextInput.updateEditingValue(composing);
+      await tester.pump();
+      final state = tester.state<EditableTextState>(_editable);
+      tester.testTextInput.log.clear();
+
+      await tester.pumpWidget(build(second));
+      await tester.pump();
+      expect(second.hasPrimaryFocus, isTrue);
+      expect(first.hasFocus, isFalse);
+      expect(tester.state<EditableTextState>(_editable), same(state));
+      expect(state.currentTextEditingValue, composing);
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      expect(
+        tester.testTextInput.log.map((call) => call.method),
+        isNot(contains(anyOf('TextInput.clearClient', 'TextInput.hide'))),
+      );
+      expect(changes, ['동네']);
+
+      tester.testTextInput.enterText('동네 검색');
+      await tester.pump();
+      expect(state.currentTextEditingValue.text, '동네 검색');
+      expect(changes, ['동네', '동네 검색']);
+    });
+
+    testWidgets('focus transfers between the internal and supplied nodes', (
+      tester,
+    ) async {
+      final external = FocusNode();
+      addTearDown(external.dispose);
+
+      await tester.pumpWidget(seedAppSized(const SeedSearchInput()));
+      final internal = tester.widget<EditableText>(_editable).focusNode;
+      await tester.tap(_editable);
+      await tester.pump();
+      expect(internal.hasPrimaryFocus, isTrue);
+
+      await tester.pumpWidget(
+        seedAppSized(SeedSearchInput(focusNode: external)),
+      );
+      await tester.pump();
+      expect(external.hasPrimaryFocus, isTrue);
+      expect(internal.hasFocus, isFalse);
+
+      await tester.pumpWidget(seedAppSized(const SeedSearchInput()));
+      await tester.pump();
+      expect(
+        tester.widget<EditableText>(_editable).focusNode.hasPrimaryFocus,
+        isTrue,
+      );
+      expect(external.hasFocus, isFalse);
+
+      // The caller can attach the old node to another widget.
+      await tester.pumpWidget(
+        seedAppSized(Focus(focusNode: external, child: const SizedBox())),
+      );
+      external.requestFocus();
+      await tester.pump();
+      expect(external.hasPrimaryFocus, isTrue);
+    });
+
+    testWidgets('replacing an unfocused search node leaves other focus alone', (
+      tester,
+    ) async {
+      final other = FocusNode();
+      final first = FocusNode();
+      final second = FocusNode();
+      addTearDown(other.dispose);
+      addTearDown(first.dispose);
+      addTearDown(second.dispose);
+
+      Widget build(FocusNode node) => seedAppSized(
+        Column(
+          children: [
+            Focus(focusNode: other, child: const SizedBox(height: 10)),
+            SeedSearchInput(focusNode: node),
+          ],
+        ),
+      );
+
+      await tester.pumpWidget(build(first));
+      other.requestFocus();
+      await tester.pump();
+      expect(other.hasPrimaryFocus, isTrue);
+
+      await tester.pumpWidget(build(second));
+      await tester.pump();
+      expect(other.hasPrimaryFocus, isTrue);
+      expect(second.hasFocus, isFalse);
+    });
+
+    for (final fieldset in [false, true]) {
+      testWidgets('focus is not transferred on disable (fieldset: $fieldset)', (
+        tester,
+      ) async {
+        final first = FocusNode();
+        final second = FocusNode();
+        addTearDown(first.dispose);
+        addTearDown(second.dispose);
+
+        Widget build(FocusNode node, {required bool enabled}) => seedAppSized(
+          SeedFieldset(
+            enabled: !fieldset || enabled,
+            child: SeedSearchInput(
+              focusNode: node,
+              enabled: fieldset || enabled,
+            ),
+          ),
+        );
+
+        await tester.pumpWidget(build(first, enabled: true));
+        await tester.tap(_editable);
+        await tester.pump();
+        expect(first.hasPrimaryFocus, isTrue);
+
+        await tester.pumpWidget(build(second, enabled: false));
+        await tester.pump();
+        expect(second.hasFocus, isFalse);
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+
+        await tester.pumpWidget(build(second, enabled: true));
+        await tester.pump();
+        expect(second.hasFocus, isFalse);
+      });
+    }
   });
 
   group('SeedSearchInput value ownership', () {

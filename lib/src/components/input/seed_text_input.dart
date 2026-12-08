@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 
 import 'seed_field.dart';
 
-import '../../foundations/colors/seed_color_scheme.dart';
 import '../../foundations/dimensions/seed_dimension.dart';
 import '../../foundations/motion/seed_motion.dart';
 import '../../foundations/radius/seed_radius.dart';
@@ -134,8 +133,16 @@ class SeedTextInput extends StatefulWidget {
   /// React-aligned invalid getter backed by [hasError].
   bool get invalid => hasError;
 
-  /// Maximum input lines (default 1; textarea defaults to null).
+  /// Maximum visible input lines before scrolling. Defaults to 1, or null
+  /// for textarea. Auto-resizing inputs without an explicit limit can grow.
   final int? maxLines;
+
+  // Preserve the default of 1 without capping legacy autoResize calls.
+  static const _implicitMaxLines = -1;
+  final bool _hasExplicitMaxLines;
+
+  int? get _editableMaxLines =>
+      autoResize && !_hasExplicitMaxLines ? null : maxLines;
 
   /// Minimum displayed text lines, when supplied.
   final int? minLines;
@@ -289,7 +296,7 @@ class SeedTextInput extends StatefulWidget {
     this.clearable = false,
     bool? invalid,
     @Deprecated('Use invalid instead.') bool? hasError,
-    this.maxLines = 1,
+    int? maxLines = _implicitMaxLines,
     this.minLines,
     this.maxLength,
     this.keyboardType,
@@ -330,7 +337,9 @@ class SeedTextInput extends StatefulWidget {
     this.autoResize = false,
     this.maxHeight,
     this.semanticsLabel,
-  }) : hasError = invalid ?? hasError ?? false,
+  }) : maxLines = maxLines == _implicitMaxLines ? 1 : maxLines,
+       _hasExplicitMaxLines = maxLines != _implicitMaxLines,
+       hasError = invalid ?? hasError ?? false,
        assert(invalid == null || hasError == null),
        hintText = placeholder ?? hintText,
        assert(placeholder == null || hintText == null),
@@ -410,7 +419,8 @@ class SeedTextInput extends StatefulWidget {
     this.autoResize = true,
     this.maxHeight,
     this.semanticsLabel,
-  }) : hasError = invalid ?? hasError ?? false,
+  }) : _hasExplicitMaxLines = true,
+       hasError = invalid ?? hasError ?? false,
        assert(invalid == null || hasError == null),
        hintText = placeholder ?? hintText,
        assert(placeholder == null || hintText == null),
@@ -452,8 +462,10 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
   late bool _ownsController;
   late FocusNode _focusNode;
   late bool _ownsFocusNode;
+  late final _clearFocusNode = FocusNode();
   bool _isFocused = false;
   bool _hasValue = false;
+  bool _restoreScheduled = false;
   SeedFieldScope? _fieldScope;
 
   @override
@@ -478,25 +490,37 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _fieldScope?.unregisterFocusNode?.call(_focusNode);
-    _fieldScope = SeedFieldScope.maybeOf(context);
-    _updateFocusNode(widget.focusNode ?? _fieldScope?.focusNode);
-    _fieldScope?.registerFocusNode?.call(_focusNode);
+    _syncFocusNode(SeedFieldScope.maybeOf(context));
+  }
+
+  void _syncFocusNode(SeedFieldScope? field) {
+    final node =
+        widget.focusNode ?? availableFieldInputFocusNode(field, _focusNode);
+    final replaceNode = node != _focusNode && (node != null || !_ownsFocusNode);
+    final updateRegistration =
+        replaceNode ||
+        field?.registerFocusNode != _fieldScope?.registerFocusNode ||
+        field?.unregisterFocusNode != _fieldScope?.unregisterFocusNode;
+    if (updateRegistration) {
+      _fieldScope?.unregisterFocusNode?.call(_focusNode);
+    }
+    _fieldScope = field;
+    if (replaceNode) _updateFocusNode(node);
+    if (updateRegistration) field?.registerFocusNode?.call(_focusNode);
   }
 
   void _updateFocusNode(FocusNode? node) {
-    if (node == _focusNode || (node == null && _ownsFocusNode)) return;
     final old = _focusNode;
     final owned = _ownsFocusNode;
     final hadFocus = old.hasFocus;
-    _fieldScope?.unregisterFocusNode?.call(old);
     old.removeListener(_handleFocusChange);
     _focusNode = node ?? FocusNode();
     _ownsFocusNode = node == null;
     _focusNode.addListener(_handleFocusChange);
     _isFocused = _focusNode.hasFocus;
-    _fieldScope?.registerFocusNode?.call(_focusNode);
-    if (hadFocus && widget.enabled) _focusNode.requestFocus();
+    if (hadFocus && widget.enabled && !(_fieldScope?.disabled ?? false)) {
+      _focusNode.requestFocus();
+    }
     if (owned) {
       WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
     }
@@ -529,7 +553,7 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
       _syncControlledValue(widget.value!);
     }
     if (oldWidget.focusNode != widget.focusNode) {
-      _updateFocusNode(widget.focusNode ?? _fieldScope?.focusNode);
+      _syncFocusNode(_fieldScope);
     }
   }
 
@@ -538,6 +562,7 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
     _fieldScope?.unregisterFocusNode?.call(_focusNode);
     _controller.removeListener(_handleTextChange);
     _focusNode.removeListener(_handleFocusChange);
+    _clearFocusNode.dispose();
     _restorableController.dispose();
     if (_ownsFocusNode) _focusNode.dispose();
     super.dispose();
@@ -551,22 +576,43 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
   }
 
   void _notifyChange(String value) {
-    widget.onChanged?.call(value);
-    widget.onValueChanged?.call(
-      SeedTextValueChange(value, maxGraphemeCount: widget.maxGraphemeCount),
-    );
-    if (_ownsController && widget.value != null) {
+    if (_ownsController && widget.value != null && !_restoreScheduled) {
+      _restoreScheduled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        _restoreScheduled = false;
         if (!mounted || !_ownsController || widget.value == null) return;
         if (_controller.text != widget.value) {
           _syncControlledValue(widget.value!);
         }
       });
+      WidgetsBinding.instance.ensureVisualUpdate();
     }
+    widget.onChanged?.call(value);
+    widget.onValueChanged?.call(
+      SeedTextValueChange(value, maxGraphemeCount: widget.maxGraphemeCount),
+    );
   }
 
   void _handleFocusChange() {
     setState(() => _isFocused = _focusNode.hasFocus);
+  }
+
+  void _handleClear() {
+    // Pressable requests focus before activation. Override the pending request
+    // before it can detach the editor's text input client. If the button itself
+    // was focused, return focus to the editor as the button disappears.
+    final previous = FocusManager.instance.primaryFocus;
+    if (_focusNode.hasFocus || previous == _clearFocusNode) {
+      _focusNode.requestFocus();
+    } else if (previous != null && previous is! FocusScopeNode) {
+      previous.requestFocus();
+    } else {
+      _clearFocusNode.unfocus(
+        disposition: UnfocusDisposition.previouslyFocusedChild,
+      );
+    }
+    _controller.clear();
+    _notifyChange('');
   }
 
   @override
@@ -574,7 +620,7 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
       UnmanagedRestorationScope(bucket: bucket, child: _buildInput(context));
 
   Widget _buildInput(BuildContext context) {
-    final field = SeedFieldScope.maybeOf(context);
+    final field = _fieldScope;
     final enabled =
         widget.enabled &&
         !(field?.disabled ?? false) &&
@@ -589,21 +635,18 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
     final colors = context.seedColor;
     final typography = context.seedTypography;
 
-    final Color strokeColor = _resolveStrokeColor(
-      colors,
-      enabled: enabled,
-      readOnly: readOnly,
-      hasError: hasError,
-    );
-    final Color bgColor =
-        !enabled || (readOnly && widget.variant == SeedTextInputVariant.outline)
-        ? colors.bg.disabled
-        : colors.bg.transparent;
-
     final bool isLarge = effectiveSize == SeedTextInputSize.large;
     final bool isOutline = widget.variant == SeedTextInputVariant.outline;
     final bool isSingleLine = !widget.autoResize && widget.maxLines == 1;
-    final bool showFocusStroke = _isFocused && !readOnly;
+    final bool showFocusStroke = enabled && _isFocused && !readOnly;
+    final Color strokeColor = hasError
+        ? colors.stroke.criticalSolid
+        : showFocusStroke
+        ? colors.stroke.neutralContrast
+        : colors.stroke.neutralWeak;
+    final Color bgColor = isOutline && (!enabled || readOnly)
+        ? colors.bg.disabled
+        : colors.bg.transparent;
 
     final inputStyle = isOutline
         ? (isLarge ? typography.t5Regular : typography.t4Regular)
@@ -629,16 +672,17 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
           : colors.fg.placeholder,
     );
 
-    final double minHeight = isSingleLine
-        ? (isOutline ? (isLarge ? 52.0 : 40.0) : (isLarge ? 40.0 : 34.0))
-        : (isLarge ? 94.0 : 82.0);
-
     // React paints the stroke as an overlay, so stroke changes never move the
     // content. A Container border is added to its padding; subtract it here.
     final double strokeWidth = showFocusStroke || hasError ? 2 : 1;
+    final double underlinePaddingY = isLarge ? 8.0 : 6.0;
+    final double multilinePaddingY = isLarge ? 14.0 : 12.0;
+    final double minHeight = isSingleLine
+        ? (isOutline ? (isLarge ? 52.0 : 40.0) : (isLarge ? 40.0 : 34.0))
+        : (isLarge ? 94.0 : 82.0) + (isOutline ? 0 : 2 * underlinePaddingY);
     final double paddingY = isSingleLine
-        ? (isOutline ? 6.0 : (isLarge ? 8.0 : 6.0))
-        : (isLarge ? 14.0 : 12.0);
+        ? (isOutline ? 6.0 : underlinePaddingY)
+        : multilinePaddingY + (isOutline ? 0 : underlinePaddingY);
     final EdgeInsets padding = isOutline
         ? EdgeInsets.symmetric(
             horizontal: (isLarge ? 16.0 : 14.0) - strokeWidth,
@@ -653,6 +697,13 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
         : (isLarge ? 24.0 : 20.0);
 
     final double clearButtonSize = isLarge ? 22.0 : 18.0;
+    final maxLines = widget._editableMaxLines;
+    var minLines = widget.minLines;
+    if (widget.autoResize && maxLines != null) {
+      // Flutter gives a bounded multiline editor a fixed height without minLines.
+      minLines ??= 1;
+      if (minLines > maxLines) minLines = maxLines;
+    }
 
     Widget fieldWidget =
         widget.inputBuilder?.call(context, _controller, _focusNode) ??
@@ -663,8 +714,8 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
           readOnly: readOnly,
           autofocus: widget.autofocus,
           obscureText: widget.obscureText,
-          maxLines: widget.autoResize ? null : widget.maxLines,
-          minLines: widget.minLines,
+          maxLines: maxLines,
+          minLines: minLines,
           maxLength: widget.maxLength,
           inputFormatters: widget.inputFormatters,
           keyboardType: widget.keyboardType,
@@ -716,6 +767,18 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
         child: ExcludeFocus(child: IgnorePointer(child: fieldWidget)),
       );
     }
+    final semanticsLabel = field?.label == null ? widget.semanticsLabel : null;
+    final needsRequired = widget.required && !(field?.required ?? false);
+    final needsInvalid = widget.hasError && !(field?.isInvalid ?? false);
+    // Keep the editor mounted when its validation or other semantics change.
+    fieldWidget = Semantics(
+      label: semanticsLabel,
+      isRequired: needsRequired ? true : null,
+      validationResult: needsInvalid
+          ? SemanticsValidationResult.invalid
+          : SemanticsValidationResult.none,
+      child: fieldWidget,
+    );
     if (widget.maxHeight != null) {
       fieldWidget = ConstrainedBox(
         constraints: BoxConstraints(maxHeight: widget.maxHeight!),
@@ -723,12 +786,12 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
       );
     }
 
-    Widget container = AnimatedContainer(
+    final container = AnimatedContainer(
       duration: SeedDuration.d2,
       curve: SeedCurves.easing,
       constraints: BoxConstraints(minHeight: minHeight),
       padding: padding,
-      decoration: BoxDecoration(
+      decoration: _TextInputDecoration(
         color: bgColor,
         borderRadius: isOutline
             ? (isLarge ? SeedBorderRadius.r3 : SeedBorderRadius.r2)
@@ -740,9 +803,6 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
               ),
       ),
       child: Row(
-        crossAxisAlignment: isSingleLine
-            ? CrossAxisAlignment.center
-            : CrossAxisAlignment.start,
         children: [
           if (widget.prefixText != null) ...[
             Text(widget.prefixText!, style: affixTextStyle),
@@ -758,19 +818,30 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
             ),
             SizedBox(width: gap),
           ],
-          Expanded(child: fieldWidget),
+          Expanded(
+            // Reserve the textarea's minimum content height while keeping its
+            // text at the top. The surrounding row centers the affixes.
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: isSingleLine ? 0 : minHeight - 2 * paddingY,
+              ),
+              child: Align(
+                alignment: Alignment.topCenter,
+                heightFactor: 1,
+                child: SizedBox(width: double.infinity, child: fieldWidget),
+              ),
+            ),
+          ),
           if (widget.clearable && _hasValue && enabled && !readOnly) ...[
             const SizedBox(width: SeedDimension.x1),
             SeedPressable(
+              focusNode: _clearFocusNode,
               semanticsLabel: SeedLocalizations.label(
                 context,
                 SeedLabel.clearInput,
               ),
               enableScale: false,
-              onTap: () {
-                _controller.clear();
-                _notifyChange('');
-              },
+              onTap: _handleClear,
               child: SizedBox(
                 width: 24,
                 height: 24,
@@ -811,34 +882,38 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
       ),
     );
 
-    if (field == null &&
-        (widget.semanticsLabel != null || widget.required || widget.hasError)) {
-      container = Semantics(
-        label: widget.semanticsLabel,
-        isRequired: widget.required ? true : null,
-        validationResult: widget.hasError
-            ? SemanticsValidationResult.invalid
-            : SemanticsValidationResult.none,
+    // Only the focused input's decoration joins Flutter's text field group.
+    // Keep the default group so app-provided tap regions still work.
+    return TextFieldTapRegion(
+      enabled: enabled && _isFocused,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTap: enabled && !readOnly && widget.canRequestFocus
+            ? _focusNode.requestFocus
+            : null,
         child: container,
-      );
-    }
-
-    return container;
+      ),
+    );
   }
+}
 
-  Color _resolveStrokeColor(
-    SeedColorScheme colors, {
-    required bool enabled,
-    required bool readOnly,
-    required bool hasError,
-  }) {
-    if (!enabled) return colors.stroke.neutralWeak;
-    if (hasError) {
-      return colors.stroke.criticalSolid;
+class _TextInputDecoration extends BoxDecoration {
+  const _TextInputDecoration({
+    required super.color,
+    required super.borderRadius,
+    required super.border,
+  });
+
+  @override
+  BoxDecoration? lerpFrom(Decoration? a, double t) {
+    // A rounded box requires a uniform border. Switch shapes together while
+    // the same-variant transitions continue to animate through BoxDecoration.
+    if (a is BoxDecoration &&
+        (a.borderRadius == BorderRadius.zero) !=
+            (borderRadius == BorderRadius.zero)) {
+      return this;
     }
-    if (_isFocused && !readOnly) {
-      return colors.stroke.neutralContrast;
-    }
-    return colors.stroke.neutralWeak;
+    return super.lerpFrom(a, t);
   }
 }

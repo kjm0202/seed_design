@@ -36,7 +36,23 @@ class SeedFieldScope extends InheritedWidget {
     this.registerFocusNode,
     this.unregisterFocusNode,
     required super.child,
+  }) : _registeredInputs = null;
+
+  const SeedFieldScope._(
+    this._registeredInputs, {
+    required this.disabled,
+    required this.readOnly,
+    required this.isInvalid,
+    required this.required,
+    required this.name,
+    required this.label,
+    required this.focusNode,
+    required this.registerFocusNode,
+    required this.unregisterFocusNode,
+    required super.child,
   });
+
+  final Set<FocusNode>? _registeredInputs;
 
   /// Inherited interaction, validation, and required states.
   ///
@@ -68,7 +84,19 @@ class SeedFieldScope extends InheritedWidget {
       required != oldWidget.required ||
       name != oldWidget.name ||
       label != oldWidget.label ||
-      focusNode != oldWidget.focusNode;
+      focusNode != oldWidget.focusNode ||
+      registerFocusNode != oldWidget.registerFocusNode ||
+      unregisterFocusNode != oldWidget.unregisterFocusNode;
+}
+
+/// Returns the Field node when it is available to the current editor.
+FocusNode? availableFieldInputFocusNode(
+  SeedFieldScope? field,
+  FocusNode current,
+) {
+  final node = field?.focusNode;
+  if (node == null || node == current) return node;
+  return field?._registeredInputs?.contains(node) == true ? null : node;
 }
 
 /// Field container component of SEED Design System.
@@ -208,7 +236,8 @@ class SeedField extends StatefulWidget {
                 : typography.t5Medium)
             .copyWith(color: colors.fg.neutral);
 
-    return SeedFieldScope(
+    return SeedFieldScope._(
+      state._inputs,
       disabled: disabled,
       readOnly: readOnly,
       isInvalid: isInvalid || errorMessage != null,
@@ -232,85 +261,96 @@ class SeedField extends StatefulWidget {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Flexible(
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      // The required mark is offset from the label's top edge.
+                    child: Wrap(
+                      // Keep the label and required mark together as the
+                      // indicator wraps within the available header width.
                       crossAxisAlignment: showRequired
-                          ? CrossAxisAlignment.start
-                          : CrossAxisAlignment.center,
+                          ? WrapCrossAlignment.start
+                          : WrapCrossAlignment.center,
                       children: [
-                        if (label != null)
-                          Flexible(
-                            child: GestureDetector(
-                              onTap: disabled ? null : focusInput,
-                              // Like a <label>, the tap only forwards focus;
-                              // the input already carries this name.
-                              excludeFromSemantics: true,
-                              child: ExcludeSemantics(
-                                child: Text(
-                                  label!,
-                                  style: labelStyle,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
+                        if (label != null || showRequired)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (label != null)
+                                Flexible(
+                                  child: GestureDetector(
+                                    onTap: disabled ? null : focusInput,
+                                    // Like a <label>, the tap only forwards focus;
+                                    // the input already carries this name.
+                                    excludeFromSemantics: true,
+                                    child: ExcludeSemantics(
+                                      child: Text(
+                                        label!,
+                                        style: labelStyle,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ),
                                 ),
+                              if (showRequired) ...[
+                                Padding(
+                                  padding: EdgeInsets.only(
+                                    left: textScaler.scale(2.0),
+                                    top: textScaler.scale(4.0),
+                                  ),
+                                  child:
+                                      indicator ??
+                                      Semantics(
+                                        label: SeedLocalizations.label(
+                                          context,
+                                          SeedLabel.requiredInput,
+                                        ),
+                                        child: Stack(
+                                          alignment: Alignment.center,
+                                          children: [
+                                            // Retained for screen reader and widget test query compatibility
+                                            const Opacity(
+                                              opacity: 0,
+                                              child: SizedBox(
+                                                width: 0,
+                                                height: 0,
+                                                child: Text(
+                                                  '*',
+                                                  style: TextStyle(fontSize: 0),
+                                                ),
+                                              ),
+                                            ),
+                                            CustomPaint(
+                                              size: Size.square(
+                                                textScaler.scale(6.0),
+                                              ),
+                                              painter:
+                                                  SeedRequiredIndicatorPainter(
+                                                    colors.fg.critical,
+                                                  ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        if (indicatorText != null || optional)
+                          Padding(
+                            padding: EdgeInsetsDirectional.only(
+                              start: textScaler.scale(SeedDimension.x1),
+                            ),
+                            child: Text(
+                              indicatorText ??
+                                  SeedLocalizations.label(
+                                    context,
+                                    SeedLabel.optionalInput,
+                                  ),
+                              style: typography.t4Regular.copyWith(
+                                height: 22 / 14,
+                                color: colors.fg.neutralSubtle,
                               ),
                             ),
                           ),
-                        if (showRequired) ...[
-                          Padding(
-                            padding: EdgeInsets.only(
-                              left: textScaler.scale(2.0),
-                              top: textScaler.scale(4.0),
-                            ),
-                            child:
-                                indicator ??
-                                Semantics(
-                                  label: SeedLocalizations.label(
-                                    context,
-                                    SeedLabel.requiredInput,
-                                  ),
-                                  child: Stack(
-                                    alignment: Alignment.center,
-                                    children: [
-                                      // Retained for screen reader and widget test query compatibility
-                                      const Opacity(
-                                        opacity: 0,
-                                        child: SizedBox(
-                                          width: 0,
-                                          height: 0,
-                                          child: Text(
-                                            '*',
-                                            style: TextStyle(fontSize: 0),
-                                          ),
-                                        ),
-                                      ),
-                                      CustomPaint(
-                                        size: Size.square(
-                                          textScaler.scale(6.0),
-                                        ),
-                                        painter: SeedRequiredIndicatorPainter(
-                                          colors.fg.critical,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                          ),
-                        ],
-                        if (indicatorText != null || optional) ...[
-                          const SizedBox(width: SeedDimension.x1),
-                          Text(
-                            indicatorText ??
-                                SeedLocalizations.label(
-                                  context,
-                                  SeedLabel.optionalInput,
-                                ),
-                            style: typography.t4Regular.copyWith(
-                              height: 22 / 14,
-                              color: colors.fg.neutralSubtle,
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                   ),
@@ -327,7 +367,7 @@ class SeedField extends StatefulWidget {
             identifier: name,
             label: label,
             hint: descriptions.isEmpty ? null : descriptions.join('\n'),
-            isRequired: required,
+            isRequired: required ? true : null,
             validationResult: isInvalid || errorMessage != null
                 ? SemanticsValidationResult.invalid
                 : SemanticsValidationResult.none,
@@ -379,15 +419,20 @@ class SeedField extends StatefulWidget {
                         : helperText != null
                         ? Row(
                             mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               if (descriptionIcon != null) ...[
-                                IconTheme(
-                                  data: IconThemeData(
-                                    color: colors.fg.neutralSubtle,
-                                    size: SeedDimension.x4,
+                                Padding(
+                                  padding: EdgeInsets.only(
+                                    top: textScaler.scale(1.5),
                                   ),
-                                  child: descriptionIcon!,
+                                  child: IconTheme(
+                                    data: IconThemeData(
+                                      color: colors.fg.neutralSubtle,
+                                      size: SeedDimension.x4,
+                                    ),
+                                    child: descriptionIcon!,
+                                  ),
                                 ),
                                 const SizedBox(width: SeedDimension.x1_5),
                               ],

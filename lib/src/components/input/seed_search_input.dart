@@ -76,6 +76,7 @@ class SeedSearchInput extends StatefulWidget {
   final bool invalid;
 
   /// Optional externally owned focus node, otherwise one is created internally.
+  /// Changing it transfers focus if this input is focused and remains enabled.
   final FocusNode? focusNode;
 
   /// Whether to request focus when first built (default false).
@@ -149,6 +150,7 @@ class _SeedSearchInputState extends State<SeedSearchInput> {
     debugLabel: 'SeedSearchInput clear',
   );
   bool _hasValue = false;
+  bool _restoreScheduled = false;
 
   FocusNode get _focusNode =>
       widget.focusNode ?? (_internalFocusNode ??= FocusNode());
@@ -167,6 +169,13 @@ class _SeedSearchInputState extends State<SeedSearchInput> {
   @override
   void didUpdateWidget(SeedSearchInput oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode &&
+        (oldWidget.focusNode ?? _internalFocusNode)?.hasPrimaryFocus == true &&
+        widget.enabled &&
+        SeedControlScope.enabledOf(context)) {
+      // A detached node takes focus once EditableText attaches it.
+      _focusNode.requestFocus();
+    }
     if (oldWidget.controller != widget.controller) {
       final old = _controller;
       old.removeListener(_handleTextChange);
@@ -209,16 +218,19 @@ class _SeedSearchInputState extends State<SeedSearchInput> {
   }
 
   void _notifyChange(String value) {
-    widget.onValueChange?.call(value);
-    // A controlled parent that keeps its value rejects the edit.
-    if (_ownsController && widget.value != null) {
+    // Restore from the latest parent value even if the consumer throws.
+    if (_ownsController && widget.value != null && !_restoreScheduled) {
+      _restoreScheduled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        _restoreScheduled = false;
         if (!mounted || !_ownsController || widget.value == null) return;
         if (_controller.text != widget.value) {
           _syncControlledValue(widget.value!);
         }
       });
+      WidgetsBinding.instance.ensureVisualUpdate();
     }
+    widget.onValueChange?.call(value);
   }
 
   // Replaces EditableText's default finalization so focus follows
@@ -240,18 +252,20 @@ class _SeedSearchInputState extends State<SeedSearchInput> {
     final shouldFocusInput = activatedFromButton || _focusNode.hasFocus;
 
     _controller.clear();
-    _notifyChange('');
-
-    if (shouldFocusInput) {
-      // The button is about to disappear; keep editing in the input.
-      _focusNode.requestFocus();
-    } else if (previous != null) {
-      // Pointer activation of an unfocused input: cancel the button's own
-      // focus request so focus stays where it was (React's mousedown
-      // preventDefault).
-      previous.requestFocus();
-    } else {
-      _clearFocusNode.unfocus();
+    try {
+      _notifyChange('');
+    } finally {
+      if (shouldFocusInput) {
+        // The button is about to disappear; keep editing in the input.
+        _focusNode.requestFocus();
+      } else if (previous != null) {
+        // Pointer activation of an unfocused input: cancel the button's own
+        // focus request so focus stays where it was (React's mousedown
+        // preventDefault).
+        previous.requestFocus();
+      } else {
+        _clearFocusNode.unfocus();
+      }
     }
   }
 
@@ -314,9 +328,9 @@ class _SeedSearchInputState extends State<SeedSearchInput> {
 
     return Container(
       height: SeedSearchInput.height,
-      padding: const EdgeInsets.only(
-        left: SeedDimension.x4,
-        right: SeedDimension.x1,
+      padding: const EdgeInsetsDirectional.only(
+        start: SeedDimension.x4,
+        end: SeedDimension.x1,
       ),
       decoration: BoxDecoration(
         color: colors.bg.neutralWeak,

@@ -174,14 +174,9 @@ class SeedInputButton extends StatelessWidget {
 
     final hasValue = valueChild != null || (value != null && value!.isNotEmpty);
 
-    Color borderColor;
-    if (!enabled) {
-      borderColor = colors.stroke.neutralWeak;
-    } else if (isError) {
-      borderColor = colors.stroke.criticalSolid;
-    } else {
-      borderColor = colors.stroke.neutralWeak;
-    }
+    final borderColor = isError
+        ? colors.stroke.criticalSolid
+        : colors.stroke.neutralWeak;
 
     final effectiveBg = enabled && !readOnly
         ? colors.bg.transparent
@@ -205,6 +200,9 @@ class SeedInputButton extends StatelessWidget {
       child: SeedPressable(
         focusNode: focusNode ?? field?.focusNode,
         enabled: enabled && !readOnly,
+        disabledMouseCursor: enabled
+            ? SystemMouseCursors.basic
+            : SystemMouseCursors.forbidden,
         enableScale: false,
         expanded: expanded,
         onTap: enabled && !readOnly ? onPressed : null,
@@ -277,6 +275,8 @@ class SeedInputButton extends StatelessWidget {
               if (suffixText != null) ...[
                 SizedBox(width: gap),
                 Text(suffixText!, style: affixStyle),
+                if (suffixIcon != null || showDefaultSuffix)
+                  SizedBox(width: gap),
               ],
               IconTheme(
                 data: IconThemeData(

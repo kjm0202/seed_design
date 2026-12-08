@@ -122,7 +122,7 @@ class SeedTextField extends StatefulWidget {
     this.variant = SeedTextInputVariant.outline,
     this.size = SeedTextInputSize.large,
     this.responsive = false,
-    this.maxLines = 1,
+    int? maxLines = _implicitMaxLines,
     this.minLines,
     this.autoResize = false,
     this.maxHeight,
@@ -155,7 +155,9 @@ class SeedTextField extends StatefulWidget {
     this.autofocus = false,
     this.onReset,
     this.forceErrorText,
-  }) : onValueChanged = onValueChange ?? onValueChanged,
+  }) : maxLines = maxLines == _implicitMaxLines ? 1 : maxLines,
+       _hasExplicitMaxLines = maxLines != _implicitMaxLines,
+       onValueChanged = onValueChange ?? onValueChanged,
        assert(onValueChange == null || onValueChanged == null),
        assert(
          controller == null || (value == null && defaultValue == null),
@@ -235,7 +237,8 @@ class SeedTextField extends StatefulWidget {
     this.autofocus = false,
     this.onReset,
     this.forceErrorText,
-  }) : onValueChanged = onValueChange ?? onValueChanged,
+  }) : _hasExplicitMaxLines = true,
+       onValueChanged = onValueChange ?? onValueChanged,
        assert(onValueChange == null || onValueChanged == null),
        assert(
          controller == null || (value == null && defaultValue == null),
@@ -289,7 +292,12 @@ class SeedTextField extends StatefulWidget {
   /// Optional Unicode grapheme maximum and text line bounds.
   /// [maxGraphemeCount] drives the counter and form validation independently
   /// from [enforceMaxLength]. Default maxLines is 1, or null for textarea.
+  /// Auto-resizing fields without an explicit line limit can grow.
   final int? maxGraphemeCount, maxLines, minLines;
+
+  // An omitted default of 1 does not cap an auto-resizing editor.
+  static const _implicitMaxLines = -1;
+  final bool _hasExplicitMaxLines;
 
   /// Callbacks for user text edits and Flutter Form save, respectively.
   /// [onSaved] receives the live controller text.
@@ -436,13 +444,15 @@ class _SeedTextFieldState extends State<SeedTextField> with RestorationMixin {
       if (widget.value != null) _controller.text = widget.value!;
     }
     _controller.addListener(_changed);
-    _syncFormValue(_controller.text);
+    _controllerText = _controller.text;
+    _syncFormValue(_controllerText);
   }
 
   late TextEditingController _controller;
   late String _controllerInitialText;
+  late String _controllerText;
   final FocusNode _focusNode = FocusNode();
-  final GlobalKey<FormFieldState<String>> _field = GlobalKey();
+  final GlobalKey<_TextControllerFormFieldState> _field = GlobalKey();
   @override
   void initState() {
     super.initState();
@@ -458,14 +468,15 @@ class _SeedTextFieldState extends State<SeedTextField> with RestorationMixin {
         (_controllerRegistered
             ? _restorableController.value
             : TextEditingController(text: widget.value ?? widget.defaultValue));
-    _controllerInitialText = _controller.text;
+    _controllerInitialText = _controllerText = _controller.text;
     _controller.addListener(_changed);
   }
 
   void _changed() {
-    if (!mounted) return;
-    setState(() {});
-    _syncFormValue(_controller.text);
+    final text = _controller.text;
+    if (!mounted || _controllerText == text) return;
+    setState(() => _controllerText = text);
+    _syncFormValue(text);
   }
 
   void _syncFormValue(String value) {
@@ -522,13 +533,14 @@ class _SeedTextFieldState extends State<SeedTextField> with RestorationMixin {
   Widget build(BuildContext context) =>
       UnmanagedRestorationScope(bucket: bucket, child: _buildField(context));
 
-  Widget _buildField(BuildContext context) => FormField<String>(
+  Widget _buildField(BuildContext context) => _TextControllerFormField(
     key: _field,
+    controller: _controller,
+    controlledValue: widget.value,
     initialValue: widget.value ?? widget.defaultValue ?? _controllerInitialText,
     enabled: widget.enabled,
     forceErrorText: widget.forceErrorText ?? widget.errorMessage,
-    validator: (value) {
-      final currentValue = _controller.text;
+    validator: (_) => _field.currentState!._validateEditor((currentValue) {
       final error = widget.validator?.call(currentValue);
       if (error != null) return error;
       if (widget.maxGraphemeCount != null &&
@@ -539,7 +551,7 @@ class _SeedTextFieldState extends State<SeedTextField> with RestorationMixin {
         ).replaceAll('{max}', '${widget.maxGraphemeCount}');
       }
       return null;
-    },
+    }),
     onSaved: (_) => widget.onSaved?.call(_controller.text),
     onReset: () {
       _resetting = true;
@@ -553,9 +565,9 @@ class _SeedTextFieldState extends State<SeedTextField> with RestorationMixin {
     },
     autovalidateMode: widget.autovalidateMode,
     builder: (field) {
-      final count = _controller.text.characters.length;
-      final over =
-          widget.maxGraphemeCount != null && count > widget.maxGraphemeCount!;
+      final maxCount = widget.maxGraphemeCount;
+      final count = maxCount == null ? null : _controllerText.characters.length;
+      final over = count != null && count > maxCount!;
       return SeedField(
         label: widget.label,
         labelWeight: widget.labelWeight,
@@ -568,13 +580,10 @@ class _SeedTextFieldState extends State<SeedTextField> with RestorationMixin {
         required: widget.required,
         showRequiredIndicator: widget.showRequiredIndicator,
         isInvalid: over || field.hasError || widget.errorMessage != null,
-        characterCount:
-            widget.hideCharacterCount || widget.maxGraphemeCount == null
-            ? null
-            : '$count',
+        characterCount: widget.hideCharacterCount ? null : count?.toString(),
         maxCharacterCount: widget.hideCharacterCount
             ? null
-            : widget.maxGraphemeCount?.toString(),
+            : maxCount?.toString(),
         child: SeedTextInput(
           controller: _controller,
           hintText: widget.placeholder,
@@ -620,7 +629,9 @@ class _SeedTextFieldState extends State<SeedTextField> with RestorationMixin {
           maxGraphemeCount: widget.maxGraphemeCount,
           inputFormatters: widget.inputFormatters,
           inputBuilder: widget.inputBuilder,
-          maxLines: widget.maxLines,
+          maxLines: widget.autoResize && !widget._hasExplicitMaxLines
+              ? null
+              : widget.maxLines,
           minLines: widget.minLines,
           autoResize: widget.autoResize,
           maxHeight: widget.maxHeight,
@@ -646,6 +657,106 @@ class _SeedTextFieldState extends State<SeedTextField> with RestorationMixin {
       );
     },
   );
+}
+
+class _TextControllerFormField extends FormField<String> {
+  const _TextControllerFormField({
+    super.key,
+    required this.controller,
+    required this.controlledValue,
+    required super.initialValue,
+    required super.enabled,
+    super.forceErrorText,
+    super.validator,
+    super.onSaved,
+    super.onReset,
+    super.autovalidateMode,
+    required super.builder,
+  });
+
+  final TextEditingController controller;
+  final String? controlledValue;
+
+  @override
+  FormFieldState<String> createState() => _TextControllerFormFieldState();
+}
+
+class _TextControllerFormFieldState extends FormFieldState<String> {
+  bool _validatingSynchronously = false;
+  bool _unfocusValidationPending = false;
+
+  @override
+  _TextControllerFormField get widget =>
+      super.widget as _TextControllerFormField;
+
+  @override
+  void initState() {
+    super.initState();
+    setValue(widget.controller.text);
+  }
+
+  @override
+  void didUpdateWidget(_TextControllerFormField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final controller = widget.controller;
+    if (controller != oldWidget.controller) {
+      // A replacement supplies the live value during the parent rebuild.
+      // Keep validation/interaction state and avoid notifying Form.onChanged.
+      setValue(controller.text);
+    }
+  }
+
+  String? _validateEditor(String? Function(String) validator) {
+    final controlledValue = widget.controlledValue;
+    final editorValue = widget.controller.text;
+    if (_validatingSynchronously ||
+        controlledValue == null ||
+        controlledValue == editorValue ||
+        SchedulerBinding.instance.schedulerPhase ==
+            SchedulerPhase.persistentCallbacks) {
+      return validator(controlledValue ?? editorValue);
+    }
+    // Focus loss can trigger FormField validation before a controlled edit
+    // reaches the parent's build. Keep the current error until that build.
+    if (!_unfocusValidationPending) {
+      _unfocusValidationPending = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_unfocusValidationPending) return;
+        _unfocusValidationPending = false;
+        validate();
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
+    return errorText;
+  }
+
+  @override
+  bool validate() => _validateSynchronously(super.validate);
+
+  @override
+  bool get isValid => _validateSynchronously(() => super.isValid);
+
+  bool _validateSynchronously(bool Function() validation) {
+    final wasValidating = _validatingSynchronously;
+    _validatingSynchronously = true;
+    try {
+      return validation();
+    } finally {
+      _validatingSynchronously = wasValidating;
+    }
+  }
+
+  @override
+  void reset() {
+    _unfocusValidationPending = false;
+    super.reset();
+  }
+
+  @override
+  void clearError() {
+    _unfocusValidationPending = false;
+    super.clearError();
+  }
 }
 
 /// Field-shaped button with removable chips and external picker activation.
@@ -741,18 +852,54 @@ class SeedFieldButton extends StatefulWidget {
   State<SeedFieldButton> createState() => _SeedFieldButtonState();
 }
 
+class _FieldButtonChip {
+  _FieldButtonChip(this.label);
+
+  final String label;
+}
+
 class _SeedFieldButtonState extends State<SeedFieldButton> {
-  late List<String> _values = List.of(widget.defaultValues);
-  List<String> get values => widget.values ?? _values;
-  void update(List<String> next) {
+  late final List<_FieldButtonChip> _chips = [
+    for (final value in widget.defaultValues) _FieldButtonChip(value),
+  ];
+
+  void _clearValues() {
     if (!widget.enabled || widget.readOnly) return;
-    if (widget.values == null) setState(() => _values = next);
-    widget.onValuesChanged?.call(List.unmodifiable(next));
+    if (widget.values == null) setState(_chips.clear);
+    widget.onValuesChange?.call(const []);
+  }
+
+  VoidCallback _deleteAction(int index, String label) {
+    final chip = widget.values == null ? _chips[index] : null;
+    return () {
+      if (!widget.enabled || widget.readOnly) return;
+      final controlledValues = widget.values;
+      if (controlledValues == null) {
+        // The rendered chip can outlive its deletion until the next build.
+        if (chip == null) return;
+        final chipIndex = _chips.indexOf(chip);
+        if (chipIndex == -1) return;
+        setState(() => _chips.removeAt(chipIndex));
+        widget.onValuesChange?.call(
+          List.unmodifiable(_chips.map((chip) => chip.label)),
+        );
+      } else if (chip == null &&
+          index < controlledValues.length &&
+          controlledValues[index] == label) {
+        widget.onValuesChange?.call(
+          List.unmodifiable([
+            for (final (i, value) in controlledValues.indexed)
+              if (i != index) value,
+          ]),
+        );
+      }
+    };
   }
 
   @override
   Widget build(BuildContext context) {
     final enabled = widget.enabled && SeedControlScope.enabledOf(context);
+    final values = widget.values ?? _chips.map((chip) => chip.label);
     return SeedField(
       label: widget.label,
       labelWeight: widget.labelWeight,
@@ -775,7 +922,7 @@ class _SeedFieldButtonState extends State<SeedFieldButton> {
         suffixText: widget.suffixText,
         size: widget.size,
         showClear: widget.showClear,
-        onClear: () => update([]),
+        onClear: _clearValues,
         onPressed: widget.onPressed,
         valueChild: values.isEmpty || !widget.showValueChips
             ? null
@@ -785,12 +932,12 @@ class _SeedFieldButtonState extends State<SeedFieldButton> {
                   spacing: 4,
                   runSpacing: 4,
                   children: [
-                    for (var i = 0; i < values.length; i++)
+                    for (final (index, label) in values.indexed)
                       SeedChip(
-                        label: values[i],
+                        label: label,
                         onDeleted: widget.readOnly || !enabled
                             ? null
-                            : () => update(List.of(values)..removeAt(i)),
+                            : _deleteAction(index, label),
                       ),
                   ],
                 ),
