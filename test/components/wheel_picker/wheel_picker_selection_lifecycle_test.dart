@@ -34,7 +34,7 @@ Future<void> _press(WidgetTester tester, LogicalKeyboardKey key) async {
 }
 
 abstract class _CustomColumn extends SeedWheelColumn {
-  _CustomColumn(this.onChanged);
+  _CustomColumn(this.onChanged, {super.id});
 
   @override
   final ValueChanged<int> onChanged;
@@ -54,6 +54,13 @@ abstract class _CustomColumn extends SeedWheelColumn {
       Text('Item ${index + 1}');
 }
 
+class _ProductColumn extends _CustomColumn {
+  _ProductColumn(this.id, super.onChanged, {required String pickerId})
+    : super(id: pickerId);
+
+  final int id;
+}
+
 class _CanonicalLoopColumn extends _CustomColumn {
   _CanonicalLoopColumn(super.onChanged);
 
@@ -69,6 +76,43 @@ class _LegacyLoopColumn extends _CustomColumn {
 }
 
 void main() {
+  testWidgets('custom numeric id coexists with picker reorder identity', (
+    tester,
+  ) async {
+    final changes = <int>[];
+    Widget picker(List<String> keys) => seedAppSized(
+      SeedWheelPicker(
+        columns: [
+          for (final key in keys)
+            _ProductColumn(42, changes.add, pickerId: key),
+        ],
+      ),
+    );
+    FixedExtentScrollController controllerAt(int index) =>
+        tester
+                .widget<ListWheelScrollView>(
+                  find.byType(ListWheelScrollView).at(index),
+                )
+                .controller!
+            as FixedExtentScrollController;
+
+    await tester.pumpWidget(picker(['left', 'right']));
+    await _press(tester, LogicalKeyboardKey.tab);
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    final selected = controllerAt(0);
+    final other = controllerAt(1);
+
+    await tester.pumpWidget(picker(['right', 'left']));
+    await tester.pumpAndSettle();
+    expect(controllerAt(0), same(other));
+    expect(controllerAt(1), same(selected));
+    expect(selected.selectedItem, 1);
+    expect(changes, [1]);
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    expect(selected.selectedItem, 0);
+    expect(other.selectedItem, 2);
+  });
+
   for (final replaceSelection in [false, true]) {
     testWidgets('restores an absent value unless edited: $replaceSelection', (
       tester,

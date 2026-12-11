@@ -5,6 +5,7 @@ Based on SEED Design React/CSS 3.5.0, cross-checked against Lynx React 1.5.0.
 ### Changes
 
 - **Segmented Text Input:** Each segment accepts `onTap`, including repeated taps on a focused read-only segment for an external keypad.
+- **Wheel Picker:** Pass a stable `id` to retain a column's selection, scroll position, and focus across reordering. Custom columns can pass `super(id: ...)` and keep their own `id` field of any type.
 - **Wheel Picker:** Set a value-based or index-based column's `valueChangeBehavior` to `SeedWheelPickerValueChangeBehavior.smooth` to animate external selection updates. The default remains immediate.
 - **List:** Checkbox and switch rows accept `checked`, `defaultChecked`, and `onCheckedChange`. Checkbox rows also accept `indeterminate` for a mixed visual and accessibility state. Existing `value` and `onChanged` calls retain their controlled behavior.
 - **Pressable:** Keep keyboard focus on the current control after a touch or stylus tap; keyboard activation, accessibility activation, and mouse or trackpad clicks still focus the pressed control. To focus it on touch as before, pass a `FocusNode` and call its `requestFocus()` in `onTap`.

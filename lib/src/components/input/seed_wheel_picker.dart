@@ -62,12 +62,14 @@ class SeedWheelPickerValueChangeDetails {
 /// or [SeedWheelColumn.typed] for Flutter's index-based API.
 abstract class SeedWheelColumn {
   /// Creates a column specification for implementations that subclass it.
-  const SeedWheelColumn({this.id});
+  ///
+  /// Supply a stable, unique [id] to retain selection, scroll and focus when
+  /// recreating columns in a different order. Without one, reused column
+  /// objects keep their identity and new columns can inherit state by position.
+  const SeedWheelColumn({String? id}) : _columnId = id;
 
-  /// Stable identity within a picker. Supply a unique ID for a movable column.
-  /// Without an ID, a reused column object keeps its state when it moves.
-  /// Newly built columns without IDs can inherit state by position.
-  final String? id;
+  // Keep the picker key independent of any id defined by a consumer subclass.
+  final String? _columnId;
 
   /// Creates a typed column specification for [SeedWheelPicker].
   ///
@@ -494,7 +496,7 @@ class SeedWheelPicker extends StatefulWidget {
   });
 
   /// The columns of data to display in the wheel picker.
-  /// Give columns stable, unique [SeedWheelColumn.id]s when changing their order.
+  /// Pass a stable, unique `id` for each column when changing their order.
   final List<SeedWheelColumn> columns;
 
   /// The size variant of the wheel picker.
@@ -600,7 +602,7 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
     final keysByColumn = Map<SeedWheelColumn, Queue<LocalKey>>.identity();
     for (var i = 0; i < previousColumns.length; i++) {
       final column = previousColumns[i];
-      if (column.id == null) {
+      if (column._columnId == null) {
         (keysByColumn[column] ??= Queue()).addLast(previousKeys[i]);
       }
     }
@@ -615,12 +617,12 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
     final reserved = reusedKeys.toSet();
     final keys = <LocalKey>[
       for (var i = 0; i < columns.length; i++)
-        if (columns[i].id case final id?)
+        if (columns[i]._columnId case final id?)
           ValueKey<String>(id)
         else if (reusedKeys[i] case final key?)
           key
         else if (i < previousColumns.length &&
-            previousColumns[i].id == null &&
+            previousColumns[i]._columnId == null &&
             !reserved.contains(previousKeys[i]))
           previousKeys[i]
         else
