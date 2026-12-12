@@ -254,10 +254,6 @@ abstract class SeedWheelColumn {
   /// Deprecated wraparound alias; use [loop].
   @Deprecated('Use loop instead.')
   bool get looping => false;
-  bool get _preserveInitialSelection => false;
-  bool _hasSameOptions(SeedWheelColumn previous) => true;
-  Object? _valueAt(int index) => null;
-  int _indexOfValueOrFirst(Object? value) => 0;
 
   /// Whether this column accepts interaction (default true).
   bool get enabled => true;
@@ -290,6 +286,26 @@ abstract class SeedWheelColumn {
   ) => buildItem(context, index, isSelected);
 }
 
+extension _ColumnState on SeedWheelColumn {
+  String? get _reorderId {
+    // An external `implements SeedWheelColumn` has no superclass constructor
+    // or private ID field. It participates in unkeyed reconciliation.
+    try {
+      return _columnId;
+    } on NoSuchMethodError {
+      return null;
+    }
+  }
+
+  Object? _valueAt(int index) {
+    final column = this;
+    if (column is! _SeedWheelColumnImpl || index >= column.items.length) {
+      return null;
+    }
+    return column.items[index];
+  }
+}
+
 class _SeedWheelColumnImpl<T> extends SeedWheelColumn {
   const _SeedWheelColumnImpl({
     super.id,
@@ -314,16 +330,9 @@ class _SeedWheelColumnImpl<T> extends SeedWheelColumn {
   });
 
   final bool preserveInitialSelection;
-  @override
-  bool get _preserveInitialSelection => preserveInitialSelection;
-  @override
   bool _hasSameOptions(SeedWheelColumn previous) =>
       previous is _SeedWheelColumnImpl && listEquals(items, previous.items);
 
-  @override
-  Object? _valueAt(int index) => index < items.length ? items[index] : null;
-
-  @override
   int _indexOfValueOrFirst(Object? value) {
     final index = items.indexWhere((item) => item == value);
     return index < 0 ? 0 : index;
@@ -602,7 +611,7 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
     final keysByColumn = Map<SeedWheelColumn, Queue<LocalKey>>.identity();
     for (var i = 0; i < previousColumns.length; i++) {
       final column = previousColumns[i];
-      if (column._columnId == null) {
+      if (previousKeys[i] is! ValueKey<String>) {
         (keysByColumn[column] ??= Queue()).addLast(previousKeys[i]);
       }
     }
@@ -617,12 +626,12 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
     final reserved = reusedKeys.toSet();
     final keys = <LocalKey>[
       for (var i = 0; i < columns.length; i++)
-        if (columns[i]._columnId case final id?)
+        if (columns[i]._reorderId case final id?)
           ValueKey<String>(id)
         else if (reusedKeys[i] case final key?)
           key
         else if (i < previousColumns.length &&
-            previousColumns[i]._columnId == null &&
+            previousKeys[i] is! ValueKey<String> &&
             !reserved.contains(previousKeys[i]))
           previousKeys[i]
         else
@@ -674,7 +683,8 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
               !column.enabled ||
               column.readOnly);
       final preserveValue =
-          column._preserveInitialSelection &&
+          column is _SeedWheelColumnImpl &&
+          column.preserveInitialSelection &&
           column.index == null &&
           previousIndex != null &&
           oldColumns[previousIndex].index == null;
@@ -712,6 +722,7 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
       final externalMove =
           sameWheel && _externalMoves.containsKey(previousController);
       final useSmooth =
+          column.index != null &&
           column.valueChangeBehavior ==
               SeedWheelPickerValueChangeBehavior.smooth &&
           !MediaQuery.disableAnimationsOf(context);
@@ -719,7 +730,6 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
           sameWheel &&
           useSmooth &&
           !becameConstrained &&
-          column.index != null &&
           itemCount > 0 &&
           (oldColumns[previousIndex].index == null || !sameTarget) &&
           previousController != null &&
@@ -740,9 +750,7 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
                           scrolling)));
 
       if (previousIndex != null &&
-          (updateSmoothly ||
-              (keepSelection &&
-                  (!externalMove || (useSmooth && column.index != null))))) {
+          (updateSmoothly || (keepSelection && (!externalMove || useSmooth)))) {
         // Parent rebuilds must not reset another column's user selection.
         final controller = oldControllers[previousIndex];
         updatedControllers.add(controller);

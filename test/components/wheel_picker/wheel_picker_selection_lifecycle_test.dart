@@ -75,7 +75,70 @@ class _LegacyLoopColumn extends _CustomColumn {
   bool get looping => true;
 }
 
+class _AppColumn implements SeedWheelColumn {
+  _AppColumn(this.onChanged);
+
+  @override
+  final ValueChanged<int> onChanged;
+  @override
+  final int itemCount = 3, initialIndex = 2, flex = 1;
+  @override
+  final int? index = null;
+  @override
+  final bool enabled = true, readOnly = false, loop = false, looping = false;
+  @override
+  final String semanticsLabel = 'Choice';
+  @override
+  final double itemExtent = 44;
+  @override
+  final double? width = null;
+  @override
+  final AlignmentGeometry alignment = Alignment.center;
+  @override
+  final valueChangeBehavior = SeedWheelPickerValueChangeBehavior.auto;
+  @override
+  final ValueChanged<int>? onIndexChanged = null;
+  @override
+  final void Function(int, int)? onStepChanged = null;
+  @override
+  double effectiveItemExtent(SeedWheelPickerSize size) => itemExtent;
+  @override
+  String semanticValue(int index) => '$index';
+  @override
+  Widget buildItem(BuildContext context, int index, bool isSelected) =>
+      Text('Item ${index + 1}');
+  @override
+  Widget buildItemForSize(
+    BuildContext context,
+    int index,
+    bool isSelected,
+    SeedWheelPickerSize size,
+  ) => buildItem(context, index, isSelected);
+}
+
 void main() {
+  testWidgets('an implemented column keeps its selection on reorder', (
+    tester,
+  ) async {
+    final changes = <int>[];
+    final appColumn = _AppColumn(changes.add);
+    final keyed = _ProductColumn(1, changes.add, pickerId: 'other');
+    Widget picker(List<SeedWheelColumn> columns) =>
+        seedAppSized(SeedWheelPicker(columns: columns));
+    await tester.pumpWidget(picker([appColumn, keyed]));
+    final selected = _controller(tester);
+    await _press(tester, LogicalKeyboardKey.tab);
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    expect(changes, [1]);
+
+    await tester.pumpWidget(picker([keyed, appColumn]));
+    await tester.pumpAndSettle();
+    expect(_controller(tester, 1), same(selected));
+    expect(selected.selectedItem, 1);
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    expect(changes, [1, 0]);
+  });
+
   testWidgets('custom numeric id coexists with picker reorder identity', (
     tester,
   ) async {
