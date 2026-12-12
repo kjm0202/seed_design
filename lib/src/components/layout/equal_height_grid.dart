@@ -4,7 +4,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 /// Internal bounded-width grid with equally tall, content-sized tracks.
-/// Measures real children so slots can use LayoutBuilder without an intrinsic pass.
+/// Measures natural child sizes so slots can use LayoutBuilder.
 class EqualHeightGrid extends MultiChildRenderObjectWidget {
   /// Lays out [children] in reading order with equal column widths.
   const EqualHeightGrid({
@@ -82,6 +82,38 @@ class _GridLayout extends RenderFlex {
   int get _rows => (childCount + _columns - 1) ~/ _columns;
   double get _totalGap => math.max(0, _rows - 1) * spacing;
 
+  // A max-fit OverflowBox sizes itself to the available height. Measure its
+  // content before giving it the final track height, even under a clip or
+  // a stack of decorations. Positioned layers don't size their stack.
+  bool _needsBoundedHeight(RenderBox child) {
+    if (child is RenderConstrainedOverflowBox) {
+      return child.fit == OverflowBoxFit.max;
+    }
+    if (child is RenderStack) {
+      for (
+        var layer = child.firstChild;
+        layer != null;
+        layer = child.childAfter(layer)
+      ) {
+        if (!(layer.parentData! as StackParentData).isPositioned &&
+            _needsBoundedHeight(layer)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (child is RenderConstrainedBox &&
+        child.additionalConstraints.hasBoundedHeight) {
+      return false;
+    }
+    final content = switch (child) {
+      RenderProxyBox() => child.child,
+      RenderShiftedBox() => child.child,
+      _ => null,
+    };
+    return content != null && _needsBoundedHeight(content);
+  }
+
   @override
   double computeMinIntrinsicWidth(double height) =>
       _useColumnLayout ? super.computeMinIntrinsicWidth(height) : 0;
@@ -112,7 +144,10 @@ class _GridLayout extends RenderFlex {
     final cell = BoxConstraints.tightFor(width: _cellWidth(constraints));
     var tallest = 0.0;
     for (var child = firstChild; child != null; child = childAfter(child)) {
-      tallest = math.max(tallest, child.getDryLayout(cell).height);
+      final height = _needsBoundedHeight(child)
+          ? child.getMaxIntrinsicHeight(cell.maxWidth)
+          : child.getDryLayout(cell).height;
+      tallest = math.max(tallest, height);
     }
     return constraints.constrain(
       Size(constraints.maxWidth, _rows * tallest + _totalGap),
@@ -138,11 +173,17 @@ class _GridLayout extends RenderFlex {
     }
     final width = _cellWidth(constraints);
     final cell = BoxConstraints.tightFor(width: width);
+    Set<RenderBox>? deferred;
     if (constraints.hasTightHeight) {
       size = constraints.biggest;
     } else {
       var tallest = 0.0;
       for (var child = firstChild; child != null; child = childAfter(child)) {
+        if (_needsBoundedHeight(child)) {
+          (deferred ??= {}).add(child);
+          tallest = math.max(tallest, child.getMaxIntrinsicHeight(width));
+          continue;
+        }
         child.layout(cell, parentUsesSize: true);
         tallest = math.max(tallest, child.size.height);
       }
@@ -159,7 +200,9 @@ class _GridLayout extends RenderFlex {
       child != null;
       child = childAfter(child), index++
     ) {
-      if (constraints.hasTightHeight || child.size.height > height) {
+      if (constraints.hasTightHeight ||
+          (deferred?.contains(child) ?? false) ||
+          child.size.height > height) {
         child.layout(BoxConstraints.tightFor(width: width, height: height));
       } else if (child.size.height < height) {
         // Short segments can grow again when their label or text scale changes.

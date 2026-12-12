@@ -6,6 +6,44 @@ import 'package:seed_design/seed_design.dart';
 import '../../support/seed_test_host.dart';
 
 void main() {
+  testWidgets('overflowing cards and dynamic content share a finite height', (
+    tester,
+  ) async {
+    Widget group(double height) => seedAppSized(
+      SingleChildScrollView(
+        child: SeedSelectBoxGroup(
+          columns: 2,
+          children: [
+            Stack(
+              children: [
+                ClipRect(
+                  child: OverflowBox(
+                    minWidth: 180,
+                    maxWidth: 180,
+                    child: SizedBox(height: height),
+                  ),
+                ),
+                const Positioned.fill(child: SizedBox()),
+              ],
+            ),
+            LayoutBuilder(
+              builder: (context, constraints) => const SizedBox(height: 64),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    for (final height in [32.0, 96.0, 48.0]) {
+      await tester.pumpWidget(group(height));
+      final grid = find.byType(SeedSelectBoxGroup);
+      final stack = find.descendant(of: grid, matching: find.byType(Stack));
+      final expectedHeight = height < 64 ? 64.0 : height;
+      expect(tester.getSize(stack), Size(144, expectedHeight));
+      expect(tester.getSize(grid).height, expectedHeight);
+    }
+  });
+
   for (final (before, after, selectedTitle) in [
     (1, 2, 'B'),
     (2, 1, 'B'),
