@@ -75,15 +75,15 @@ class _LegacyLoopColumn extends _CustomColumn {
   bool get looping => true;
 }
 
-class _AppColumn implements SeedWheelColumn {
-  _AppColumn(this.onChanged);
+abstract class _AppColumnBase implements SeedWheelColumn {
+  _AppColumnBase(this.onChanged, {this.index});
 
   @override
   final ValueChanged<int> onChanged;
   @override
   final int itemCount = 3, initialIndex = 2, flex = 1;
   @override
-  final int? index = null;
+  final int? index;
   @override
   final bool enabled = true, readOnly = false, loop = false, looping = false;
   @override
@@ -94,8 +94,6 @@ class _AppColumn implements SeedWheelColumn {
   final double? width = null;
   @override
   final AlignmentGeometry alignment = Alignment.center;
-  @override
-  final valueChangeBehavior = SeedWheelPickerValueChangeBehavior.auto;
   @override
   final ValueChanged<int>? onIndexChanged = null;
   @override
@@ -116,7 +114,41 @@ class _AppColumn implements SeedWheelColumn {
   ) => buildItem(context, index, isSelected);
 }
 
+class _LegacyAppColumn extends _AppColumnBase {
+  _LegacyAppColumn(super.onChanged, {required super.index});
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _AppColumn extends _AppColumnBase {
+  _AppColumn(super.onChanged);
+
+  @override
+  final valueChangeBehavior = SeedWheelPickerValueChangeBehavior.auto;
+}
+
 void main() {
+  testWidgets(
+    'controlled legacy columns synchronize without a transition getter',
+    (tester) async {
+      final changes = <int>[];
+      Widget picker(int index) => seedAppSized(
+        SeedWheelPicker(columns: [_LegacyAppColumn(changes.add, index: index)]),
+      );
+      await tester.pumpWidget(picker(1));
+      expect(_controller(tester).selectedItem, 1);
+      await tester.pumpWidget(picker(0));
+      await tester.pumpAndSettle();
+      expect(_controller(tester).selectedItem, 0);
+      expect(changes, isEmpty);
+      await _press(tester, LogicalKeyboardKey.tab);
+      await _press(tester, LogicalKeyboardKey.arrowDown);
+      expect(changes, [1]);
+      expect(_controller(tester).selectedItem, 0);
+    },
+  );
+
   testWidgets('an implemented column keeps its selection on reorder', (
     tester,
   ) async {

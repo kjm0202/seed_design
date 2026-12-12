@@ -287,11 +287,23 @@ abstract class SeedWheelColumn {
 }
 
 extension _ColumnState on SeedWheelColumn {
-  String? get _reorderId {
-    // An external `implements SeedWheelColumn` has no superclass constructor
-    // or private ID field. It participates in unkeyed reconciliation.
+  bool get _usesSmoothUpdates {
+    if (index == null) return false;
     try {
-      return _columnId;
+      return valueChangeBehavior == SeedWheelPickerValueChangeBehavior.smooth;
+    } on NoSuchMethodError {
+      // A 2.2.0 implementation with noSuchMethod can lack this newer getter.
+      // Propagate errors from overrides on actual SeedWheelColumn subclasses.
+      if (_pickerIdentity != null) rethrow;
+      return false;
+    }
+  }
+
+  // An unkeyed subclass has a null ID. A direct implementation has no
+  // constructor-backed identity at all, even if it defines its own public ID.
+  ({String? id})? get _pickerIdentity {
+    try {
+      return (id: _columnId);
     } on NoSuchMethodError {
       return null;
     }
@@ -626,7 +638,7 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
     final reserved = reusedKeys.toSet();
     final keys = <LocalKey>[
       for (var i = 0; i < columns.length; i++)
-        if (columns[i]._reorderId case final id?)
+        if (columns[i]._pickerIdentity?.id case final id?)
           ValueKey<String>(id)
         else if (reusedKeys[i] case final key?)
           key
@@ -722,10 +734,7 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
       final externalMove =
           sameWheel && _externalMoves.containsKey(previousController);
       final useSmooth =
-          column.index != null &&
-          column.valueChangeBehavior ==
-              SeedWheelPickerValueChangeBehavior.smooth &&
-          !MediaQuery.disableAnimationsOf(context);
+          column._usesSmoothUpdates && !MediaQuery.disableAnimationsOf(context);
       final updateSmoothly =
           sameWheel &&
           useSmooth &&
@@ -925,8 +934,7 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
         return;
       }
       final animate =
-          current.valueChangeBehavior ==
-              SeedWheelPickerValueChangeBehavior.smooth &&
+          current._usesSmoothUpdates &&
           !MediaQuery.disableAnimationsOf(context);
       var scrollTarget = target;
       if (animate && current.loop) {
@@ -1068,10 +1076,7 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
                         _columnKeys[colIdx],
                         FocusNode.new,
                       );
-                      final canSyncSmoothly =
-                          col.index != null &&
-                          col.valueChangeBehavior ==
-                              SeedWheelPickerValueChangeBehavior.smooth;
+                      final canSyncSmoothly = col._usesSmoothUpdates;
                       void syncAfterPointerRelease(PointerEvent _) {
                         final index = _controllers.indexOf(controller);
                         if (index != -1 &&
