@@ -152,6 +152,7 @@ Future<void> _dragEdge(
 }) async {
   final center = tester.getCenter(find.byKey(ValueKey(id)));
   final gesture = await tester.startGesture(center);
+  await tester.pump(const Duration(milliseconds: 250));
   await gesture.moveTo(Offset(edgeX, center.dy));
   await tester.pump(const Duration(milliseconds: 160));
   for (var frame = 0; frame < 75; ++frame) {
@@ -833,8 +834,7 @@ void main() {
             final position = _position(tester, strip);
             while (item('b1-movable').evaluate().isEmpty &&
                 position.pixels > position.minScrollExtent) {
-              // Dragging a preview now reorders it. Scroll the viewport to
-              // bring this tile into the cache before requesting reveal.
+              // Bring the off-screen tile into the cache before requesting reveal.
               final before = position.pixels;
               await tester.sendEventToBinding(
                 PointerScrollEvent(

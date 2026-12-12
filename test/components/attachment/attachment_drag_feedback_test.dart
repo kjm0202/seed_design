@@ -57,6 +57,7 @@ Future<TestGesture> _startDrag(WidgetTester tester, String id) async {
   final gesture = await tester.startGesture(
     tester.getCenter(find.byKey(ValueKey(id))),
   );
+  await tester.pump(const Duration(milliseconds: 250));
   await gesture.moveBy(const Offset(24, 0));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));

@@ -398,6 +398,7 @@ class SeedAttachmentInput extends StatelessWidget {
   final bool readOnly;
 
   /// Reorder handler; null disables dragging.
+  /// Touch users hold a tile for 250 ms to reorder or swipe to scroll.
   /// The destination index follows ReorderableListView's before-removal convention.
   final ReorderCallback? onReorder;
 
@@ -1286,6 +1287,8 @@ class _AttachmentReorderListState extends State<_AttachmentReorderList> {
             ? SeedReorderableDragStartListener(
                 index: display,
                 axis: Axis.horizontal,
+                // React's PointerSensor lets a swipe scroll before pickup.
+                touchHold: (delay: Duration(milliseconds: 250), tolerance: 5),
                 child: preview,
               )
             : preview,

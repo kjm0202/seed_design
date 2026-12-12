@@ -138,6 +138,7 @@ Future<void> holdDragAtEdge(
   double frameMs = 16,
 }) async {
   final gesture = await tester.startGesture(start);
+  await tester.pump(const Duration(milliseconds: 250));
   await gesture.moveTo(Offset(edgeX, start.dy));
   await tester.pump(const Duration(milliseconds: 160));
   for (var i = 0; i < frames; i++) {
@@ -248,6 +249,7 @@ Future<void> _dragToEdge(
 }) async {
   final start = tester.getCenter(find.byKey(ValueKey(itemId)));
   final gesture = await tester.startGesture(start);
+  await tester.pump(const Duration(milliseconds: 250));
   await gesture.moveTo(Offset(edgeX, start.dy));
   await tester.pump(const Duration(milliseconds: 160));
   for (var frame = 0; frame < 75; ++frame) {
@@ -303,7 +305,7 @@ Future<void> _pumpAutoscrollFrames(WidgetTester tester) async {
 
 void main() {
   group('pointer reorder', () {
-    testWidgets('Horizontal drag immediately changes the actual image order', (
+    testWidgets('Holding a tile then dragging reorders the images', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(390, 540);
@@ -339,6 +341,7 @@ void main() {
       expect(entries.first.id, 'item-0');
       final firstItem = find.byKey(const ValueKey('item-0'));
       final gesture = await tester.startGesture(tester.getCenter(firstItem));
+      await tester.pump(const Duration(milliseconds: 250));
       await gesture.moveBy(const Offset(190, 0));
       await tester.pump();
       expect(firstItem, findsOneWidget);

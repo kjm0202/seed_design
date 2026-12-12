@@ -58,8 +58,7 @@ class _DragHarnessState extends State<_DragHarness> {
 
 Future<TestGesture> _pickupA(WidgetTester tester) async {
   final gesture = await tester.startGesture(tester.getCenter(_tile('A')));
-  // Match the historical repro and verify we have a live proxy before
-  // replacing the entries. The regular drag test covers pickup without delay.
+  // Verify a live proxy before replacing the entries.
   await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
   await gesture.moveBy(const Offset(28, 0));
   await tester.pump();
@@ -90,6 +89,7 @@ void main() {
 
     // A new gesture still uses the new list and its current indices.
     final next = await tester.startGesture(tester.getCenter(_tile('B')));
+    await tester.pump(const Duration(milliseconds: 250));
     await next.moveTo(target + const Offset(70, 0));
     await tester.pump();
     await next.up();
@@ -167,6 +167,26 @@ void main() {
     expect(key.currentState!.moved, isEmpty);
     expect(_ids(key.currentState!.entries), 'AB');
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a swipe on a movable tile scrolls without reordering', (
+    tester,
+  ) async {
+    final key = GlobalKey<_DragHarnessState>();
+    await tester.pumpWidget(_app(_DragHarness(key: key, width: 210)));
+    final scroll = tester.state<ScrollableState>(find.byType(Scrollable));
+    final gesture = await tester.startGesture(tester.getCenter(_tile('B')));
+    // Moving past 5 px just before pickup disarms it even if we pause.
+    await tester.pump(const Duration(milliseconds: 249));
+    await gesture.moveBy(const Offset(-6, 0));
+    await tester.pump(const Duration(milliseconds: 16));
+    await gesture.moveBy(const Offset(-100, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(scroll.position.pixels, greaterThan(0));
+    expect(key.currentState!.moved, isEmpty);
+    expect(_ids(key.currentState!.entries), 'ABC');
   });
 
   testWidgets('a touch pan between tiles scrolls the attachment strip', (

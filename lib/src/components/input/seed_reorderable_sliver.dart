@@ -1026,6 +1026,7 @@ class SeedReorderableDragStartListener extends StatelessWidget {
     required this.child,
     required this.index,
     this.axis,
+    this.touchHold,
     this.enabled = true,
   });
 
@@ -1038,6 +1039,9 @@ class SeedReorderableDragStartListener extends StatelessWidget {
 
   /// Restricts recognition to movement along this axis when specified.
   final Axis? axis;
+
+  /// When set, a touch must stay within the tolerance until the delay elapses.
+  final ({Duration delay, double tolerance})? touchHold;
 
   /// Whether the [child] item can be dragged and moved in the list.
   ///
@@ -1072,14 +1076,20 @@ class SeedReorderableDragStartListener extends StatelessWidget {
   }
 
   void _startDragging(BuildContext context, PointerDownEvent event) {
-    final DeviceGestureSettings? gestureSettings =
-        MediaQuery.maybeGestureSettingsOf(context);
-    final SeedSliverReorderableListState? list =
-        SeedSliverReorderableList.maybeOf(context);
-    list?.startItemDragReorder(
+    final list = SeedSliverReorderableList.maybeOf(context);
+    if (list == null) return;
+    final hold = touchHold;
+    final recognizer = event.kind == PointerDeviceKind.touch && hold != null
+        ? (DelayedMultiDragGestureRecognizer(
+            delay: hold.delay,
+            debugOwner: this,
+          )..gestureSettings = DeviceGestureSettings(touchSlop: hold.tolerance))
+        : (createRecognizer()
+            ..gestureSettings = MediaQuery.maybeGestureSettingsOf(context));
+    list.startItemDragReorder(
       index: index,
       event: event,
-      recognizer: createRecognizer()..gestureSettings = gestureSettings,
+      recognizer: recognizer,
     );
   }
 }
