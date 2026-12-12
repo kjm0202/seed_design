@@ -162,18 +162,19 @@ class SeedGridItem extends ParentDataWidget<SeedGridParentData> {
   @override
   void applyParentData(RenderObject renderObject) {
     final data = renderObject.parentData! as SeedGridParentData;
+    final negativeEnds = _negativeColumnEnd == null && _negativeRowEnd == null
+        ? null
+        : (column: _negativeColumnEnd, row: _negativeRowEnd);
     if (data.column != column ||
         data.row != row ||
         data.columnSpan != columnSpan ||
         data.rowSpan != rowSpan ||
-        data._negativeColumnEnd != _negativeColumnEnd ||
-        data._negativeRowEnd != _negativeRowEnd) {
+        _negativeGridEnds[data] != negativeEnds) {
       data.column = column;
       data.row = row;
       data.columnSpan = columnSpan;
       data.rowSpan = rowSpan;
-      data._negativeColumnEnd = _negativeColumnEnd;
-      data._negativeRowEnd = _negativeRowEnd;
+      _negativeGridEnds[data] = negativeEnds;
       renderObject.parent?.markNeedsLayout();
     }
   }
@@ -189,9 +190,11 @@ class SeedGridParentData extends ContainerBoxParentData<RenderBox> {
 
   /// Column and row spans; each defaults to one.
   int columnSpan = 1, rowSpan = 1;
-
-  int? _negativeColumnEnd, _negativeRowEnd;
 }
+
+// Keep negative ends associated with the parent data, including implementations
+// supplied by clients that only implement its public fields.
+final _negativeGridEnds = Expando<({int? column, int? row})>();
 
 typedef _SeedGridCandidate = ({
   RenderBox child,
@@ -314,14 +317,15 @@ class RenderSeedGrid extends RenderBox
       var rowSpan = data.rowSpan == SeedGridItem.full
           ? (_rows ?? 1)
           : data.rowSpan;
-      if (data._negativeColumnEnd case final int end) {
+      final negativeEnds = _negativeGridEnds[data];
+      if (negativeEnds?.column case final int end) {
         (column, columnSpan) = _resolveNegativeEnd(
           column,
           end,
           _hasExplicitColumns ? _columns : 0,
         );
       }
-      if (data._negativeRowEnd case final int end) {
+      if (negativeEnds?.row case final int end) {
         (row, rowSpan) = _resolveNegativeEnd(row, end, _rows ?? 0);
       }
       columnSpan = columnSpan.clamp(1, _columns);
