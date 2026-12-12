@@ -2,7 +2,7 @@
 
 [한국어](https://github.com/kjm0202/seed_design/blob/master/README_ko.md)
 
-An unofficial Flutter port of Karrot(also known as Danggn in Korea)’s [SEED Design](https://seed-design.io/).
+An unofficial Flutter port of Karrot’s [SEED Design](https://seed-design.io/).
 
 [Try the web showcase](https://kjm0202.github.io/seed_design/) in your browser.
 
@@ -12,9 +12,11 @@ An unofficial Flutter port of Karrot(also known as Danggn in Korea)’s [SEED De
 - Dart `>=3.13.0 <4.0.0` (use a Flutter SDK that bundles a Dart version in this range)
 - `material_ui` `>=1.7.0 <2.0.0` (`^1.7.0`)
 
-Current verification SDK: Flutter 3.50.2 (stable, Dart 3.14.2).
+Verified with Flutter 3.50.3 (stable) and Dart 3.14.3.
 
 ## Installation
+
+Upgrading from 2.2.0? Review the [2.3.0 migration notes](https://github.com/kjm0202/seed_design/blob/master/CHANGELOG.md#230) for changes to focus, picker callbacks, modal navigation and custom implementations.
 
 Add these dependencies to your app’s `pubspec.yaml`. Enable
 `uses-material-design` in the same file to bundle the Material icon font used
@@ -25,7 +27,7 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.7.0
-  seed_design: ^2.2.0
+  seed_design: ^2.3.0
 
 flutter:
   uses-material-design: true

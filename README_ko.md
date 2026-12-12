@@ -12,9 +12,11 @@
 - Dart `>=3.13.0 <4.0.0` (이 범위의 Dart를 포함한 Flutter SDK를 사용하세요)
 - `material_ui` `>=1.7.0 <2.0.0` (`^1.7.0`)
 
-현재 검증 SDK는 Flutter 3.50.2(stable, Dart 3.14.2)입니다.
+현재 검증 SDK는 Flutter 3.50.3(stable, Dart 3.14.3)입니다.
 
 ## 설치
+
+2.2.0에서 업데이트한다면 [2.3.0 변경 이력](https://github.com/kjm0202/seed_design/blob/master/CHANGELOG_ko.md#230)에서 포커스, 선택기 콜백, 모달 내비게이션과 사용자 정의 타입의 변경 사항을 확인하세요.
 
 앱의 `pubspec.yaml`에 의존성을 추가합니다. `Icon(Icons.add)` 등 `Icons`의
 글리프에 필요한 Material 아이콘 폰트를 번들에 포함하려면 같은 파일에
@@ -25,7 +27,7 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.7.0
-  seed_design: ^2.2.0
+  seed_design: ^2.3.0
 
 flutter:
   uses-material-design: true

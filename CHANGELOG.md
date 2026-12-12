@@ -1,51 +1,78 @@
-## Unreleased
+## 2.3.0
 
-Based on SEED Design React/CSS 3.5.0, cross-checked against Lynx React 1.5.0.
+This release adds keyboard-aware form layouts, finer control over pickers and richer accessibility labels. It targets SEED Design React and CSS 3.5.0, with mobile interactions checked against Lynx React 1.5.0. The minimum versions remain Flutter 3.47.0 and Dart 3.13.0.
 
-### Changes
+### Upgrading from 2.2.0
 
-- **Segmented Text Input:** Each segment accepts `onTap`, including repeated taps on a focused read-only segment for an external keypad.
-- **Wheel Picker:** Pass a stable `id` to retain a column's selection, scroll position, and focus across reordering. Custom columns can pass `super(id: ...)` and keep their own `id` field of any type.
-- **Wheel Picker:** Set a value-based or index-based column's `valueChangeBehavior` to `SeedWheelPickerValueChangeBehavior.smooth` to animate external selection updates. The default remains immediate.
-- **List:** Checkbox and switch rows accept `checked`, `defaultChecked`, and `onCheckedChange`. Checkbox rows also accept `indeterminate` for a mixed visual and accessibility state. Existing `value` and `onChanged` calls retain their controlled behavior.
-- **Pressable:** Keep keyboard focus on the current control after a touch or stylus tap; keyboard activation, accessibility activation, and mouse or trackpad clicks still focus the pressed control. To focus it on touch as before, pass a `FocusNode` and call its `requestFocus()` in `onTap`.
-- **Text Input:** Focus an editable input when its padding or decoration is tapped, without treating the tap as outside the field; clearing it by touch no longer takes focus away from the editor.
-- **Field:** Scale the gap before the field indicator with the label's text size.
-- **Toggle Button / Reaction Button:** Use disabled colors for controlled buttons with no change handler, matching their existing disabled behavior.
-- **Scroll Area:** When the scroll area itself has focus, use Home/End to jump to either end and Page Up/Page Down or Shift+Space/Space to scroll one viewport.
-- **Bottom Sheet:** Keep the default height within 90% of the available layer and clear of the top safe area, including above the keyboard; non-snapping sheets yield when pulled upward, and the close button shrinks on press rather than hover. Drag a snapping sheet below its minimum snap from the handle or a scrolled-to-top body to dismiss it by distance or speed, subject to `handleOnly` and `dragDismissible`.
-- **Menu Sheet:** `showSeedMenuSheet` now accepts `bool? showCancelButton`: omitted or null hides Cancel only when drag dismissal is available; existing calls still compile, and `showCancelButton: true` restores the always-visible button. The default height respects the layer and safe area, presses scale item content and the close button, and dividers no longer add height.
-- **Dialog:** Fade the backdrop in and out with the SEED enter and exit curves.
-- **Anchored overlays:** Keep popups inside the safe area and above the keyboard even when the anchor is inside a `SafeArea`.
-- **Menu / Popover:** Use the SEED enter and exit curves; menus also use size-specific group heading and trailing icon spacing, with space above and below group dividers.
-- **Select:** Honor a parent-controlled `open` even when disabled or read-only, without enabling user edits; retain the invalid outline when disabled and ease the chevron rotation. Use the option's `label` as its accessible name only when its custom label has no name of its own.
-- **Input Button / Field Button:** Disabled `SeedInputButton` and `SeedFieldButton` controls now show the critical-colored 2px outline when invalid.
-- **Wheel Picker:** Highlight only the part of a default label inside the selection band, and expose the last settled value to assistive technology until the next selection settles.
-- **Time Picker:** Move to 1 and 12 with Home and End in the 12-hour column without changing scroll order, and read hours and minutes using their displayed locale format. A full-day turn no longer reports an unchanged time.
-- **Date Picker:** Apply the last year/month choice when the wheel closes. Set `commitWheelOnClose: false` to keep immediate updates with each settled choice. The wheel announces localized year and month labels, and the week and two-week popovers use rounded surfaces and full-width selection bands.
-- **Slider:** Preserve each range thumb's index for accessible value formatting even when the thumbs overlap, and size the marker row to its text rather than a fixed height.
-- **Attachments:** Drag within 24px of the scroll edge to auto-scroll; reduced motion skips gap and drop animations, and unchanged additions or reorders no longer trigger `onEntriesChange`. Upload previews announce filenames, sortable items offer accessible remove and retry actions when their buttons are enabled, and failed items show their preview or file details unless you supply `onRetry` to show the retry button.
-- **Attachments:** When the remove button is visible, file tiles and loading and error overlays also have a transparent cutout around it. Setting a file tile to read-only preserves its opacity and applies the disabled foreground color to the icon, filename, and size. Read-only image tiles still use 50% opacity.
-- **Pull to refresh:** Ease the content and indicator back into place over 300ms.
-- **Floating Action Button:** Fade the label and animate the icon size and spacing when expanding or collapsing.
-- **Chip:** Expose a toggle chip as a checkbox rather than both a button and a checkbox; regular chips remain buttons.
-- **Tabs:** Move and resize the line indicator with the swipe without extra selection callbacks, fade line label colors over 200ms, and skip disabled pages in one swipe. Chip tabs grow for larger text and use the weak stroke for unselected outline tabs.
-- **Top Navigation:** Limit Cupertino app bar text buttons to 96 logical pixels by default; set `maxWidth: double.infinity` for the previous uncapped label. Android app bars and standalone buttons are unchanged.
-- **Checkbox / Radio / Switch:** Animate check and radio mark background colors and switch track color and opacity; list rows no longer shrink their marks twice when pressed.
-- **Segmented Control:** Give every segment the full row height even beside a wrapped label, transition pressed background and label colors, and attach the notification dot without shifting the label.
-- **SelectBox:** Preserve footer input across collapse and expansion and match all rows of a multi-column group to the tallest card. Custom labels inherit title styling, and disabled radio marks distinguish selected and unselected states.
-- **SelectBox:** Arrow keys, Home, and End follow the current card order after a keyed reorder. `SeedSelectBoxGroupScope` and `SeedSelectBoxFocusCoordinator` are deprecated and remain available for existing callers. Use `SeedSelectBoxGroup.radio` to configure radio cards and their keyboard navigation.
-- **Avatar:** Use `SeedAvatar.inheritSize()` to follow the nearest stack's size, with a 48px fallback. `SeedAvatar(size:)` retains its 2.x non-null parameter and 48px default, including for subclasses. The public `size` field reports the configured preset. Badges follow the avatar's layout bounds when compressed and remain visible in a stack.
-- **Avatar Stack:** Ordinary children retain fixed square cells. Direct avatars use their requested size, so use `SeedAvatar.inheritSize()` to keep them the same size as the stack. Keyed children retain state when reordered. A zero or negative `maxVisible` shows only the overflow badge for a non-empty stack.
-- **Image Frame:** Show `loading` or, if omitted, `fallback` until the first image frame arrives. The reaction button reports a toggled state and scales its 24px heart without shrinking its 40px touch target.
-- **Notification Badge:** Prefer the badge's explicit size for its appearance while keeping its position relative to the positioner's size.
-- **Callout:** Keep inline links at their normal size while pressed.
-- **Page Banner:** Pressing the banner body no longer shrinks its separate close button.
-- **List:** Let the parent background show through while preserving row highlights and pressed colors; wrap the list in a `ColoredBox` using `layerDefault` for the old surface. Header suffixes now sit at least 10px from the title.
-- **Accordion / Collapsible:** Leave Accordion body padding and background to the caller (wrap the content in `Padding` and a `ColoredBox` to restore them); the body expands from the top and separated card borders no longer increase header size. Both components remove the body from the accessibility tree as soon as closing starts, without shortening the visual transition.
-- **Tag Group:** Use `" · "` as the default separator without fixed padding; with `truncate: false`, wrap the separator with the following tag. For the previous fixed gap, pass a `separatorWidget` with 4px horizontal padding around `Text('·')`.
-- **Text:** Default to an ellipsis when `SeedText.maxLines` is set; pass `overflow: TextOverflow.clip` to keep clipping.
-- **Scroll Fog:** A directional size of zero on `SeedScrollFogMask` now falls back to the shared `size`; exclude that edge from `placement` to turn its fog off.
+The constraint `^2.2.0` allows this update. Run `flutter analyze` after upgrading and check these defaults before shipping your app.
+
+| Area | What changed | How to keep the previous behavior |
+| --- | --- | --- |
+| Date Picker | The year and month wheels now apply the final choice once on close. Closing an untouched wheel preserves external changes to `viewDate`. | Set `commitWheelOnClose: false` for immediate updates. A year the parent rejects no longer carries over to the next month selection. |
+| Modal triggers | Dialogs, sheets and modal side panels opened by triggers now use the root navigator by default. | Set `useRootNavigator: false` on the trigger to open in the nearest navigator. |
+| Menu Sheet | `showSeedMenuSheet` hides Cancel by default when drag dismissal is available. Tab still reveals the close action above the bottom safe area. | Pass `showCancelButton: true` to keep Cancel visible. |
+| Pressable | Touch and stylus taps leave keyboard focus where it is. Mouse, trackpad, keyboard and accessibility activation still request focus. | Pass a `FocusNode` and call `requestFocus()` in `onTap` when touch should move focus. |
+| Quantity Picker | Narrowing the bounds of an uncontrolled picker preserves its current value, even if it falls outside the new range. | To clamp immediately, supply a controlled `value` within the new bounds. |
+| Text | `SeedText` defaults to an ellipsis when `maxLines` is set. | Pass `overflow: TextOverflow.clip` for clipping. |
+| Top Navigation | Cupertino app bar text buttons now cap labels at 96 logical pixels. Android and standalone buttons are unchanged. | Pass `maxWidth: double.infinity` to remove the cap. |
+
+#### Source compatibility
+
+No existing public names were removed. Some 2.2.0 patterns can still fail to compile.
+
+- **Theme collections.** `SeedColorScheme`, `SeedTypography` and `SeedShadows` now compare by value. They can still be constructed with `const`, but cannot be keys in a const map or elements in a const set. Use a non-const collection, a string or enum key, or `Map.identity()` for identity-based caches.
+- **Custom implementations.** Classes using `implements` must provide the new members of the types they implement. For example, a custom `SeedWheelColumn` can return `SeedWheelPickerValueChangeBehavior.auto` from `valueChangeBehavior`. Legacy implementations that forward this missing getter to `noSuchMethod` and throw `NoSuchMethodError` now use immediate updates. A subclass can keep its own `id` field of any type.
+- **List subclasses.** The `value` argument of `SeedCheckListItem` and `SeedSwitchListItem` is now optional. Use `required bool super.value` if your constructor needs a non-null argument. Reading `value` still returns `bool`.
+- **Wrappers and names.** If you reassign a variable inferred from a constructor tear-off, give it the function type your app needs or update its wrapper to accept the new optional arguments. Check overrides and extensions for name collisions. Qualify ambiguous imports with a prefix.
+- **Deprecated.** Use `SeedSelectBoxGroup.radio` in place of `SeedSelectBoxGroupScope` and `SeedSelectBoxFocusCoordinator`. Both helpers remain available.
+
+Release builds now reject invalid inputs with `ArgumentError`. Use 2–4 segments in `SeedSegmentedControl`, positive grid track counts and table page sizes, and `min <= max` in `SeedQuantityPicker`.
+
+### Themes and Material integration
+
+- **Material colors.** The default Material `FilledButton` adjusts its foreground for at least 4.5:1 contrast on opaque fills. This can change the text color on a brand button. Material dialogs and modal sheets use the SEED overlay color by default.
+- **Typography.** `withSeedDesign(fontFamily: ...)` also updates `primaryTextTheme`. `SeedTypography.toTextTheme()` uses zero when letter spacing is unspecified. Check wrapping and golden images if your app relied on Material spacing.
+- **Custom themes.** Skeletons support custom color schemes during theme transitions. Set the same `inherit` value on both text styles for continuous interpolation.
+
+### Forms and pickers
+
+- **Keyboard and text input.** `SeedKeyboardAvoidingScrollView` keeps a fixed footer above the keyboard and scrolls the focused field into view. Tapping an editable field's padding focuses it. Clearing text by touch preserves focus. Field indicator spacing follows the label's text scale.
+- **Segmented input.** `SeedSegmentedTextInputSegment.onTap` also fires on repeated taps of a focused read-only segment, useful for an external keypad. Unicode edits preserve character boundaries. Custom form field states support editing, saving and resetting.
+- **Wheel Picker.** Give each recreated column a stable, unique `id` to preserve selection, scroll and focus across reordering. Subclasses can pass `super(id: ...)`. External updates are immediate by default. Set `valueChangeBehavior: SeedWheelPickerValueChangeBehavior.smooth` on the column to animate them. Set `hapticFeedback: false` on the picker to disable haptics. Only the selected band of a default label is highlighted, and assistive technology reads the last settled value.
+- **Date and time.** Calendar days include the weekday in spoken labels. Year and month labels follow the locale, including script-specific formats. Weekly and two-week popovers use rounded surfaces and full-width selection bands. In 12-hour mode, Home and End select 1 and 12. A full-day turn no longer emits an unchanged time.
+- **Select.** Parent-controlled `open` works on disabled and read-only controls while edits stay blocked. Custom options retain their accessible names. A disabled, invalid control keeps its error outline. `SeedSelectFormField.restorationValueCodec` supports restoring custom values.
+- **List controls.** Check and switch rows accept `checked`, `defaultChecked` and `onCheckedChange`. Check rows also support `indeterminate`. Existing `value` and `onChanged` calls remain controlled. Checkmarks, radio marks and switches animate color changes without double scaling in rows. Checkbox groups support intrinsic sizing, and custom labels can include a `Spacer`.
+- **Select Box.** Multi-column groups match the tallest card even inside a scroll view. Footer input survives collapse and expansion. Keyboard navigation follows the current keyed order. Custom labels inherit title styling.
+- **Slider and quantity.** `thumbSemanticsLabelBuilder` identifies each range thumb even when they overlap. Marker rows follow text height. Quantity buttons accept `incrementSemanticsLabel` and `decrementSemanticsLabel`.
+
+### Attachments and images
+
+- **Reordering.** Swipe on a tile to scroll or hold it for 250 ms before dragging to reorder. Mouse drags start immediately. Drag within 24 logical pixels of an edge to auto-scroll. Reduced motion skips gap and drop animations. Unchanged additions and reorders no longer emit `onEntriesChange`.
+- **Previews.** Failed uploads keep their preview or file details. Supply `onRetry` to show Retry. Sortable items expose enabled remove and retry actions to assistive technology. Customize previews and duration badges with `previewSemanticLabelBuilder`, `durationBadge` and `durationSemanticsLabel`. File tiles and overlays leave a cutout for Remove. Read-only files keep full opacity and use disabled foreground colors. Read-only images stay at 50%.
+- **Avatar.** Direct avatars in a stack keep their requested size. Use `SeedAvatar.inheritSize()` to follow the stack, with a 48-pixel fallback. The regular constructor still defaults to 48. Keyed children retain state when reordered. A non-empty stack with `maxVisible <= 0` shows only the overflow badge. Track loading with `onLoadingStatusChange` and `SeedAvatarImageLoadingStatus`, and supply a `semanticLabel`.
+- **Image Frame.** Show `loading` or `fallback` until the first frame arrives. Use `bleed` to extend the image and `SeedImageFrameFloater.safeArea` to keep controls inset. The heart reports a toggled state and scales inside its 40-pixel touch target.
+
+### Overlays and navigation
+
+- **Bottom Sheet.** The default height stays within 90% of the available layer and clears the top safe area and keyboard. Drag a snapping sheet below its minimum stop from the handle or a body scrolled to the top. Configure this with `handleOnly` and `dragDismissible`. The `onAnimationEnd` callback on `showSeedBottomSheet` reports `true` after entry and `false` after removal.
+- **Dialogs, menus and popovers.** Anchored surfaces stay inside safe areas and above the keyboard. Backdrops and popups follow SEED transition curves. Menu dividers and group headings use the revised spacing. Short side panels keep header and footer actions reachable. Tooltips expose their description on the trigger and restore focus on Escape.
+- **Snackbar.** An action runs at most once per message. Exiting messages stop accepting input and focus. An immediate replacement can discard a queued message before the exit delay finishes.
+- **Tabs.** The line indicator tracks swipe progress without extra selection callbacks. A single swipe skips disabled pages. Label colors fade over 200 ms. Chip tabs grow with text. Call `tabBar.withPreferredSize(context)` on a `SeedTabBar` to account for inherited typography and scaling.
+- **Pagination and segmented controls.** Page changes respect updated bounds. Table pagination templates now recognize `{range}` and `{rowsPerPage}`. Segments keep a full-height hit area when a label wraps, and notification dots no longer shift the label.
+
+### Layout, feedback and accessibility
+
+- **Scrolling.** A focused scroll area supports Home, End, Page Up, Page Down, Space and Shift+Space. A zero directional size in `SeedScrollFogMask` now uses `size`. Exclude the edge from `placement` to disable it.
+- **Pull to refresh.** `onPullStart`, `onPullMove` and `onPullEnd` expose `SeedPullToRefreshDetails`. Customize the indicator with `indicatorBuilder`. The default `displacement` increases from 40 to 44 logical pixels. The indicator returns over 300 ms.
+- **Lists and disclosures.** Lists show the parent background. Wrap them in a `ColoredBox` using `layerDefault` for the previous surface. Accordion bodies leave padding and background to the caller. Wrap content in `Padding` and a `ColoredBox` to restore them. Accordion and Collapsible remove closing content from accessibility traversal immediately.
+- **Typography and spacing.** `SeedFlex` and stacks accept `textBaseline`. `SeedSkeleton.lineHeight` uses a scalable `SeedSkeletonLineHeight` token. Tag groups use `" · "` and wrap the separator with the next tag when `truncate: false`. For the old fixed gap, pass a `separatorWidget` with 4 logical pixels of horizontal padding around `Text('·')`.
+- **Banners and callouts.** Pressing a page banner leaves its close button at full size. Inline callout links no longer shrink when pressed. Use `linkUrl` to expose link semantics.
+- **Buttons and badges.** Controlled toggle and reaction buttons without a handler use disabled colors. Invalid input and field buttons retain the critical outline when disabled. Floating action buttons animate their label and icon. Toggle chips expose a single checkbox role. Customize reaction counts with `countBuilder` and disabled cursors with `disabledMouseCursor`. Notification badges honor explicit sizing. Set `SeedMannerTemp.level` to override the level without changing the temperature.
+- **Localization.** Badges, reaction counts and temperatures use localized digits. Nested translation overrides preserve outer values. `SeedLocalizations` adds `attachmentDurationFormatter`, `datePickerResetLabel` and `unreadNotificationsFormatter`. A picker's own `resetLabel` takes priority.
+
+### Example and web
+
+The Stackflow showcase restores step history and resolves legacy links. When navigating back on iOS, the previous screen brightens in sync with the transition. The Flutter catalog at `/flutter` includes additional widget examples. Static hosting now provides direct entry pages for activity routes. Forms, menus and screen actions remain reachable at larger text sizes.
 
 ## 2.2.0
 
