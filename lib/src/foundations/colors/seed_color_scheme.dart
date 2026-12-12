@@ -1130,10 +1130,6 @@ class SeedColorScheme extends ThemeExtension<SeedColorScheme> {
   /// Whether [brightness] is [Brightness.dark].
   bool get isDark => brightness == Brightness.dark;
 
-  _SkeletonPalette get _effectiveSkeletonPalette =>
-      _skeletonPalette ??
-      (isDark ? _darkSkeletonPalette : _lightSkeletonPalette);
-
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -1243,6 +1239,15 @@ final _darkSkeletonPalette = (
   neutralShimmer: SeedGradients.shimmerNeutral(isDark: true),
   magicShimmer: SeedGradients.shimmerMagic(isDark: true),
 );
+
+extension _SkeletonPaletteResolution on SeedColorScheme {
+  _SkeletonPalette get _effectiveSkeletonPalette {
+    // Only the private constructor can install an interpolated palette.
+    // External implementations expose just the public brightness and roles.
+    final palette = runtimeType == SeedColorScheme ? _skeletonPalette : null;
+    return palette ?? (isDark ? _darkSkeletonPalette : _lightSkeletonPalette);
+  }
+}
 
 /// Internal access to interpolated recipe colors for `SeedSkeleton`.
 extension SeedSkeletonColorTokens on SeedColorScheme {

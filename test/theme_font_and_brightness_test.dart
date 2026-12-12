@@ -11,6 +11,29 @@ class _CustomMagicBackground extends SeedBgColors {
   Color get magicWeak => _customMagic;
 }
 
+class _AppColorScheme extends ThemeExtension<SeedColorScheme>
+    implements SeedColorScheme {
+  const _AppColorScheme();
+
+  @override
+  Brightness get brightness => Brightness.dark;
+  @override
+  bool get isDark => true;
+  @override
+  SeedFgColors get fg => const SeedFgColors.dark();
+  @override
+  SeedBgColors get bg => const _CustomMagicBackground();
+  @override
+  SeedStrokeColors get stroke => const SeedStrokeColors.dark();
+  @override
+  SeedMannerTempColors get mannerTemp => const SeedMannerTempColors.dark();
+  @override
+  SeedBannerColors get banner => const SeedBannerColors.dark();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   testWidgets('app font override retains package fallback resource keys', (
     tester,
@@ -213,6 +236,18 @@ void main() {
                       as BoxDecoration)
                   .gradient!
               as LinearGradient;
+
+      // An app implementing the public interface has no internal palette.
+      final appTheme = dark.copyWith(extensions: const [_AppColorScheme()]);
+      final midway = ThemeData.lerp(light, appTheme, .5);
+      await pump(midway);
+      expect(
+        baseFor(neutral).color,
+        Color.lerp(SeedPalette.gray200Light, SeedPalette.gray200Dark, .5),
+      );
+      await pump(appTheme);
+      expect(baseFor(neutral).color, SeedPalette.gray200Dark);
+      expect(baseFor(magic).color, _customMagic);
 
       for (final t in [0.0, .49, .50, .51, 1.0]) {
         await pump(ThemeData.lerp(light, dark, t));
