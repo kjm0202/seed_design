@@ -161,7 +161,13 @@ class SeedSegmentedTextInput extends StatefulWidget {
        invalid = false,
        required = false;
 
-  final _SegmentedFormFieldState? _form;
+  final FormFieldState<List<String>>? _form;
+
+  // Custom FormFieldState implementations own their reset behavior.
+  void _attachEditor(_SeedSegmentedTextInputState? editor) {
+    final form = _form;
+    if (form is _SegmentedFormFieldState) form.editor = editor;
+  }
 
   /// Segments, separators and suffix in visual order.
   final List<Widget> children;
@@ -468,7 +474,7 @@ class SeedSegmentedTextInputFormField extends SeedFormField<List<String>> {
            disabled: !enabled,
            readOnly: readOnly,
            child: SeedSegmentedTextInput._form(
-             field as _SegmentedFormFieldState,
+             field,
              value: field.value ?? const <String>[],
              onValueChange: field.didChange,
              size: size,
@@ -681,22 +687,22 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
   @override
   void initState() {
     super.initState();
-    widget._form?.editor = this;
+    widget._attachEditor(this);
   }
 
   @override
   void didUpdateWidget(SeedSegmentedTextInput oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(widget._form, oldWidget._form)) {
-      oldWidget._form?.editor = null;
-      widget._form?.editor = this;
+      oldWidget._attachEditor(null);
+      widget._attachEditor(this);
     }
     _valuesChanged = !listEquals(widget.value, oldWidget.value);
   }
 
   @override
   void dispose() {
-    widget._form?.editor = null;
+    widget._attachEditor(null);
     if (_registeredNode != null) {
       _fieldScope?.unregisterFocusNode?.call(_registeredNode!);
     }

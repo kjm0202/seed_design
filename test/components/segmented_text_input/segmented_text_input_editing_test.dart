@@ -12,6 +12,14 @@ const _textSegments = [
   SeedSegmentedTextInputSegment(length: 6, inputMode: TextInputType.text),
 ];
 
+class _CustomSegmentedField extends SeedSegmentedTextInputFormField {
+  _CustomSegmentedField({required super.onSaved})
+    : super(children: _textSegments, defaultValue: const ['abcde', '']);
+
+  @override
+  FormFieldState<List<String>> createState() => FormFieldState<List<String>>();
+}
+
 Widget _host(Widget child) => MaterialApp(
   theme: SeedThemeData.light(fontFamily: seedTestFontFamily).toThemeData(),
   home: Scaffold(
@@ -80,6 +88,34 @@ void main() {
   setUpAll(loadSeedTestFonts);
 
   group('Editing in forms', () {
+    testWidgets('a custom form state can edit, save and reset segments', (
+      tester,
+    ) async {
+      final form = GlobalKey<FormState>();
+      List<String>? saved;
+      await tester.pumpWidget(
+        _host(
+          Form(
+            key: form,
+            child: _CustomSegmentedField(onSaved: (value) => saved = value),
+          ),
+        ),
+      );
+      await _focus(tester);
+      tester.testTextInput.updateEditingValue(_value('abcdef'));
+      await tester.idle();
+      final prefix = _editor(tester, 1).textEditingValue.text;
+      tester.testTextInput.updateEditingValue(_value('${prefix}x'));
+      form.currentState!.save();
+      expect(saved, ['abcdef', 'x']);
+      await tester.pump();
+
+      form.currentState!.reset();
+      await tester.pumpAndSettle();
+      expect(_text(tester, 0), 'abcde');
+      expect(_text(tester, 1), isEmpty);
+    });
+
     for (final done in [true, false]) {
       testWidgets(
         'commits marked text on ${done ? 'Done' : 'blur'}',
