@@ -139,6 +139,36 @@ void main() {
   });
 
   group('Reaction button', () {
+    testWidgets('image reaction can be tapped without a MediaQuery', (
+      tester,
+    ) async {
+      final changes = <bool>[];
+      await tester.pumpWidget(
+        // The default test View supplies a MediaQuery.
+        RawView(
+          view: tester.view,
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Center(
+              child: SeedImageFrameReactionButton(onPressedChange: changes.add),
+            ),
+          ),
+        ),
+        wrapWithView: false,
+      );
+      expect(tester.takeException(), isNull);
+
+      final button = find.byType(SeedImageFrameReactionButton);
+      expect(MediaQuery.maybeOf(tester.element(button)), isNull);
+      // RawView has no View ancestor for the finder's hit test.
+      await tester.tapAt(
+        tester.getCenter(button, warnIfMissed: false),
+        view: tester.view,
+      );
+      await tester.pumpAndSettle();
+      expect(changes, [true]);
+    });
+
     for (final controlled in [false, true]) {
       testWidgets(
         'image reaction handles two ${controlled ? 'controlled' : 'uncontrolled'} taps before rebuilding',
@@ -230,6 +260,30 @@ void main() {
         expect(tester.getRect(heart).width, 24);
       },
     );
+
+    testWidgets('reduced motion keeps the reaction heart at full size', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        koreanAppCentered(
+          const MediaQuery(
+            data: MediaQueryData(disableAnimations: true),
+            child: SeedImageFrameReactionButton(),
+          ),
+        ),
+      );
+      final button = find.byType(SeedImageFrameReactionButton);
+      final heart = find.descendant(
+        of: button,
+        matching: find.byType(CustomPaint),
+      );
+      final gesture = await tester.startGesture(tester.getCenter(button));
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(heart).width, 24);
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
   });
 
   group('Indicator and icon', () {

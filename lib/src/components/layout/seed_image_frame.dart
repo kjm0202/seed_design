@@ -604,7 +604,7 @@ class _SeedImageFrameReactionButtonState
   Widget build(BuildContext context) {
     const visualSize = Size.square(24);
     final selected = widget.pressed ?? _selected;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     return SeedTouchTarget(
       visualSize: visualSize,
       targetSize: const Size(40, 40),
