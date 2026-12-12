@@ -128,6 +128,77 @@ void main() {
     expect(views, [DateTime(2026, 4)]);
   });
 
+  testWidgets(
+    'immediate wheel discards a rejected year before the next month change',
+    (tester) async {
+      final views = <DateTime>[];
+      await tester.pumpWidget(
+        _host(
+          SeedDatePicker(
+            viewDate: DateTime(2026, 10),
+            firstDate: DateTime(1990),
+            lastDate: DateTime(2040, 12, 31),
+            commitWheelOnClose: false,
+            onViewDateChange: views.add,
+          ),
+        ),
+      );
+      await _tap(tester, 'October 2026');
+      final year =
+          tester
+                  .widget<ListWheelScrollView>(
+                    find.byType(ListWheelScrollView).first,
+                  )
+                  .controller!
+              as FixedExtentScrollController;
+      year.jumpToItem(9);
+      await tester.pumpAndSettle();
+      _monthWheel(tester).jumpToItem(6);
+      await tester.pumpAndSettle();
+      expect(views, [DateTime(1999, 10), DateTime(2026, 7)]);
+      expect(_monthWheel(tester).selectedItem, 9);
+      await _tap(tester, 'October 2026');
+      expect(views, hasLength(2));
+    },
+  );
+
+  testWidgets(
+    'immediate wheel combines same-frame edits then follows the parent',
+    (tester) async {
+      final views = <DateTime>[];
+      final view = ValueNotifier(DateTime(2026, 3));
+      addTearDown(view.dispose);
+      late SeedDatePickerWheelRenderProps props;
+      await tester.pumpWidget(
+        _host(
+          ValueListenableBuilder(
+            valueListenable: view,
+            builder: (_, value, _) => SeedDatePicker(
+              viewDate: value,
+              commitWheelOnClose: false,
+              onViewDateChange: views.add,
+              wheelBuilder: (_, wheel) {
+                props = wheel;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      await _tap(tester, 'March 2026');
+      props.columns.first.onValueChange(2027);
+      props.columns.last.onValueChange(12);
+      expect(views, [DateTime(2027, 3), DateTime(2027, 12)]);
+      view.value = DateTime(2028, 5);
+      await tester.pumpAndSettle();
+      expect(props.columns.map((c) => c.value), [2028, 5]);
+      props.columns.last.onValueChange(8);
+      await tester.pumpAndSettle();
+      expect(views.last, DateTime(2028, 8));
+      expect(props.columns.last.value, 5);
+    },
+  );
+
   testWidgets('legacy alias can still receive every settled wheel change', (
     tester,
   ) async {

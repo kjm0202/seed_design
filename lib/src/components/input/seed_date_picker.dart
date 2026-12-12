@@ -1304,6 +1304,11 @@ class _SeedDatePickerState extends State<SeedDatePicker>
   Widget _buildMonthPicker(BuildContext context, _MonthPickerSession session) {
     final firstBound = _firstMonth;
     final lastBound = _lastMonth;
+    // Immediate changes can arrive from both columns before the next build.
+    // Start each new frame from the view the parent actually accepted.
+    if (!widget.commitWheelOnClose && widget.viewDate != null) {
+      session.draft = _headerMonth;
+    }
     final draft = _boundedWheelMonth(session.draft, firstBound, lastBound);
     final year = draft.year;
     final firstMonth = firstBound.year == year ? firstBound.month : 1;
