@@ -186,6 +186,24 @@ void main() {
   });
 
   group('label alignment', () {
+    for (final customLabel in <Widget>[
+      const SizedBox(width: 160),
+      const Spacer(),
+      const _ExpandedLabel(),
+    ]) {
+      testWidgets(
+        'accepts a custom label built with ${customLabel.runtimeType}',
+        (tester) async {
+          await tester.pumpWidget(
+            seedAppSized(SeedCheckbox(customLabel: customLabel), width: 120),
+          );
+
+          expect(tester.takeException(), isNull);
+          expect(tester.getSize(find.byWidget(customLabel)).width, 92);
+        },
+      );
+    }
+
     const longLabel =
         '새로운 메시지가 도착할 때마다 푸시 알림을 받을 수 있습니다. 언제든지 변경할 수 있어요. '
         '이 문장은 두 줄 이상으로 줄바꿈되어야 합니다.';
@@ -254,6 +272,52 @@ void main() {
     );
 
     group('CheckboxGroup', () {
+      const firstChild = ValueKey('first child');
+      const secondChild = ValueKey('second child');
+      const groupChildren = [
+        SizedBox(key: firstChild, width: 40, height: 20),
+        Expanded(child: SizedBox(key: secondChild, width: 60, height: 30)),
+      ];
+
+      testWidgets('supports IntrinsicWidth with a flex child', (tester) async {
+        await tester.pumpWidget(
+          seedAppCentered(
+            const SizedBox(
+              height: 100,
+              child: IntrinsicWidth(
+                child: SeedCheckboxGroup(children: groupChildren),
+              ),
+            ),
+          ),
+        );
+
+        expect(tester.takeException(), isNull);
+        final first = tester.getRect(find.byKey(firstChild));
+        final second = tester.getRect(find.byKey(secondChild));
+        expect(first.size, const Size(60, 20));
+        expect(second.size, const Size(60, 76));
+        expect(second.top - first.bottom, 4);
+      });
+
+      testWidgets('supports IntrinsicHeight with a flex child', (tester) async {
+        await tester.pumpWidget(
+          seedAppCentered(
+            const IntrinsicHeight(
+              child: SeedCheckboxGroup(children: groupChildren),
+            ),
+          ),
+        );
+
+        expect(tester.takeException(), isNull);
+        final group = tester.getSize(find.byType(SeedCheckboxGroup));
+        final first = tester.getRect(find.byKey(firstChild));
+        final second = tester.getRect(find.byKey(secondChild));
+        expect(group.height, 54);
+        expect(first.size, Size(group.width, 20));
+        expect(second.size, Size(group.width, 30));
+        expect(second.top - first.bottom, 4);
+      });
+
       for (final direction in TextDirection.values) {
         testWidgets('bounded group accepts a trailing row tap in $direction', (
           tester,
@@ -346,4 +410,11 @@ void main() {
       });
     });
   });
+}
+
+class _ExpandedLabel extends StatelessWidget {
+  const _ExpandedLabel();
+
+  @override
+  Widget build(BuildContext context) => const Expanded(child: SizedBox());
 }

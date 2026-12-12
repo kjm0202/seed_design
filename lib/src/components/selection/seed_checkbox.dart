@@ -2,6 +2,8 @@ import '../../foundations/feedback/seed_control.dart';
 import 'selection_mark_scale.dart';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart'
+    show FlexParentData, RenderBox, RenderFlex;
 import 'package:flutter/semantics.dart' show SemanticsValidationResult;
 
 import '../../foundations/colors/seed_palette.dart';
@@ -497,10 +499,7 @@ class _SeedCheckboxControl extends StatelessWidget {
                 focusedMark,
               const SizedBox(width: SeedDimension.x2),
               if (customLabel != null)
-                // A caller may already have set the label's Row flex.
-                customLabel is Flexible
-                    ? customLabel
-                    : Flexible(child: customLabel)
+                Flexible(child: _CheckboxLabelSlot(child: customLabel))
               else if (label != null)
                 Flexible(
                   child: Padding(
@@ -513,6 +512,31 @@ class _SeedCheckboxControl extends StatelessWidget {
         );
       },
     );
+  }
+}
+
+class _CheckboxLabelSlot extends Row {
+  _CheckboxLabelSlot({required Widget child})
+    : super(mainAxisSize: MainAxisSize.min, children: [child]);
+
+  @override
+  RenderFlex createRenderObject(BuildContext context) =>
+      _RenderCheckboxLabelSlot(
+        textDirection: getEffectiveTextDirection(context),
+      );
+}
+
+class _RenderCheckboxLabelSlot extends RenderFlex {
+  _RenderCheckboxLabelSlot({super.textDirection})
+    : super(mainAxisSize: MainAxisSize.min);
+
+  @override
+  void setupParentData(RenderBox child) {
+    // Default to a width-constrained label while allowing Flexible or Expanded
+    // supplied by the caller to set the same parent data.
+    child.parentData = FlexParentData()
+      ..flex = 1
+      ..fit = FlexFit.loose;
   }
 }
 
@@ -529,14 +553,65 @@ class SeedCheckboxGroup extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) => Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: constraints.hasBoundedWidth
-          ? CrossAxisAlignment.stretch
-          : CrossAxisAlignment.start,
-      spacing: SeedDimension.x1,
-      children: children,
-    ),
+  Widget build(BuildContext context) =>
+      _CheckboxGroupColumn(children: children);
+}
+
+class _CheckboxGroupColumn extends Column {
+  const _CheckboxGroupColumn({required super.children})
+    : super(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: SeedDimension.x1,
+      );
+
+  @override
+  RenderFlex createRenderObject(BuildContext context) =>
+      _RenderCheckboxGroupColumn(
+        textDirection: getEffectiveTextDirection(context),
+      );
+}
+
+class _RenderCheckboxGroupColumn extends RenderFlex {
+  _RenderCheckboxGroupColumn({super.textDirection})
+    : super(
+        direction: Axis.vertical,
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: SeedDimension.x1,
+      );
+
+  bool _stretch = false;
+
+  @override
+  CrossAxisAlignment get crossAxisAlignment =>
+      _stretch ? CrossAxisAlignment.stretch : super.crossAxisAlignment;
+
+  // Intrinsic queries use the column's natural alignment. Real and dry layout
+  // can stretch because both have the incoming width constraints.
+  T _withWidth<T>(BoxConstraints constraints, T Function() layout) {
+    final previous = _stretch;
+    _stretch = constraints.hasBoundedWidth;
+    try {
+      return layout();
+    } finally {
+      _stretch = previous;
+    }
+  }
+
+  @override
+  void performLayout() => _withWidth(constraints, super.performLayout);
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) =>
+      _withWidth(constraints, () => super.computeDryLayout(constraints));
+
+  @override
+  double? computeDryBaseline(
+    BoxConstraints constraints,
+    TextBaseline baseline,
+  ) => _withWidth(
+    constraints,
+    () => super.computeDryBaseline(constraints, baseline),
   );
 }
