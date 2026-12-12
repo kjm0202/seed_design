@@ -186,7 +186,7 @@ class SeedMenuSheet extends StatelessWidget {
                         start: 0,
                         end: 0,
                         top: 0,
-                        bottom: 0,
+                        bottom: mediaQuery.padding.bottom,
                         child: _SeedMenuSheetHiddenClose(
                           label:
                               _cancelLabel ??

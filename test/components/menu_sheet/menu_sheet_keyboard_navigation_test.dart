@@ -9,6 +9,10 @@ void main() {
   testWidgets('Tab reveals and focuses the hidden MenuSheet close action', (
     tester,
   ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(900, 700);
+    tester.view.padding = const FakeViewPadding(bottom: 24);
+    addTearDown(tester.view.reset);
     var selected = 0;
     await tester.pumpWidget(
       MaterialApp(
@@ -57,6 +61,7 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pumpAndSettle();
+    expect(tester.getBottomRight(close).dy, lessThanOrEqualTo(700 - 24));
     final closeWasVisible = find
         .text('Dismiss choices')
         .hitTestable()
