@@ -1265,7 +1265,10 @@ class _SeedDatePickerState extends State<SeedDatePicker>
     setState(() => _monthPicker = null);
     if (!session.popover) session.dispose();
     _monthYearFocusNode.requestFocus();
-    if (widget.commitWheelOnClose && month != _headerMonth) _setView(month);
+    // The header can change externally while an untouched draft stays open.
+    if (widget.commitWheelOnClose && session.edited && month != _headerMonth) {
+      _setView(month);
+    }
   }
 
   DateTime _boundedWheelMonth(DateTime month, DateTime first, DateTime last) {
@@ -1288,6 +1291,7 @@ class _SeedDatePickerState extends State<SeedDatePicker>
     );
     if (next == current) return;
     session.draft = next;
+    session.edited = true;
     session.refresh();
     if (!widget.commitWheelOnClose) _setView(next);
   }
@@ -2072,6 +2076,7 @@ class _MonthPickerSession extends ChangeNotifier {
   _MonthPickerSession(this.draft, {required this.height, this.popover = false});
 
   DateTime draft;
+  bool edited = false;
   final double height;
   final bool popover;
   ModalRoute<void>? route;

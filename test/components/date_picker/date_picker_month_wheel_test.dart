@@ -41,6 +41,65 @@ Finder _selectionBand(Finder wheel) => find.descendant(
 );
 
 void main() {
+  for (final layout in [
+    SeedDatePickerLayout.month,
+    SeedDatePickerLayout.week,
+    SeedDatePickerLayout.twoWeeks,
+  ]) {
+    testWidgets('${layout.name} close only commits an edited wheel draft', (
+      tester,
+    ) async {
+      final view = ValueNotifier(DateTime(2026, 3, 15));
+      addTearDown(view.dispose);
+      final views = <DateTime>[];
+      Future<void> closeWheel(String title) async {
+        if (layout == SeedDatePickerLayout.month) {
+          await _tap(tester, title);
+        } else {
+          await tester.tapAt(const Offset(5, 5));
+          await tester.pumpAndSettle();
+        }
+      }
+
+      await tester.pumpWidget(
+        _host(
+          ValueListenableBuilder(
+            valueListenable: view,
+            builder: (_, value, _) => SeedDatePicker(
+              visibleRange: layout,
+              viewDate: value,
+              weekStartsOn: DateTime.sunday,
+              onViewDateChange: views.add,
+            ),
+          ),
+        ),
+      );
+
+      await _tap(tester, 'March 2026');
+      view.value = DateTime(2026, 5, 17);
+      await tester.pumpAndSettle();
+      expect(find.text('May 2026'), findsOneWidget);
+      expect(_monthWheel(tester).selectedItem, 2);
+      await closeWheel('May 2026');
+      expect(find.byType(SeedWheelPicker), findsNothing);
+      expect(views, isEmpty);
+
+      await _tap(tester, 'May 2026');
+      expect(_monthWheel(tester).selectedItem, 4);
+      await _tap(tester, 'June');
+      view.value = DateTime(2026, 7, 19);
+      await tester.pumpAndSettle();
+      expect(_monthWheel(tester).selectedItem, 5);
+      expect(views, isEmpty);
+      await closeWheel('July 2026');
+      expect(views, [
+        layout == SeedDatePickerLayout.month
+            ? DateTime(2026, 6)
+            : DateTime(2026, 5, 31),
+      ]);
+    });
+  }
+
   testWidgets('rejected controlled draft reopens at the confirmed month', (
     tester,
   ) async {
