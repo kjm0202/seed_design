@@ -2,11 +2,16 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph, SemanticsNode;
+import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/semantics.dart' show SemanticsValidationResult;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seed_design/seed_design.dart';
 import 'package:seed_design_example/stackflow_spa/stackflow_spa.dart';
+import 'package:seed_design_example/stackflow_spa/showcase_grid.dart';
+
+import '../support/attachment_showcase.dart';
+import '../support/showcase_route.dart';
 
 Future<void> _open(
   WidgetTester tester,
@@ -55,21 +60,9 @@ Future<void> openFormsRoute(
   await tester.pumpAndSettle();
 }
 
-Future<void> openForm(WidgetTester tester, {required double width}) async {
-  tester.view.physicalSize = Size(width, width == 800 ? 900 : 844);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.resetPhysicalSize);
-  addTearDown(tester.view.resetDevicePixelRatio);
-  await tester.pumpWidget(const StackflowSpaApp());
-  await tester.pumpAndSettle();
-  tester
-      .state<NavigatorState>(find.byType(Navigator))
-      .pushReplacementNamed('/form');
-  await tester.pumpAndSettle();
-}
+Future<void> openForm(WidgetTester tester, {required double width}) =>
+    openAttachmentForm(tester, Size(width, width == 800 ? 900 : 844));
 
-// Flutter consumer-contract probes for the retained Form/Attachment INC cases.
-// These do not certify a native OS IME, real file chooser or React browser run.
 Future<void> openAttachmentForm(WidgetTester tester, Size size) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -89,7 +82,7 @@ Finder textInputAt(int index) => find.descendant(
 );
 
 String submissionSummary(WidgetTester tester) =>
-    tester.widget<SeedCallout>(find.byType(SeedCallout)).description;
+    tester.widget<SeedSnackbar>(find.byType(SeedSnackbar).last).message;
 
 Future<void> selectContact(WidgetTester tester, String label) async {
   FocusManager.instance.primaryFocus?.unfocus();
@@ -195,21 +188,6 @@ Future<NavigatorState> open(
   return navigator;
 }
 
-Future<void> openStackflowSpaVisualFix(
-  WidgetTester tester,
-  String route, {
-  double width = 800,
-}) async {
-  tester.view.physicalSize = Size(width, 800);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.resetPhysicalSize);
-  addTearDown(tester.view.resetDevicePixelRatio);
-  await tester.pumpWidget(const StackflowSpaApp());
-  await tester.pumpAndSettle();
-  tester.state<NavigatorState>(find.byType(Navigator)).pushNamed(route);
-  await tester.pumpAndSettle();
-}
-
 Future<void> _openDirect(
   WidgetTester tester,
   String path, {
@@ -224,51 +202,6 @@ Future<void> _openDirect(
   await tester.pumpAndSettle();
 }
 
-FocusNode _keyboardReorderNode(WidgetTester tester, Finder item) => tester
-    .widget<Focus>(
-      find
-          .ancestor(
-            of: item,
-            matching: find.byWidgetPredicate(
-              (widget) => widget is Focus && widget.onKeyEvent != null,
-            ),
-          )
-          .first,
-    )
-    .focusNode!;
-
-// Moves focus with real Tab key presses until [target] has primary focus.
-Future<void> _tabUntilFocused(
-  WidgetTester tester,
-  FocusNode target, {
-  int maxTabs = 300,
-}) async {
-  for (var i = 0; i < maxTabs && !target.hasPrimaryFocus; i++) {
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.pumpAndSettle();
-  }
-  expect(target.hasPrimaryFocus, isTrue, reason: 'Tab reaches the item');
-}
-
-// The semantics node carrying the item's reorder hint.
-SemanticsNode _reorderHint(WidgetTester tester, Finder item) {
-  SemanticsNode? node = tester.getSemantics(item);
-  while (node != null && node.hint.isEmpty) {
-    node = node.parent;
-  }
-  expect(node, isNotNull, reason: 'item exposes a reorder hint');
-  return node!;
-}
-
-String _semanticsText(SemanticsNode node) {
-  final buffer = StringBuffer(node.label);
-  node.visitChildren((child) {
-    buffer.write(' ${_semanticsText(child)}');
-    return true;
-  });
-  return buffer.toString();
-}
-
 Future<void> _tapText(WidgetTester tester, String label) async {
   await tester.tap(find.text(label));
   await tester.pumpAndSettle();
@@ -276,6 +209,41 @@ Future<void> _tapText(WidgetTester tester, String label) async {
 
 void main() {
   group('Form, Select, Quantity and Attachment display', () {
+    testWidgets('budget range announces both adjustable amounts in won', (
+      tester,
+    ) async {
+      await _open(tester, '/form');
+      await tester.ensureVisible(find.text('예산 범위'));
+      await tester.pumpAndSettle();
+
+      void expectThumb(String label, String value) {
+        final thumb = find.semantics.byLabel(label);
+        expect(thumb, findsOne);
+        expect(
+          thumb.evaluate().single,
+          isSemantics(
+            isSlider: true,
+            isEnabled: true,
+            value: value,
+            hasIncreaseAction: true,
+            hasDecreaseAction: true,
+          ),
+        );
+      }
+
+      expectThumb('최소', '200000원');
+      expectThumb('최대', '500000원');
+      tester.semantics.increase(find.semantics.byLabel('최소'));
+      await tester.pumpAndSettle();
+      expectThumb('최소', '250000원');
+      expectThumb('최대', '500000원');
+      await submitForm(tester);
+      expect(
+        submissionSummary(tester),
+        contains('"budget-range":["250000","500000"]'),
+      );
+    });
+
     for (final width in [390.0, 800.0]) {
       testWidgets('shipping stays in two columns at ${width.toInt()}px', (
         tester,
@@ -303,6 +271,10 @@ void main() {
       (tester) async {
         await _open(tester, '/select', width: 390);
         final fields = find.byType(SeedSelect<String>);
+        expect(
+          tester.widget<SeedSelect<String>>(fields.at(3)).placeholder,
+          '배송 방법',
+        );
         final first = tester.getRect(fields.at(0));
         final second = tester.getRect(fields.at(1));
         final third = tester.getRect(fields.at(2));
@@ -327,6 +299,20 @@ void main() {
         'Select prefix examples retain official React explanations $width',
         (tester) async {
           await _open(tester, '/select', width: width);
+          for (final label in ['prefix 우선순위', '다중 아이콘', '트랙 높이 제한', '과일 제어']) {
+            final trigger = find.byWidgetPredicate(
+              (w) => w is SeedSelect<String> && w.semanticsLabel == label,
+            );
+            expect(
+              tester.getSize(trigger).width,
+              label == '과일 제어'
+                  ? 200.0
+                  : width == 390
+                  ? closeTo(152, 1)
+                  : 220.0,
+              reason: label,
+            );
+          }
           expect(
             find.text(
               '미선택: star · 사과/바나나: 각 item 아이콘이 star를 이김 · 체리(무아이콘): static star로 fallback',
@@ -341,6 +327,100 @@ void main() {
         },
       );
     }
+
+    testWidgets('Quantity groups keep separate actions and live values', (
+      tester,
+    ) async {
+      await _open(tester, '/quantity-picker');
+      tester.view.physicalSize = const Size(390, 2200);
+      await tester.pumpAndSettle();
+
+      final byLabel = find.semantics.byLabel;
+      SemanticsFinder inGroup(String group, String label) =>
+          find.semantics.byPredicate(
+            (node) => node.label == label && node.parent?.label == group,
+          );
+      const decrease = '수량 줄이기';
+      const increase = '수량 늘리기';
+      const removable = '삭제 가능한 수량';
+      const allLoading = '전체 로딩 수량';
+      const incrementLoading = '증가 로딩 수량';
+      const controlled = '제어되는 수량';
+      for (final entry in const {
+        '최소 수량': 1,
+        '중간 수량': 10,
+        '최대 수량': 999,
+        controlled: 2,
+        removable: 1,
+        allLoading: 2,
+        incrementLoading: 2,
+        '비활성 수량': 2,
+        '읽기 전용 수량': 2,
+        '오류 수량': 2,
+      }.entries) {
+        final group = entry.key;
+        expect(byLabel(group), findsOne);
+        expect(
+          inGroup(group, '${entry.value}개').evaluate().single,
+          isSemantics(isLiveRegion: true),
+        );
+        for (final action in [
+          group == removable ? '상품 삭제' : decrease,
+          increase,
+        ]) {
+          expect(
+            inGroup(group, action).evaluate().single,
+            isSemantics(isButton: true),
+          );
+        }
+      }
+      expect(
+        byLabel('비활성 수량').evaluate().single,
+        isSemantics(isEnabled: false),
+      );
+      expect(
+        byLabel('오류 수량').evaluate().single,
+        isSemantics(validationResult: SemanticsValidationResult.invalid),
+      );
+
+      for (final label in ['구매 수량', '제출할 수량']) {
+        final field = byLabel(RegExp(label)).evaluate().single;
+        expect(label.allMatches(field.label), hasLength(1));
+      }
+
+      tester.semantics.tap(inGroup(controlled, increase));
+      await tester.pumpAndSettle();
+      expect(inGroup(controlled, '7개'), findsOne);
+      expect(find.text('현재 수량: 7개'), findsOne);
+
+      tester.semantics.tap(inGroup(removable, '상품 삭제'));
+      await tester.pumpAndSettle();
+      expect(byLabel(removable), findsNothing);
+      await _tapText(tester, '다시 추가');
+      expect(inGroup(removable, '상품 삭제'), findsOne);
+      expect(inGroup(removable, '1개'), findsOne);
+
+      await tester.tap(find.text('로딩 시작'));
+      await tester.pump();
+      for (final group in [allLoading, incrementLoading]) {
+        expect(
+          inGroup(group, increase).evaluate().single,
+          isSemantics(isEnabled: false),
+        );
+        expect(
+          inGroup(group, decrease).evaluate().single,
+          isSemantics(isEnabled: group == incrementLoading),
+        );
+      }
+      tester.semantics.tap(inGroup(incrementLoading, decrease));
+      await tester.pump();
+      expect(inGroup(incrementLoading, '1개'), findsOne);
+      expect(inGroup(allLoading, '2개'), findsOne);
+      await _tapText(tester, '로딩 해제');
+      tester.semantics.tap(inGroup(incrementLoading, increase));
+      await tester.pumpAndSettle();
+      expect(inGroup(incrementLoading, '2개'), findsOne);
+    });
 
     testWidgets('Quantity Form owns FormField state', (tester) async {
       await _open(tester, '/quantity-picker');
@@ -390,6 +470,13 @@ void main() {
               find.byType(SeedAttachmentDisplayField),
             )
             .toList();
+        expect(display.map((field) => field.label).skip(3), [
+          'Disabled',
+          'Read Only',
+          'Field Integration',
+          'Video Duration (재생시간 배지)',
+        ]);
+        expect(find.byIcon(Icons.camera_alt), findsWidgets);
         final integration = display.singleWhere(
           (field) => field.label == 'Field Integration',
         );
@@ -403,6 +490,44 @@ void main() {
         expect(field.invalid, isTrue);
       },
     );
+    testWidgets('direct URL keeps Read Only removal disabled', (tester) async {
+      await _openDirect(tester, '/attachment-display-field');
+      for (final (label, count) in [('Disabled', 2), ('Read Only', 3)]) {
+        final field = find.byWidgetPredicate(
+          (widget) =>
+              widget is SeedAttachmentDisplayField && widget.label == label,
+        );
+        await tester.ensureVisible(field);
+        await tester.pumpAndSettle();
+        final controller = tester
+            .widget<SeedAttachmentDisplayField>(field)
+            .controller!;
+        final buttons = find.descendant(
+          of: field,
+          matching: find.byType(SeedPressable),
+        );
+        final trigger = buttons.first;
+        expect(tester.widget<SeedPressable>(trigger).enabled, isFalse);
+        await tester.tap(trigger);
+        await tester.pump();
+        expect(controller.items, hasLength(count));
+        final remove = find.descendant(
+          of: field,
+          matching: find.bySemanticsLabel(
+            SeedLocalizations.label(
+              tester.element(field),
+              SeedLabel.deleteFile,
+            ),
+          ),
+        );
+        expect(remove, findsNWidgets(count));
+        await tester.tap(remove.first);
+        await tester.pumpAndSettle();
+        expect(controller.items, hasLength(label == 'Disabled' ? 1 : 3));
+        expect(tester.takeException(), isNull);
+      }
+    });
+
     group('short viewports and reorderable display', () {
       testWidgets('Display reorderable keeps add / reorder / remove at 390px', (
         tester,
@@ -421,6 +546,12 @@ void main() {
         }
         await tester.pump();
         expect(reorderable().items.length, 5);
+        expect(reorderable().items.first.name, isNull);
+        expect(reorderable().items.first.progress, isNull);
+        expect(
+          reorderable().items.first.status,
+          SeedAttachmentStatus.uploading,
+        );
         final originalFirstId = reorderable().items.first.id;
         reorderable().onReorder!(0, 5);
         await tester.pump();
@@ -477,6 +608,137 @@ void main() {
   });
 
   group('Form submission summaries and attachment fields', () {
+    testWidgets(
+      'Mobile Next advances and address Done submits the form',
+      (tester) async {
+        await openForm(tester, width: 390);
+        await tester.tap(textInputAt(0));
+        await tester.pumpAndSettle();
+        final ime = tester.testTextInput;
+
+        Future<void> edit(
+          int index,
+          String value,
+          String hint,
+          TextInputAction action, {
+          TextInputType keyboard = TextInputType.text,
+        }) async {
+          final field = tester.widget<EditableText>(textInputAt(index));
+          expect(field.focusNode.hasPrimaryFocus, isTrue);
+          expect(ime.isVisible, isTrue);
+          expect(ime.setClientArgs!['inputAction'], action.toString());
+          expect(field.keyboardType, keyboard);
+          expect(field.autofillHints, [hint]);
+          ime.enterText(value);
+          await tester.pump();
+          await ime.receiveAction(action);
+          await tester.pumpAndSettle();
+        }
+
+        await edit(0, '김하늘', AutofillHints.name, TextInputAction.next);
+        expect(find.byType(SeedSnackbar), findsNothing);
+        await edit(
+          1,
+          'foo@bar.baz',
+          AutofillHints.email,
+          TextInputAction.next,
+          keyboard: TextInputType.emailAddress,
+        );
+        expect(find.byType(SeedSnackbar), findsNothing);
+        await edit(
+          2,
+          '서울시',
+          AutofillHints.fullStreetAddress,
+          TextInputAction.done,
+        );
+        expect(ime.isVisible, isFalse);
+        final summary = submissionSummary(tester);
+        expect(summary, contains('"name":["김하늘"]'));
+        expect(summary, contains('"email":["foo@bar.baz"]'));
+        expect(summary, contains('"address":["서울시"]'));
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      }),
+    );
+
+    testWidgets(
+      'Mobile Next keeps the next input visible after the keyboard resizes the page',
+      (tester) async {
+        await _openDirect(tester, '/form', size: const Size(402, 778));
+        await tester.enterText(textInputAt(0), '가');
+        tester.view.physicalSize = const Size(402, 416);
+        await tester.pumpAndSettle();
+
+        for (final index in [1, 2]) {
+          await tester.testTextInput.receiveAction(TextInputAction.next);
+          await tester.pumpAndSettle();
+          final input = textInputAt(index);
+          expect(
+            tester.widget<EditableText>(input).focusNode.hasPrimaryFocus,
+            isTrue,
+            reason: 'Next should reach field $index',
+          );
+          expect(input.hitTestable(), findsOneWidget);
+          expect(tester.testTextInput.isVisible, isTrue);
+          expect(find.byType(SeedSnackbar), findsNothing);
+        }
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      }),
+    );
+
+    testWidgets('Desktop Enter submits from each single-line field', (
+      tester,
+    ) async {
+      await openForm(tester, width: 800);
+      for (final (index, value) in ['김하늘', 'foo@bar.baz', '서울시'].indexed) {
+        final input = textInputAt(index);
+        await tester.ensureVisible(input);
+        await tester.enterText(input, value);
+        await tester.pumpAndSettle();
+        final ime = tester.testTextInput;
+        expect(
+          ime.setClientArgs!['inputAction'],
+          TextInputAction.done.toString(),
+        );
+        await ime.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+        final summary = submissionSummary(tester);
+        expect(summary, contains('"name":["김하늘"]'));
+        if (index >= 1) expect(summary, contains('"email":["foo@bar.baz"]'));
+        if (index == 2) expect(summary, contains('"address":["서울시"]'));
+      }
+    }, variant: TargetPlatformVariant.desktop());
+
+    testWidgets(
+      'Hiding the keyboard and blurring keep address edits unsubmitted',
+      (tester) async {
+        await openForm(tester, width: 390);
+        final address = textInputAt(2);
+        await tester.enterText(address, '서울시');
+        tester.testTextInput.hide();
+        await tester.pumpAndSettle();
+        expect(find.byType(SeedSnackbar), findsNothing);
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pumpAndSettle();
+        expect(find.byType(SeedSnackbar), findsNothing);
+        expect(tester.widget<EditableText>(address).controller.text, '서울시');
+        await submitForm(tester);
+        final summary = submissionSummary(tester);
+        expect(summary, contains('"address":["서울시"]'));
+        await tester.ensureVisible(address);
+        await tester.enterText(address, '부산시');
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pumpAndSettle();
+        expect(submissionSummary(tester), summary);
+        expect(tester.widget<EditableText>(address).controller.text, '부산시');
+      },
+    );
+
     for (final size in [const Size(390, 844), const Size(800, 800)]) {
       testWidgets('form phone then sms: both summaries and fresh entry $size', (
         tester,
@@ -498,9 +760,9 @@ void main() {
         await selectContact(tester, '전화');
         await submitForm(tester);
         final first = submissionSummary(tester);
-        expect(first, contains('연락 방법 · 전화'));
-        expect(first, contains('이름 · First Ext'));
-        expect(first, contains('이메일 · first.ext@example.test'));
+        expect(first, contains('"contact":["phone"]'));
+        expect(first, contains('"name":["First Ext"]'));
+        expect(first, contains('"email":["first.ext@example.test"]'));
 
         await tester.ensureVisible(textInputAt(0));
         await tester.pumpAndSettle();
@@ -509,9 +771,9 @@ void main() {
         await selectContact(tester, '문자');
         await submitForm(tester);
         final second = submissionSummary(tester);
-        expect(second, contains('연락 방법 · 문자'));
-        expect(second, contains('이름 · Second Ext'));
-        expect(second, contains('이메일 · second.ext@example.test'));
+        expect(second, contains('"contact":["sms"]'));
+        expect(second, contains('"name":["Second Ext"]'));
+        expect(second, contains('"email":["second.ext@example.test"]'));
         expect(second, isNot(contains('First Ext')));
 
         final nav = tester.state<NavigatorState>(find.byType(Navigator));
@@ -562,8 +824,8 @@ void main() {
           );
           await submitForm(tester);
           final summary = submissionSummary(tester);
-          expect(summary, contains('이름 · 테스트 사용자'));
-          expect(summary, contains('이메일 · qa@example.test'));
+          expect(summary, contains('"name":["테스트 사용자"]'));
+          expect(summary, contains('"email":["qa@example.test"]'));
         },
       );
     }
@@ -663,8 +925,8 @@ void main() {
             final item = find.byKey(const ValueKey('keyboard-0'));
             await tester.ensureVisible(item);
             await tester.pumpAndSettle();
-            final node = _keyboardReorderNode(tester, item);
-            await _tabUntilFocused(tester, node);
+            final node = keyboardReorderNode(tester, item);
+            await tabUntilFocused(tester, node);
             final filename = find.bySemanticsLabel('keyboard-0.pdf');
             final semantics = tester.ensureSemantics();
             await tester.pump();
@@ -677,24 +939,24 @@ void main() {
               tester.element(item),
               SeedLabel.reorderMovingHint,
             ).replaceAll('{position}', '$position');
-            expect(_reorderHint(tester, item).hint, start);
+            expect(reorderHint(tester, item).hint, start);
             expect(
-              _semanticsText(_reorderHint(tester, item)),
+              semanticsText(reorderHint(tester, item)),
               contains('keyboard-0.pdf'),
             );
             await tester.sendKeyEvent(LogicalKeyboardKey.space);
             await tester.pumpAndSettle();
-            expect(_reorderHint(tester, item).hint, moving(1));
+            expect(reorderHint(tester, item).hint, moving(1));
             await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
             await tester.pumpAndSettle();
             expect(find.text('2 / 3'), findsOneWidget);
-            expect(_reorderHint(tester, item).hint, moving(2));
+            expect(reorderHint(tester, item).hint, moving(2));
             await tester.sendKeyEvent(LogicalKeyboardKey.escape);
             await tester.pumpAndSettle();
             expect(controller.items.first.id, 'keyboard-0');
             expect(find.text('2 / 3'), findsNothing);
             expect(node.hasPrimaryFocus, isTrue);
-            expect(_reorderHint(tester, item).hint, start);
+            expect(reorderHint(tester, item).hint, start);
 
             await tester.sendKeyEvent(LogicalKeyboardKey.space);
             await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
@@ -706,7 +968,7 @@ void main() {
               'keyboard-2',
             ]);
             expect(node.hasPrimaryFocus, isTrue);
-            expect(_reorderHint(tester, item).hint, start);
+            expect(reorderHint(tester, item).hint, start);
             semantics.dispose();
             expect(tester.takeException(), isNull);
           },
@@ -765,36 +1027,32 @@ void main() {
             );
             await tester.ensureVisible(item('b1-movable'));
             await tester.pumpAndSettle();
-            final keyboardHandle = find.byWidgetPredicate(
-              (widget) => widget is Focus && widget.onKeyEvent != null,
+            final startHint = SeedLocalizations.label(
+              tester.element(fieldFinder),
+              SeedLabel.reorderStartHint,
             );
-            // Locked items get no keyboard reorder handle and no hint.
             for (final id in ['b1-disabled', 'b1-readonly']) {
-              final handle = find.ancestor(
-                of: item(id),
-                matching: keyboardHandle,
-              );
+              expect(item(id), findsOneWidget);
+              expect(keyboardReorderHandle(item(id)), findsNothing);
               expect(
-                handle.evaluate().any(
-                  (element) => find
-                      .descendant(
-                        of: find.byElementPredicate((e) => e == element),
-                        matching: item('b1-movable'),
-                      )
-                      .evaluate()
-                      .isEmpty,
+                find.descendant(
+                  of: item(id),
+                  matching: find.byWidgetPredicate(
+                    (widget) =>
+                        widget is Semantics &&
+                        widget.properties.hint == startHint,
+                  ),
                 ),
-                isFalse,
-                reason: '$id has its own keyboard handle',
+                findsNothing,
               );
             }
 
-            final movable = _keyboardReorderNode(tester, item('b1-movable'));
+            final movable = keyboardReorderNode(tester, item('b1-movable'));
             // The lazy list builds the tail only once it scrolls into view.
             bool tailFocused() =>
                 item('b1-tail').evaluate().isNotEmpty &&
-                _keyboardReorderNode(tester, item('b1-tail')).hasPrimaryFocus;
-            await _tabUntilFocused(tester, movable);
+                keyboardReorderNode(tester, item('b1-tail')).hasPrimaryFocus;
+            await tabUntilFocused(tester, movable);
             // Real Tab presses from the movable item reach the tail without
             // stopping inside the locked items.
             for (var i = 0; i < 10 && !tailFocused(); i++) {
@@ -860,6 +1118,21 @@ void main() {
             await tester.pump();
             await tester.tap(retry);
             await tester.pump();
+            if (route == '/attachment-display-field') {
+              expect(
+                controller.items
+                    .firstWhere((entry) => entry.id == 'b1-movable')
+                    .status,
+                SeedAttachmentStatus.error,
+              );
+              await tester.pump(const Duration(milliseconds: 280));
+              expect(
+                controller.items
+                    .firstWhere((entry) => entry.id == 'b1-movable')
+                    .progress,
+                .2,
+              );
+            }
             expect(
               controller.items
                   .firstWhere((entry) => entry.id == 'b1-movable')
@@ -1004,6 +1277,46 @@ void main() {
   });
 
   group('E2E textarea autoresize', () {
+    testWidgets(
+      'reverse traversal reveals the post button after a long draft',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1080, 800);
+        tester.platformDispatcher.defaultRouteNameTestValue =
+            '/e2e/textarea-autoresize-scroll';
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
+        await tester.pumpWidget(const StackflowSpaApp());
+        await tester.pumpAndSettle();
+        final post = find.widgetWithText(SeedButton, '게시');
+        final field = tester.widget<EditableText>(find.byType(EditableText));
+        final draft = field.controller.text;
+        for (final reverse in [false, true, false]) {
+          if (reverse) {
+            await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          }
+          for (var i = 0; i < 4; i++) {
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pumpAndSettle();
+            if (i.isEven) {
+              expect(field.focusNode.hasPrimaryFocus, isTrue);
+            } else {
+              expect(
+                FocusManager.instance.primaryFocus?.context
+                    ?.findAncestorWidgetOfExactType<SeedButton>(),
+                same(tester.widget(post)),
+              );
+              expect(post.hitTestable(), findsOneWidget);
+            }
+          }
+          if (reverse) {
+            await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+          }
+        }
+        expect(field.controller.text, draft);
+      },
+    );
+
     for (final width in [390.0, 800.0]) {
       testWidgets(
         'E2E textarea autoresize scroll renders official React 40 lines $width',
@@ -1025,17 +1338,28 @@ void main() {
           expect(input.controller.text.split('\n'), hasLength(40));
           expect(input.controller.text, startsWith('1번째 줄'));
           expect(input.controller.text, endsWith('40번째 줄'));
-          await tester.scrollUntilVisible(
-            find.text('게시'),
-            300,
-            scrollable: find
-                .descendant(
-                  of: find.byType(ListView),
-                  matching: find.byType(Scrollable),
-                )
-                .first,
-          );
+          final post = find.widgetWithText(SeedButton, '게시');
+          await tester.ensureVisible(post);
+          await tester.pumpAndSettle();
+          expect(post.hitTestable(), findsOneWidget);
           expect(find.widgetWithText(SeedButton, '게시'), findsOneWidget);
+          final editor = find.byType(EditableText);
+          final originalHeight = tester.getSize(editor).height;
+          final expanded = '${input.controller.text}\n41번째 줄';
+          await tester.enterText(editor, '짧은 글');
+          await tester.pumpAndSettle();
+          expect(editor.hitTestable(), findsOneWidget);
+          expect(
+            find.widgetWithText(SeedButton, '게시').hitTestable(),
+            findsOneWidget,
+          );
+          await tester.tap(editor);
+          await tester.pump();
+          expect(input.focusNode.hasFocus, isTrue);
+          tester.testTextInput.enterText(expanded);
+          await tester.pumpAndSettle();
+          expect(tester.widget<EditableText>(editor).controller.text, expanded);
+          expect(tester.getSize(editor).height, greaterThan(originalHeight));
           expect(tester.takeException(), isNull);
         },
       );
@@ -1069,6 +1393,7 @@ void main() {
             await done.future;
             await tester.pumpAndSettle();
             expect(find.byType(SeedBottomSheet), findsOneWidget);
+            expect(find.byType(SeedTopNavigation), findsNothing);
             final originalSheetRoute = ModalRoute.of(
               tester.element(find.byType(SeedWheelPicker)),
             );
@@ -1100,6 +1425,44 @@ void main() {
       }
     }
 
+    testWidgets(
+      'Grid preference follows navigation and All retains the brand checkbox',
+      (tester) async {
+        await _open(tester, '/checkbox', width: 800);
+        final boxes = find.byType(SeedCheckbox);
+        await tester.tap(boxes);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('tone')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('All').last);
+        await tester.pumpAndSettle();
+        expect(tester.getSemantics(boxes.first), isSemantics(isChecked: false));
+        expect(tester.getSemantics(boxes.last), isSemantics(isChecked: true));
+        await tester.tap(find.byType(SeedSwitch));
+        await tester.pumpAndSettle();
+        final grid = find.byWidgetPredicate(
+          (w) => w is CustomPaint && w.painter is ShowcaseGridPainter,
+        );
+        expect(grid, findsOneWidget);
+        final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+        navigator.pop();
+        await tester.pumpAndSettle();
+        navigator.pushNamed('/radio-group');
+        await tester.pumpAndSettle();
+        expect(grid, findsOneWidget);
+        expect(
+          tester.widget<SeedSwitch>(find.byType(SeedSwitch)).checked,
+          isTrue,
+        );
+        final radios = find.byType(SeedRadio<String>);
+        expect(
+          tester.getRect(radios.at(1)).top -
+              tester.getRect(radios.first).bottom,
+          4,
+        );
+      },
+    );
+
     testWidgets('React ALL choices enumerate checkbox size variants', (
       tester,
     ) async {
@@ -1116,6 +1479,12 @@ void main() {
 
       expect(find.text('그리드 표시'), findsOneWidget);
       expect(find.text('ALL'), findsNothing);
+      expect(
+        tester
+            .widgetList<SeedCheckbox>(find.byType(SeedCheckbox))
+            .map((box) => box.size),
+        [SeedCheckboxSize.large, SeedCheckboxSize.medium],
+      );
     });
 
     for (final width in [390.0, 800.0]) {
@@ -1136,11 +1505,17 @@ void main() {
           await tester.pump(const Duration(milliseconds: 500));
           await tester.pumpAndSettle();
 
-          // React ActivityWheelPicker is the sheet itself, with no AppBar behind
-          // its scrim. The host must not insert its generic navigation bar.
-          expect(find.byType(SeedTopNavigation), findsNothing);
+          // The sheet overlays Home. Its transparent host adds no second bar.
+          final bar = find.byType(SeedTopNavigation);
+          expect(bar, findsOneWidget);
+          expect(tester.widget<SeedTopNavigation>(bar).titleText, 'Home');
+          expect(ModalRoute.of(tester.element(bar))!.settings.name, '/');
           expect(find.byType(SeedBottomSheet), findsOneWidget);
           expect(find.text('2026년 8월 20일'), findsOneWidget);
+          expect(
+            tester.getSemantics(find.text('2026년 8월 20일')),
+            isSemantics(isLiveRegion: true),
+          );
 
           // Official React <Text> defaults to t5Regular (16px/22px). The
           // summary's 22px line box determines the sheet's intrinsic height.
@@ -1330,6 +1705,36 @@ void main() {
       }
     }
 
+    testWidgets(
+      'Multiple Selects share controlled values and keep independent formatting',
+      (tester) async {
+        await open(tester, '/select');
+        Finder control(String label) => find.byWidgetPredicate(
+          (widget) =>
+              widget is SeedSelect<String> && widget.semanticsLabel == label,
+        );
+        final first = control('과일 다중');
+        final second = control('과일 다중 포맷');
+        await tester.ensureVisible(first);
+        await tester.pumpAndSettle();
+        await tester.tap(first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('체리').last);
+        await tester.pumpAndSettle();
+        for (final trigger in [first, second]) {
+          expect(tester.widget<SeedSelect<String>>(trigger).value, [
+            'apple',
+            'banana',
+            'cherry',
+          ]);
+        }
+        expect(
+          find.descendant(of: second, matching: find.text('3개 선택됨')),
+          findsOneWidget,
+        );
+      },
+    );
+
     testWidgets('required Select blocks empty submit then accepts a fruit', (
       tester,
     ) async {
@@ -1344,6 +1749,15 @@ void main() {
         of: find.byType(FormField<String>),
         matching: find.byType(SeedSelect<String>),
       );
+      expect(
+        tester
+            .widget<SeedField>(
+              find.ancestor(of: select, matching: find.byType(SeedField)),
+            )
+            .focusNode!
+            .hasFocus,
+        isTrue,
+      );
       await tester.ensureVisible(select);
       await tester.tap(select);
       await tester.pumpAndSettle();
@@ -1356,18 +1770,21 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Form reports defaults inline without messenger errors', (
-      tester,
-    ) async {
-      await open(tester, '/form');
-      await tester.tap(find.widgetWithText(SeedButton, '제출'));
-      await tester.pumpAndSettle();
-      expect(submissionSummary(tester), contains('배송 방법 · 일반 배송 (3-5일)'));
-      expect(submissionSummary(tester), isNot(contains('이름 ·')));
-      expect(find.byType(SeedSnackbar), findsNothing);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-    });
+    testWidgets(
+      'Form submits empty text values and default controls without blocking',
+      (tester) async {
+        await open(tester, '/form');
+        await tester.tap(find.widgetWithText(SeedButton, '제출'));
+        await tester.pumpAndSettle();
+        expect(
+          submissionSummary(tester),
+          '{"name":[""],"email":[""],"address":[""],"shipping":["standard"],"attachments":[{}],"like-level":["5"],"budget-range":["200000","500000"],"contact":["email"]}',
+        );
+        expect(find.byType(SeedCallout), findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
 
     testWidgets(
       'deleting the featured attachment promotes the current first entry',
@@ -1430,9 +1847,16 @@ void main() {
     testWidgets(
       'Form keeps email and address side by side and reports selected options',
       (tester) async {
-        await openStackflowSpaVisualFix(tester, '/form', width: 390);
+        await pushShowcaseRoute(tester, '/form', width: 390);
         expect(find.text('Form Components'), findsOneWidget);
         expect(find.byIcon(Icons.home_outlined), findsNothing);
+        final name = find.descendant(
+          of: find.byWidgetPredicate(
+            (w) => w is SeedTextField && w.label == '이름',
+          ),
+          matching: find.byType(SeedTextInput),
+        );
+        expect(tester.getSize(name).height, 56);
         final email = find.byWidgetPredicate(
           (w) => w is SeedTextField && w.label == '이메일',
         );
@@ -1447,9 +1871,9 @@ void main() {
         await tester.tap(find.widgetWithText(SeedButton, '제출'));
         await tester.pumpAndSettle();
         final summary = submissionSummary(tester);
-        expect(summary, contains('첨부 파일 · 0개'));
-        for (final label in ['카테고리', '추가 서비스', '좋아하는 과일', '약관 동의']) {
-          expect(summary, isNot(contains('$label ·')));
+        expect(summary, contains('"attachments":[{}]'));
+        for (final label in ['category', 'extra', 'fruit', 'agreement']) {
+          expect(summary, isNot(contains('"$label":')));
         }
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
@@ -1492,6 +1916,11 @@ void main() {
 
         expect(find.text('전자기기'), findsOneWidget);
         expect(find.text('카테고리 선택'), findsWidgets);
+        await submitForm(tester);
+        expect(
+          submissionSummary(tester),
+          contains('"category":["electronics"]'),
+        );
       },
     );
   });
@@ -1517,16 +1946,18 @@ void main() {
     );
     await _tapText(tester, '공식 카드 조합 보기');
     expect(segments(0).map((part) => part.masked), [false, false, true, true]);
-    expect(segments(1).map((part) => part.length), [6, 1]);
+    expect(segments(1).map((part) => part.masked), [false, false, false, true]);
+    expect(find.byType(SeedSegmentedTextInputSuffix), findsOneWidget);
+    expect(segments(2).map((part) => part.length), [6, 1]);
     expect(
-      (segments(1).last.staticSuffix as SeedSegmentedTextInputDots).count,
+      (segments(2).last.staticSuffix as SeedSegmentedTextInputDots).count,
       6,
     );
     await _tapText(tester, '6자리');
-    expect(find.byType(EditableText), findsNWidgets(5));
+    expect(find.byType(EditableText), findsNWidgets(9));
     await _tapText(tester, '13자리');
-    expect(segments(1).last.length, 7);
-    expect(segments(1).last.masked, isTrue);
+    expect(segments(2).last.length, 7);
+    expect(segments(2).last.masked, isTrue);
   });
 
   group('Two-week date picker', () {

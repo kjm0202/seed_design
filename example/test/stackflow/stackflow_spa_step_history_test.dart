@@ -374,7 +374,34 @@ void main() {
   });
 
   test(
-    '103 route inventory covers official root, query Step and transition paths',
+    'detail links restore public parameters without private arguments',
+    () async {
+      const parser = SpaHistoryParser();
+      const args = {
+        'title': '상세 & 내용',
+        'body': 'a/b ? + #',
+        'transitionStyle': 'fadeIn',
+      };
+      final link = parser.restoreRouteInformation(
+        const SpaHistory([
+          RouteSettings(
+            name: '/detail',
+            arguments: {...args, 'private': 'hidden'},
+          ),
+        ]),
+      );
+      expect(link.uri.queryParameters, args);
+      for (final path in ['/detail', '/detail/']) {
+        final history = await parser.parseRouteInformation(
+          RouteInformation(uri: link.uri.replace(path: path)),
+        );
+        expect(history.activities.single.arguments, args);
+      }
+    },
+  );
+
+  test(
+    'route inventory covers official root, query Step and transition paths',
     () async {
       const parser = SpaHistoryParser();
       final step = await parser.parseRouteInformation(
@@ -721,8 +748,12 @@ void main() {
               await tester.tap(find.widgetWithText(SeedButton, 'Push').last);
             }
             await tester.pumpAndSettle();
-            expect(Uri.parse(updates.last['uri'] as String).path, '/detail');
-            expect(Uri.parse(updates.last['uri'] as String).query, isEmpty);
+            final detail = Uri.parse(updates.last['uri'] as String);
+            expect(detail.path, '/detail');
+            expect(detail.queryParameters, {
+              'title': endsWith('에서 이동한 화면'),
+              'body': endsWith('를 닫고 이동했습니다.'),
+            });
             expect(find.widgetWithText(SeedButton, opener), findsNothing);
             navigator.pop();
             await tester.pumpAndSettle();

@@ -122,27 +122,6 @@ void main() {
     await _dispose(tester);
   });
 
-  testWidgets('/side-navigation surface runs under the status bar', (
-    tester,
-  ) async {
-    await _open(tester, '/side-navigation');
-    final navigation = tester.getRect(find.byType(SeedSideNavigation));
-    // Items start below the status bar ...
-    expect(navigation.top, _inset);
-    // ... while a strip in the navigation surface color fills the inset.
-    final strip = find.byWidgetPredicate(
-      (w) =>
-          w is DecoratedBox &&
-          w.decoration is BoxDecoration &&
-          (w.decoration as BoxDecoration).color == SeedPalette.gray100Light,
-    );
-    final stripRect = tester.getRect(strip.first);
-    expect(stripRect.top, 0);
-    expect(stripRect.height, _inset);
-    expect(stripRect.width, navigation.width);
-    await _dispose(tester);
-  });
-
   testWidgets('/form shows a back button only when it has a previous page', (
     tester,
   ) async {
@@ -153,6 +132,37 @@ void main() {
   });
 
   for (final brightness in Brightness.values) {
+    testWidgets(
+      '/side-navigation surface runs under the status bar (${brightness.name})',
+      (tester) async {
+        tester.platformDispatcher.platformBrightnessTestValue = brightness;
+        addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+        await _open(tester, '/side-navigation');
+        final navigation = tester.getRect(find.byType(SeedSideNavigation));
+        expect(navigation.top, _inset);
+
+        // The strip and the navigation below it share the neutral surface.
+        final color = brightness == Brightness.dark
+            ? SeedPalette.gray100Dark
+            : SeedPalette.gray100Light;
+        final surfaces = find.byWidgetPredicate(
+          (w) =>
+              w is DecoratedBox &&
+              w.decoration is BoxDecoration &&
+              (w.decoration as BoxDecoration).color == color,
+        );
+        final rects = tester.renderObjectList<RenderBox>(surfaces).map(_rectOf);
+        expect(
+          rects,
+          containsAll([
+            Rect.fromLTWH(navigation.left, 0, navigation.width, _inset),
+            navigation,
+          ]),
+        );
+        await _dispose(tester);
+      },
+    );
+
     testWidgets(
       '/app-screen-transparent status bar contrasts with its background '
       '(${brightness.name})',

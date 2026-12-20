@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,7 +8,7 @@ import 'package:seed_design/seed_design.dart';
 import 'package:seed_design_example/stackflow_spa/stackflow_spa.dart';
 
 void main() {
-  testWidgets('all six list frames identify the decoded shared source', (
+  testWidgets('all six list frames identify the same 800×600 source', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -37,6 +38,11 @@ void main() {
         .toSet();
     expect(providers.single, isA<AssetImage>());
     final source = providers.single! as AssetImage;
+    expect(source.assetName, 'assets/peng.jpeg');
+    expect(find.text('Shared source: 800×600 px'), findsNWidgets(6));
+
+    // The browser test server has no app bundle to decode.
+    if (kIsWeb) return;
     final sourceSize = await tester.runAsync(() async {
       final data = await rootBundle.load(source.assetName);
       final codec = await ui.instantiateImageCodec(
@@ -54,6 +60,5 @@ void main() {
       }
     });
     expect(sourceSize, '800×600');
-    expect(find.text('Shared source: $sourceSize px'), findsNWidgets(6));
   });
 }

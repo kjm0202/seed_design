@@ -17,6 +17,7 @@
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="Stackflow SPA example for the unofficial Flutter port of SEED Design.">
   <meta name="theme-color" content="#E14D00">
@@ -32,6 +33,14 @@
 
   <title>SEED Design Stackflow SPA</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    /* Let Flutter scroll the editor or its parent. Otherwise Chrome cancels
+       vertical pointer drags on the accessibility textarea, even when the
+       native element has nothing to scroll. */
+    flutter-view textarea[data-semantics-role="text-field"] {
+      touch-action: pan-x pinch-zoom;
+    }
+  </style>
 </head>
 <body>
   <!-- Match SEED's Vite fontScaling:true document bootstrap before Flutter

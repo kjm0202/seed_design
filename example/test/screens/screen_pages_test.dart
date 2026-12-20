@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show Tristate;
+import 'dart:ui' show SemanticsRole, Tristate;
 
+import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter/foundation.dart'
-    show debugDefaultTargetPlatformOverride;
+    show debugDefaultTargetPlatformOverride, kIsWeb;
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, PointerScrollEvent;
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +14,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:seed_design/seed_design.dart';
 import 'package:seed_design_example/stackflow_spa/screen_pages.dart';
 import 'package:seed_design_example/stackflow_spa/stackflow_spa.dart';
+
+import '../support/attachment_showcase.dart';
+import '../support/example_test_fonts.dart';
+
+class _SafeAreaPicker extends FileSelectorPlatform {
+  int calls = 0;
+
+  @override
+  Future<List<XFile>> openFiles({
+    List<XTypeGroup>? acceptedTypeGroups,
+    String? initialDirectory,
+    String? confirmButtonText,
+  }) async {
+    calls++;
+    return [
+      for (final name in ['new$calls.txt', 'excess.txt'])
+        XFile.fromData(Uint8List(1536), name: name, path: name),
+    ];
+  }
+}
 
 Future<NavigatorState> _open(
   WidgetTester tester,
@@ -96,12 +117,26 @@ Future<void> _openResponsive(
   await tester.pumpAndSettle();
 }
 
+// The web SPA reads navigator.userAgent (stackflow/theme.ts), which Flutter's
+// platform override leaves unchanged. Keep the real UA for unvaried tests
+// and the native platform fallback on the VM.
+StackflowSpaApp _platformVariantApp() {
+  final userAgent = kIsWeb
+      ? switch (debugDefaultTargetPlatformOverride) {
+          TargetPlatform.iOS => 'iPhone',
+          TargetPlatform.android => 'Android',
+          _ => null,
+        }
+      : null;
+  return StackflowSpaApp(debugBrowserUserAgentOverride: userAgent);
+}
+
 Future<NavigatorState> open(WidgetTester tester, String route) async {
   tester.view.physicalSize = const Size(440, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  await tester.pumpWidget(const StackflowSpaApp());
+  await tester.pumpWidget(_platformVariantApp());
   await tester.pumpAndSettle();
   final navigator = tester.state<NavigatorState>(find.byType(Navigator));
   navigator.pushNamed(route);
@@ -124,7 +159,7 @@ Future<void> _openHome(
         size: Size(width, height),
         textScaler: TextScaler.linear(scale),
       ),
-      child: const StackflowSpaApp(),
+      child: _platformVariantApp(),
     ),
   );
   await tester.pumpAndSettle();
@@ -153,7 +188,7 @@ Future<void> _mount(WidgetTester tester, {required double width}) async {
   tester.view.physicalSize = Size(width, 844);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  await tester.pumpWidget(const StackflowSpaApp());
+  await tester.pumpWidget(_platformVariantApp());
   await tester.pumpAndSettle();
 }
 
@@ -278,41 +313,6 @@ Future<void> _openSafeAreaBleed(
   }
 }
 
-FocusNode _keyboardReorderNode(WidgetTester tester, Finder item) => tester
-    .widget<Focus>(
-      find
-          .ancestor(
-            of: item,
-            matching: find.byWidgetPredicate(
-              (widget) => widget is Focus && widget.onKeyEvent != null,
-            ),
-          )
-          .first,
-    )
-    .focusNode!;
-
-// Moves focus with real Tab key presses until [target] has primary focus.
-Future<void> _tabUntilFocused(
-  WidgetTester tester,
-  FocusNode target, {
-  int maxTabs = 200,
-}) async {
-  for (var i = 0; i < maxTabs && !target.hasPrimaryFocus; i++) {
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.pumpAndSettle();
-  }
-  expect(target.hasPrimaryFocus, isTrue, reason: 'Tab reaches the item');
-}
-
-SemanticsNode _hintNode(WidgetTester tester, Finder item) {
-  SemanticsNode? node = tester.getSemantics(item);
-  while (node != null && node.hint.isEmpty) {
-    node = node.parent;
-  }
-  expect(node, isNotNull, reason: 'item exposes a reorder hint');
-  return node!;
-}
-
 // Flips the extendSafeAreaX switch at the top of the lazy page, then scrolls
 // back to [target].
 Future<void> _toggleExtend(
@@ -328,15 +328,6 @@ Future<void> _toggleExtend(
   await tester.scrollUntilVisible(target, 220, scrollable: scroll);
   await tester.ensureVisible(target);
   await tester.pumpAndSettle();
-}
-
-String _semanticsText(SemanticsNode node) {
-  final buffer = StringBuffer(node.label);
-  node.visitChildren((child) {
-    buffer.write(' ${_semanticsText(child)}');
-    return true;
-  });
-  return buffer.toString();
 }
 
 Future<void> _openAppBarSlot(WidgetTester tester, Brightness brightness) async {
@@ -368,16 +359,160 @@ double _contrast(Color foreground, Color background) {
 }
 
 void main() {
+  testWidgets('Article padding blocks pull from the initial pointer down', (
+    tester,
+  ) async {
+    await _open(tester, '/article-prevent-pull', 390);
+    final y = tester.getCenter(find.text('Article')).dy;
+    final gesture = await tester.startGesture(Offset(4, y));
+    for (var i = 0; i < 5; i++) {
+      await gesture.moveBy(const Offset(0, 36));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(
+      tester.widget<SeedProgressCircle>(find.byType(SeedProgressCircle)).value,
+      0,
+    );
+    await gesture.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+    'safe area input and dropzone retain independent picks across scrolling',
+    (tester) async {
+      final old = FileSelectorPlatform.instance;
+      final picker = _SafeAreaPicker();
+      FileSelectorPlatform.instance = picker;
+      addTearDown(() => FileSelectorPlatform.instance = old);
+      await _openSafeAreaBleed(tester, TextDirection.ltr);
+      final scroll = find.byType(Scrollable).first;
+      for (final dropzone in [false, true]) {
+        final field = find.byWidgetPredicate(
+          (w) => w is SeedAttachmentField && w.showDropzone == dropzone,
+        );
+        final input = find.descendant(
+          of: field,
+          matching: find.byType(SeedAttachmentInput),
+        );
+        await tester.scrollUntilVisible(field, 200, scrollable: scroll);
+        await Scrollable.ensureVisible(tester.element(field), alignment: 0.5);
+        await tester.pumpAndSettle();
+        SeedAttachmentInput current() =>
+            tester.widget<SeedAttachmentInput>(input);
+        expect(current().items.first.name, 'file1.txt');
+        final remove = find
+            .descendant(of: input, matching: find.byIcon(Icons.close_rounded))
+            .first;
+        await tester.tap(remove);
+        await tester.pumpAndSettle();
+        expect(current().items.length, 7);
+        final trigger = find.descendant(
+          of: field,
+          matching: dropzone
+              ? find.byType(SeedButton)
+              : find.byIcon(Icons.attach_file),
+        );
+        await tester.tap(trigger.first);
+        await tester.pumpAndSettle();
+        expect(picker.calls, dropzone ? 2 : 1);
+        expect(current().items.length, 8);
+        expect(current().items.last.name, 'new${picker.calls}.txt');
+        expect(current().items.last.sizeText, '1.5 KB');
+        tester.state<ScrollableState>(scroll).position.jumpTo(0);
+        await tester.pumpAndSettle();
+        expect(field, findsNothing);
+        await tester.scrollUntilVisible(field, 200, scrollable: scroll);
+        expect(current().items.last.name, 'new${picker.calls}.txt');
+      }
+    },
+  );
+
+  testWidgets(
+    'keyboard screen ignores drags outside the route edge',
+    (tester) async {
+      await _open(tester, '/swipe-back-keyboard', 390);
+      await tester.tap(find.text('검색어'));
+      await tester.pumpAndSettle();
+      expect(find.text('입력 포커스: 있음'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'draft');
+      final gesture = await tester.startGesture(const Offset(24, 550));
+      await tester.pump();
+      expect(find.text('입력 포커스: 있음'), findsOneWidget);
+      await gesture.moveBy(
+        const Offset(8, 0),
+        timeStamp: const Duration(milliseconds: 100),
+      );
+      await gesture.moveBy(
+        const Offset(180, 0),
+        timeStamp: const Duration(milliseconds: 500),
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget);
+      expect(find.text('입력 포커스: 있음'), findsOneWidget);
+      if (kIsWeb) {
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+        expect(find.text('입력 포커스: 있음'), findsOneWidget);
+        await tester.tapAt(const Offset(110, 550));
+        await tester.pumpAndSettle();
+        expect(find.text('입력 포커스: 없음'), findsOneWidget);
+      }
+      expect(find.text('draft'), findsOneWidget);
+    },
+    variant: const TargetPlatformVariant(<TargetPlatform>{
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
+  testWidgets('keyboard example uses the Cupertino edge even on Android', (
+    tester,
+  ) async {
+    await _open(tester, '/swipe-back-keyboard', 390);
+    final input = find.byType(TextField);
+    await tester.enterText(input, 'draft');
+    for (final distance in [120.0, 175.0]) {
+      final drag = await tester.startGesture(const Offset(4, 550));
+      await tester.pump();
+      expect(tester.testTextInput.isVisible, isFalse);
+      await drag.moveBy(
+        Offset(distance, 0),
+        timeStamp: const Duration(milliseconds: 500),
+      );
+      await drag.up(timeStamp: const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('draft'),
+        distance == 120 ? findsOneWidget : findsNothing,
+      );
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   for (final width in [390.0, 800.0]) {
     testWidgets(
       'article pull has selectable protected origin and separate plain outside $width',
       (tester) async {
         await _open(tester, '/article-prevent-pull', width);
-        final protectedText = find.byType(SelectableText);
-        expect(protectedText, findsOneWidget);
+        final selection = find.byType(SelectionArea);
+        for (final text in [
+          find.text('Article'),
+          find.textContaining('이 요소는 Article 내부'),
+        ]) {
+          expect(
+            find.descendant(of: selection, matching: text),
+            findsOneWidget,
+          );
+        }
+        for (final title in ['Article', 'Article 외부']) {
+          expect(
+            tester.getSemantics(find.text(title)),
+            isSemantics(isHeader: true),
+          );
+        }
         expect(
-          tester.widget<SelectableText>(protectedText).data,
-          contains('Article 내부'),
+          find.descendant(of: selection, matching: find.text('Article 외부')),
+          findsNothing,
         );
         expect(find.byType(SeedPullToRefreshPreventPull), findsOneWidget);
         final textOutside = find.textContaining('이 요소는 Article 외부에 있으므로');
@@ -400,7 +535,9 @@ void main() {
       'protected Article gesture never arms PTR even when dragged into the outside area $width',
       (tester) async {
         await _open(tester, '/article-prevent-pull', width);
-        final origin = tester.getCenter(find.byType(SelectableText));
+        final origin = tester.getCenter(
+          find.textContaining('이 요소는 Article 내부'),
+        );
         final gesture = await tester.startGesture(origin, pointer: 7);
         for (var i = 0; i < 5; i++) {
           await gesture.moveBy(const Offset(0, 36));
@@ -463,6 +600,11 @@ void main() {
         final semantics = tester.getSemantics(input);
         expect(semantics.label, contains('검색어'));
         await tester.enterText(input, 'semantic-2026');
+        await tester.pump();
+        expect(
+          tester.getSemantics(find.text('입력 포커스: 있음')),
+          isSemantics(isLiveRegion: true),
+        );
         tester.testTextInput.hide();
         FocusManager.instance.primaryFocus?.unfocus();
         await tester.pump();
@@ -569,6 +711,8 @@ void main() {
       expect(navigator.canPop(), isTrue);
       expect(tester.takeException(), isNull);
     },
+    // In a browser this action reloads the entire test iframe.
+    skip: kIsWeb,
   );
 
   for (final size in [const Size(390, 844), const Size(800, 800)]) {
@@ -590,13 +734,13 @@ void main() {
       expect(find.text('앱에서는 글꼴 배율 변경이 자동으로 반영됩니다.'), findsOneWidget);
       expect(find.text('Font Multiplier Layout'), findsOneWidget);
       expect(tester.takeException(), isNull);
-    });
+    }, skip: kIsWeb);
   }
   testWidgets('safe area sticky footer remains visible at the scroll end', (
     tester,
   ) async {
     await _openResponsive(tester, '/safe-area-bleed', width: 800, height: 600);
-    final list = find.byType(ListView).first;
+    final list = find.byType(CustomScrollView).first;
     final footer = find.widgetWithText(SeedButton, '확인');
     final initial = tester.getRect(footer);
     final position = tester
@@ -605,7 +749,7 @@ void main() {
         )
         .position;
     expect(position.maxScrollExtent, greaterThan(0));
-    // A lazy ListView updates its estimate as the new demo sections lay out.
+    // Slivers update their estimates as the new demo sections lay out.
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('safe-area-footer-space')),
       300,
@@ -890,14 +1034,14 @@ void main() {
           of: input,
           matching: find.byKey(const ValueKey('safe-area-file-1')),
         );
-        final node = _keyboardReorderNode(tester, item);
-        await _tabUntilFocused(tester, node);
+        final node = keyboardReorderNode(tester, item);
+        await tabUntilFocused(tester, node);
         final start = SeedLocalizations.label(
           tester.element(item),
           SeedLabel.reorderStartHint,
         );
-        expect(_hintNode(tester, item).hint, start);
-        expect(_semanticsText(_hintNode(tester, item)), contains('file1.txt'));
+        expect(reorderHint(tester, item).hint, start);
+        expect(semanticsText(reorderHint(tester, item)), contains('file1.txt'));
 
         await tester.sendKeyEvent(LogicalKeyboardKey.space);
         await tester.pumpAndSettle();
@@ -906,7 +1050,7 @@ void main() {
           tester.element(item),
           SeedLabel.reorderMovingHint,
         ).replaceAll('{position}', '$position');
-        expect(_hintNode(tester, item).hint, moving(1));
+        expect(reorderHint(tester, item).hint, moving(1));
         final forward = ltr
             ? LogicalKeyboardKey.arrowRight
             : LogicalKeyboardKey.arrowLeft;
@@ -918,8 +1062,8 @@ void main() {
           expect(rect.right, lessThanOrEqualTo(366.5));
         }
         expect(find.text('8 / 8'), findsOneWidget);
-        expect(_hintNode(tester, item).hint, moving(8));
-        expect(_semanticsText(_hintNode(tester, item)), contains('file1.txt'));
+        expect(reorderHint(tester, item).hint, moving(8));
+        expect(semanticsText(reorderHint(tester, item)), contains('file1.txt'));
         // Keyboard reveal uses the insets as scroll padding (CSS
         // scroll-padding), so the moved item stops at the inset boundary.
         final last = tester.getRect(item);
@@ -931,7 +1075,7 @@ void main() {
           'file1.txt',
         );
         expect(node.hasPrimaryFocus, isTrue);
-        expect(_hintNode(tester, item).hint, start);
+        expect(reorderHint(tester, item).hint, start);
         semantics.dispose();
         expect(tester.takeException(), isNull);
       },
@@ -1067,6 +1211,25 @@ void main() {
     },
   );
 
+  testWidgets('safe area attachment rows have separate accessible names', (
+    tester,
+  ) async {
+    await _openResponsive(tester, '/safe-area-bleed', width: 390, height: 844);
+    final title = find.text('Attachment Field');
+    final dropzone = find.text('Attachment Field (Dropzone)');
+    await tester.scrollUntilVisible(
+      title,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    final input = tester.getSemantics(title);
+    final drop = tester.getSemantics(dropzone);
+    expect(input.label, startsWith('Attachment Field'));
+    expect(input.label, isNot(contains('Dropzone')));
+    expect(drop.label, startsWith('Attachment Field (Dropzone)'));
+  });
+
   testWidgets('safe area Page Banner and Image Frame respond to taps', (
     tester,
   ) async {
@@ -1183,13 +1346,74 @@ void main() {
           .platform,
       SeedTopNavigationPlatform.android,
     );
+    expect(tester.widget<Icon>(find.byIcon(Icons.notifications)).size, 20);
+    expect(tester.getTopLeft(find.text('This is a nice preview.')).dx, 16);
   });
+  testWidgets('pull-to-refresh names only the active tab panel', (
+    tester,
+  ) async {
+    await _open(tester, '/pull-to-refresh-tabs', 390);
+    final panel = find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics &&
+          widget.properties.role == SemanticsRole.tabPanel,
+    );
+    expect(tester.getSemantics(panel).label, 'Tab 1');
+    await tester.tap(find.text('Tab 2'));
+    await tester.pumpAndSettle();
+    expect(tester.getSemantics(panel).label, 'Tab 2');
+    expect(find.text('PTR is not available in this tab.'), findsOneWidget);
+  });
+
   group('TransparentBar', () {
-    setUpAll(() async {
-      await (FontLoader('WantedSans')
-            ..addFont(rootBundle.load('assets/fonts/WantedSansVariable.ttf')))
-          .load();
-    });
+    setUpAll(loadExampleTestFonts);
+
+    testWidgets(
+      'penguins respect side insets while the fade spans the screen',
+      (tester) async {
+        tester.view.padding = const FakeViewPadding(left: 44, right: 12);
+        await _open(tester, '/transparent-bar', 500);
+        final images = find.byWidgetPredicate(
+          (w) => w is Image && w.semanticLabel == 'penguin',
+        );
+        expect(tester.getRect(images.first).left, 44);
+        expect(tester.getRect(images.first).right, 488);
+        expect(
+          tester
+              .getSize(
+                find.byKey(const ValueKey('transparent-bar-scroll-gradient')),
+              )
+              .width,
+          500,
+        );
+        final position = tester
+            .state<ScrollableState>(find.byType(Scrollable).first)
+            .position;
+        for (var i = 0; i < 3; i++) {
+          position.jumpTo(position.maxScrollExtent);
+          await tester.pumpAndSettle();
+        }
+        expect(tester.getRect(images.last).bottom, closeTo(800, 0.1));
+      },
+    );
+
+    testWidgets('transparent fade follows iOS overscroll and settles back', (
+      tester,
+    ) async {
+      await _open(tester, '/transparent-bar', 390);
+      final fade = find.byKey(
+        const ValueKey('transparent-bar-scroll-gradient'),
+      );
+      final position = tester
+          .state<ScrollableState>(find.byType(Scrollable).first)
+          .position;
+      expect(tester.getSize(fade).height, 66);
+      position.jumpTo(-50);
+      await tester.pump();
+      expect(tester.getSize(fade).height, closeTo(116, 0.1));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(fade).height, closeTo(66, 0.1));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
     testWidgets(
       'transparent bar matches React segmented labels and switch tone',
@@ -1248,6 +1472,75 @@ void main() {
   });
 
   group('LayerBar and swipe back', () {
+    testWidgets(
+      'LayerBar retains Android title inset and grows buttons from label widths',
+      (tester) async {
+        await _open(tester, '/layer-bar', 500);
+        await tester.tap(find.text('Remove Left'));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .getTopLeft(find.textContaining('Random Long Title Hello World'))
+              .dx,
+          32,
+        );
+        double width(String label) => tester
+            .getSize(
+              find.ancestor(
+                of: find.text(label),
+                matching: find.byType(SeedButton),
+              ),
+            )
+            .width;
+        expect(width('Append Right'), greaterThan(width('Append Left')));
+        expect(width('Remove Right'), greaterThan(width('Remove Left')));
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+
+    testWidgets(
+      'LayerBar keeps both notification groups six pixels from the edges',
+      (tester) async {
+        await open(tester, '/layer-bar');
+        void checkEdges(int count) {
+          for (var i = 1; i <= count; i++) {
+            final left = tester.getRect(find.byTooltip('Left notification $i'));
+            final right = tester.getRect(
+              find.byTooltip('Right notification $i'),
+            );
+            expect(left, Rect.fromLTWH(6 + 44.0 * (i - 1), 6, 44, 44));
+            expect(
+              right,
+              Rect.fromLTWH(434 - 44.0 * (count - i + 1), 6, 44, 44),
+            );
+          }
+        }
+
+        checkEdges(1);
+        for (final (verb, count) in [
+          ('Append', 2),
+          ('Remove', 1),
+          ('Remove', 0),
+          ('Remove', 0),
+          ('Append', 1),
+        ]) {
+          for (final side in ['Left', 'Right']) {
+            await tester.tap(find.text('$verb $side'));
+            await tester.pumpAndSettle();
+          }
+          expect(
+            find.byType(SeedTopNavigationIconButton),
+            findsNWidgets(2 * count),
+          );
+          checkEdges(count);
+        }
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      }),
+    );
+
     testWidgets('LayerBar controls change the actual top navigation slots', (
       tester,
     ) async {
@@ -1295,10 +1588,19 @@ void main() {
       expect(tester.getRect(left).right, lessThan(1024));
       expect(tester.getRect(right).right, lessThan(1024));
       expect(tester.getRect(left).right, lessThan(tester.getRect(right).left));
+      tester.view.physicalSize = const Size(360, 900);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(left);
+      await tester.pumpAndSettle();
+      expect(left.hitTestable(), findsOneWidget);
+      expect(tester.getRect(left).right, lessThan(tester.getRect(right).left));
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('native swipe back obeys the prevent toggle', (tester) async {
+    testWidgets('Cupertino swipe back obeys the prevent toggle', (
+      tester,
+    ) async {
       final navigator = await open(tester, '/action-button');
       navigator.pushNamed(
         '/transition-style',
@@ -1308,6 +1610,7 @@ void main() {
       final control = tester.widget<SeedSegmentedControl<bool>>(
         find.byType(SeedSegmentedControl<bool>),
       );
+      expect(find.bySemanticsLabel('Prevent Swipe Back'), findsOneWidget);
       control.onValueChange!(true);
       await tester.pumpAndSettle();
       await tester.timedDragFrom(
@@ -1331,7 +1634,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Prevent Swipe Back'), findsNothing);
       expect(tester.takeException(), isNull);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
   });
 
   group('plugin-basic-ui root', () {
@@ -1359,6 +1662,7 @@ void main() {
       tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       await _open(tester, '/app-screen-transparent', 390);
+      expect(tester.getSize(find.byType(SeedTopNavigation)).height, 66);
       final label = find
           .descendant(of: find.byType(Center), matching: find.text('Preview'))
           .last;
@@ -1426,11 +1730,7 @@ void main() {
   });
 
   group('App Bar Slot contrast', () {
-    setUpAll(() async {
-      await (FontLoader('WantedSans')
-            ..addFont(rootBundle.load('assets/fonts/WantedSansVariable.ttf')))
-          .load();
-    });
+    setUpAll(loadExampleTestFonts);
 
     for (final brightness in Brightness.values) {
       testWidgets(

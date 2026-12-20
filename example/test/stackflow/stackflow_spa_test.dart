@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seed_design_example/main.dart' as app;
+import 'package:seed_design_example/stackflow_spa/spa_history_browser_stub.dart'
+    if (dart.library.js_interop) 'package:seed_design_example/stackflow_spa/spa_history_browser_web.dart'
+    as browser;
 import 'package:seed_design_example/stackflow_spa/spa_routes.dart';
 import 'package:seed_design_example/stackflow_spa/stackflow_spa.dart';
 import 'package:flutter/widgets.dart';
@@ -168,7 +171,14 @@ void main() {
             .state<NavigatorState>(find.byType(Navigator).first)
             .pushNamed('/list-item');
         await tester.pumpAndSettle();
-        final list = tester.getRect(find.byType(ListView).last);
+        final list = tester.getRect(
+          find
+              .ancestor(
+                of: find.text('none-title-none'),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
         expect(list.left, closeTo(24, 1));
         expect(list.right, closeTo(width - 32, 1));
         expect(tester.takeException(), isNull);
@@ -176,17 +186,33 @@ void main() {
     );
   }
   group('entrypoint', () {
-    testWidgets('default entrypoint launches the Stackflow SPA', (
-      tester,
-    ) async {
-      app.main();
-      await tester.pumpAndSettle();
+    testWidgets(
+      browser.supportsBrowserBack
+          ? 'browser callbacks launch the Stackflow SPA without changing the test URL'
+          : 'default entrypoint launches the Stackflow SPA',
+      (tester) async {
+        final initialUrl = Uri.base;
+        if (browser.supportsBrowserBack) {
+          // The test iframe has no deployment base href. Leave its URL strategy
+          // alone and launch the same root with the real browser integrations.
+          runApp(
+            StackflowSpaApp(
+              onBrowserBack: browser.goBack,
+              previewObserver: browser.createPreviewObserver(),
+            ),
+          );
+        } else {
+          app.main();
+        }
+        await tester.pumpAndSettle();
 
-      expect(find.byType(StackflowSpaApp), findsOneWidget);
-      expect(find.text('Home'), findsOneWidget);
-      expect(find.text('App Bar 슬롯과 긴 제목'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
+        expect(Uri.base, initialUrl);
+        expect(find.byType(StackflowSpaApp), findsOneWidget);
+        expect(find.text('Home'), findsOneWidget);
+        expect(find.text('App Bar 슬롯과 긴 제목'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 
   // Android reports a 0x0 view for the first frame(s) before the surface is

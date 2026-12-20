@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:ui' show PointerDeviceKind, SemanticsRole;
 
+import 'package:file_selector/file_selector.dart' show openFiles;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
@@ -41,7 +43,7 @@ Widget? buildScreenPage(
     case 'ActivityPluginBasicUI':
       return _PluginBasicUiPage(navigate: navigate);
     case 'ActivitySwipeBackKeyboard':
-      return _SwipeBackKeyboardPage(navigate: navigate, goBack: goBack);
+      return _SwipeBackKeyboardPage(navigate: navigate);
     case 'ActivityTransitionStyle':
       return _TransitionStylePage(navigate: navigate, arguments: arguments);
     case 'ActivityPullToRefreshPreview':
@@ -107,25 +109,33 @@ Widget _action(
   isFullWidth: full,
 );
 
-Widget _appBarIconStrip(String side, int count) {
-  if (count == 0) return const SizedBox.shrink();
-  return SizedBox(
-    height: 48,
-    width: count * 44.0,
-    child: Row(
-      children: List.generate(
-        count,
-        (i) => Tooltip(
-          message: '$side notification ${i + 1}',
-          child: SeedTopNavigationIconButton(
-            icon: const Icon(Icons.notifications_none),
-            onPressed: () {},
-          ),
+double _labelWidth(BuildContext context, String text, TextStyle style) {
+  final painter = TextPainter(
+    text: TextSpan(
+      text: text,
+      style: DefaultTextStyle.of(context).style.merge(style),
+    ),
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return width;
+}
+
+List<Widget> _notificationButtons(String side, int count) => [
+  for (var i = 1; i <= count; i++)
+    SeedTopNavigationIconButton(
+      semanticsLabel: '$side notification $i',
+      icon: Tooltip(
+        message: '$side notification $i',
+        child: const SizedBox.expand(
+          child: Center(child: Icon(Icons.notifications_none)),
         ),
       ),
+      onPressed: () {},
     ),
-  );
-}
+];
 
 class _LayerBarPage extends StatefulWidget {
   const _LayerBarPage({required this.navigate, required this.goBack});
@@ -140,6 +150,75 @@ class _LayerBarPageState extends State<_LayerBarPage> {
   int left = 1;
   int right = 1;
 
+  List<Widget> _buttons(String side, int count, int opposite) {
+    final buttons = _notificationButtons(side, count);
+    final width =
+        MediaQuery.sizeOf(context).width -
+        MediaQuery.paddingOf(context).horizontal;
+    // The empty Android leading reserves 6 + 20px. Otherwise, buttons
+    // use 6px at each edge and plain scroll viewports use 16px.
+    final emptyLeft =
+        left == 0 && Theme.of(context).platform != TargetPlatform.iOS;
+    final outerInsets = emptyLeft ? 32 : (left == 0 ? 22 : 12);
+    if ((count + opposite) * 44 <= width - outerInsets) {
+      return buttons;
+    }
+    final available = (width - (emptyLeft ? 42 : 32))
+        .clamp(0.0, double.infinity)
+        .toDouble();
+    final limit = (available - opposite * 44)
+        .clamp(available / 2, available)
+        .toDouble();
+    if (count * 44 <= limit) return buttons;
+    return [
+      SizedBox(
+        width: limit,
+        height: 44,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: buttons),
+        ),
+      ),
+    ];
+  }
+
+  Widget _controls(String verb, VoidCallback onLeft, VoidCallback onRight) =>
+      LayoutBuilder(
+        builder: (context, constraints) {
+          final style = context.seedTypography.t4Bold;
+          final leftLabel = '$verb Left';
+          final rightLabel = '$verb Right';
+          final available = constraints.maxWidth - 8;
+          // flex-grow adds equal free space to each button's natural width.
+          final difference =
+              _labelWidth(context, leftLabel, style) -
+              _labelWidth(context, rightLabel, style);
+          final leftWidth = (available + difference) / 2;
+          return Row(
+            children: [
+              SizedBox(
+                width: leftWidth < 44 || available - leftWidth < 44
+                    ? available / 2
+                    : leftWidth,
+                child: _action(
+                  leftLabel,
+                  onLeft,
+                  variant: SeedButtonVariant.neutralWeak,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _action(
+                  rightLabel,
+                  onRight,
+                  variant: SeedButtonVariant.neutralWeak,
+                ),
+              ),
+            ],
+          );
+        },
+      );
+
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: context.seedColor.bg.layerDefault,
@@ -149,8 +228,15 @@ class _LayerBarPageState extends State<_LayerBarPage> {
       // Match the SPA's platform-specific AppBar alignment: iOS centers the
       // title, while Android and desktop keep it beside the leading actions.
       centerTitle: Theme.of(context).platform == TargetPlatform.iOS,
-      leading: _appBarIconStrip('Left', left),
-      actions: [_appBarIconStrip('Right', right)],
+      // The empty Android left slot retains both 16px insets. NavigationToolbar
+      // already supplies 6px on each side of the slot.
+      leading: left == 0 && Theme.of(context).platform != TargetPlatform.iOS
+          ? const SizedBox(width: 20)
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: _buttons('Left', left, right),
+            ),
+      actions: _buttons('Right', right, left),
     ),
     body: spaSideSafeArea(
       _scrollPage([
@@ -176,44 +262,16 @@ class _LayerBarPageState extends State<_LayerBarPage> {
           isFullWidth: true,
         ),
         _gap,
-        Row(
-          children: [
-            Expanded(
-              child: _action(
-                'Append Left',
-                () => setState(() => left++),
-                variant: SeedButtonVariant.neutralWeak,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _action(
-                'Append Right',
-                () => setState(() => right++),
-                variant: SeedButtonVariant.neutralWeak,
-              ),
-            ),
-          ],
+        _controls(
+          'Append',
+          () => setState(() => left++),
+          () => setState(() => right++),
         ),
         _gap,
-        Row(
-          children: [
-            Expanded(
-              child: _action(
-                'Remove Left',
-                () => setState(() => left = left > 0 ? left - 1 : 0),
-                variant: SeedButtonVariant.neutralWeak,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _action(
-                'Remove Right',
-                () => setState(() => right = right > 0 ? right - 1 : 0),
-                variant: SeedButtonVariant.neutralWeak,
-              ),
-            ),
-          ],
+        _controls(
+          'Remove',
+          () => setState(() => left = left > 0 ? left - 1 : 0),
+          () => setState(() => right = right > 0 ? right - 1 : 0),
         ),
       ], padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12)),
     ),
@@ -231,19 +289,32 @@ class _TransparentBarPage extends StatefulWidget {
 class _TransparentBarPageState extends State<_TransparentBarPage> {
   String layerOffsetTop = 'none';
   bool gradient = true;
-  // Scroll offset, capped above the largest layer top padding; only that
-  // range moves the sticky gradient pseudo-element.
+  // Positive scroll moves the fade only through the layer top padding.
+  // A negative offset reveals up to 400px of the extended iOS gradient.
   double _stickyScroll = 0;
   static const double _stickyScrollCap = 200;
 
   @override
   Widget build(BuildContext context) {
-    final safeTop = MediaQuery.paddingOf(context).top;
+    final padding = MediaQuery.paddingOf(context);
+    final safeTop = padding.top;
+    final labelWidth = _labelWidth(
+      context,
+      'safeArea',
+      context.seedTypography.t5Bold,
+    );
+    final segmentWidth = (labelWidth.ceilToDouble() + 2 * SeedDimension.x6)
+        .clamp(86.0, double.infinity);
     final contentInsetTop = switch (layerOffsetTop) {
       'safeArea' => safeTop,
       'appBar' => safeTop + 56,
       _ => 0.0,
     };
+    final contentPadding = EdgeInsets.only(
+      left: padding.left,
+      top: contentInsetTop,
+      right: padding.right,
+    );
     // CSS AppScreen pseudo element: sticky (top 0) after the layer's top
     // padding, 66px + 400px + safeArea.top tall, translated up by 400px plus
     // that padding. Unscrolled, its visible tail always spans 66px +
@@ -251,7 +322,8 @@ class _TransparentBarPageState extends State<_TransparentBarPage> {
     // less of it, down to 66px + safeArea.top - padding.
     final fullFadeExtent = 66.0 + safeTop;
     final gradientExtent =
-        fullFadeExtent - _stickyScroll.clamp(0.0, contentInsetTop);
+        fullFadeExtent - _stickyScroll.clamp(-400.0, contentInsetTop);
+    final overscroll = (-_stickyScroll).clamp(0.0, 400.0);
     // The CSS gradient passes #00000059 at y=400 and reaches clear at the
     // pseudo-element's end (y=466+safeTop). Moving that element upwards
     // exposes only its remaining tail, including its reduced initial alpha.
@@ -291,7 +363,7 @@ class _TransparentBarPageState extends State<_TransparentBarPage> {
             onNotification: (notification) {
               if (notification.depth == 0) {
                 final next = notification.metrics.pixels.clamp(
-                  0.0,
+                  -400.0,
                   _stickyScrollCap,
                 );
                 if (next != _stickyScroll) {
@@ -301,36 +373,22 @@ class _TransparentBarPageState extends State<_TransparentBarPage> {
               return false;
             },
             child: _scrollPage([
-              _penguinPanel(gradient),
+              _penguinPanel(),
               const SizedBox(height: 16),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Column(
                   children: [
                     ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 368),
+                      constraints: BoxConstraints(
+                        maxWidth: segmentWidth * 3 + 8,
+                      ),
                       child: SeedSegmentedControl<String>(
                         semanticsLabel: 'Layer Offset Top',
                         segments: const [
-                          SeedSegment(
-                            value: 'none',
-                            child: Text('none', softWrap: false, maxLines: 1),
-                          ),
-                          // Keep this English token on one line, as in React. The
-                          // child supplies its accessible text while the default
-                          // empty label avoids pre-measuring a wrapped two-line row.
-                          SeedSegment(
-                            value: 'safeArea',
-                            child: Text(
-                              'safeArea',
-                              softWrap: false,
-                              maxLines: 1,
-                            ),
-                          ),
-                          SeedSegment(
-                            value: 'appBar',
-                            child: Text('appBar', softWrap: false, maxLines: 1),
-                          ),
+                          SeedSegment(value: 'none', label: 'none'),
+                          SeedSegment(value: 'safeArea', label: 'safeArea'),
+                          SeedSegment(value: 'appBar', label: 'appBar'),
                         ],
                         value: layerOffsetTop,
                         onValueChange: (next) =>
@@ -371,7 +429,9 @@ class _TransparentBarPageState extends State<_TransparentBarPage> {
                       SizedBox(
                         height: 40,
                         child: OverflowBox(
-                          maxWidth: MediaQuery.sizeOf(context).width,
+                          maxWidth:
+                              MediaQuery.sizeOf(context).width -
+                              padding.horizontal,
                           alignment: Alignment.center,
                           child: _action(
                             'ActivityTransitionStyle ($style)',
@@ -389,9 +449,9 @@ class _TransparentBarPageState extends State<_TransparentBarPage> {
               ),
               for (var i = 0; i < 3; i++) ...[
                 const SizedBox(height: 16),
-                _penguinPanel(gradient),
+                _penguinPanel(),
               ],
-            ], padding: EdgeInsets.only(top: contentInsetTop, bottom: 24)),
+            ], padding: contentPadding),
           ),
           if (gradient && gradientExtent > 0)
             Positioned(
@@ -407,7 +467,16 @@ class _TransparentBarPageState extends State<_TransparentBarPage> {
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
+                        stops: overscroll > 0
+                            ? [0, overscroll / gradientExtent, 1]
+                            : null,
                         colors: [
+                          if (overscroll > 0)
+                            Color.lerp(
+                              const Color(0x59000000),
+                              const Color(0x33000000),
+                              overscroll / 400,
+                            )!,
                           Color.fromARGB(gradientStartAlpha, 0, 0, 0),
                           const Color(0x00000000),
                         ],
@@ -423,9 +492,13 @@ class _TransparentBarPageState extends State<_TransparentBarPage> {
   }
 }
 
-Widget _penguinPanel(bool gradient) => AspectRatio(
+Widget _penguinPanel() => AspectRatio(
   aspectRatio: 800 / 600,
-  child: Image.asset('assets/peng.jpeg', fit: BoxFit.cover),
+  child: Image.asset(
+    'assets/peng.jpeg',
+    semanticLabel: 'penguin',
+    fit: BoxFit.cover,
+  ),
 );
 
 const _categories = [
@@ -458,6 +531,65 @@ class _SafeAreaBleedPageState extends State<_SafeAreaBleedPage> {
         type: SeedAttachmentType.file,
       ),
   ];
+  // The scroll view can dispose either field while its section is off screen.
+  final _input = SeedAttachmentController(
+    items: _files,
+    maxCount: _files.length,
+  );
+  final _dropzone = SeedAttachmentController(
+    items: _files,
+    maxCount: _files.length,
+  );
+  int _nextId = 0;
+  bool _picking = false;
+
+  @override
+  void dispose() {
+    _input.dispose();
+    _dropzone.dispose();
+    super.dispose();
+  }
+
+  static String _fileSize(int bytes) {
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    var value = bytes.toDouble();
+    var unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+      value /= 1024;
+      unit++;
+    }
+    final rounded = value.toStringAsFixed(1);
+    return '${rounded.replaceFirst(RegExp(r'\.0$'), '')} ${units[unit]}';
+  }
+
+  Future<void> _pickFiles(SeedAttachmentController controller) async {
+    if (_picking || !controller.canAdd) return;
+    _picking = true;
+    try {
+      final files = await openFiles();
+      if (!mounted) return;
+      final remaining = controller.maxCount - controller.items.length;
+      final entries = [
+        for (final file in files.take(remaining))
+          SeedAttachmentItem(
+            id: 'picked-${_nextId++}',
+            type: SeedAttachmentType.file,
+            name: file.name,
+            sizeText: _fileSize(await file.length()),
+          ),
+      ];
+      if (mounted) controller.addEntries(entries);
+    } catch (_) {
+      if (mounted) {
+        SeedSnackbarProvider.of(
+          context,
+        ).show(child: const SeedSnackbar(message: '파일을 열지 못했습니다. 다시 선택해주세요.'));
+      }
+    } finally {
+      _picking = false;
+    }
+  }
+
   bool _extend = true;
   int _hugIndex = 0;
   int _chipIndex = 0;
@@ -529,7 +661,8 @@ class _SafeAreaBleedPageState extends State<_SafeAreaBleedPage> {
       child: SeedAttachmentField(
         label: '첨부파일',
         maxCount: _files.length,
-        defaultItems: _files,
+        controller: dropzone ? _dropzone : _input,
+        onAdd: () => _pickFiles(dropzone ? _dropzone : _input),
         showDropzone: dropzone,
         triggerIcon: const Icon(Icons.attach_file),
         reorderable: true,
@@ -540,7 +673,7 @@ class _SafeAreaBleedPageState extends State<_SafeAreaBleedPage> {
             maxCount: _files.length,
             showTrigger: !dropzone,
             triggerIcon: const Icon(Icons.attach_file),
-            onAdd: () {},
+            onAdd: () => _pickFiles(controller),
             onRemove: (item) => controller.remove(item.id),
             onReorder: controller.reorder,
             // The extend-x gutter stays inside the scrollport; the package
@@ -595,9 +728,10 @@ class _SafeAreaBleedPageState extends State<_SafeAreaBleedPage> {
         // The official footer is the final in-flow child of a full-height
         // scroll layer with CSS position:sticky; bottom:0. Keep its measured
         // height in the scroll extent while painting the sticky copy below.
-        ListView(
+        SpaDemoScrollView(
+          pinnedBottom: _footerExtent,
           padding: const EdgeInsets.only(top: 16),
-          children: [
+          sections: [
             Padding(
               padding: gutter.add(const EdgeInsets.only(bottom: 32)),
               child: Column(
@@ -701,21 +835,33 @@ class _SafeAreaBleedPageState extends State<_SafeAreaBleedPage> {
                 ),
               ),
             ),
-            section(
-              'Attachment Field',
-              'extendSafeAreaX를 주면 항목 목록이 extend-x에 inset을 더한 만큼 넓어져 화면 끝까지 스크롤돼요.',
-              _attachmentField(dropzone: false),
-            ),
-            section(
-              'Attachment Field (Dropzone)',
-              'extendSafeAreaX를 주어도 dropzone은 safe area 안에 남고, 항목 목록만 화면 끝까지 스크롤돼요.',
-              _attachmentField(dropzone: true),
+            // Keep the two editable strips together when traversing from
+            // the image frame, but give each strip its own accessible name.
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final dropzone in [false, true])
+                  Semantics(
+                    container: true,
+                    child: section(
+                      dropzone
+                          ? 'Attachment Field (Dropzone)'
+                          : 'Attachment Field',
+                      dropzone
+                          ? 'extendSafeAreaX를 주어도 dropzone은 safe area 안에 남고, 항목 목록만 화면 끝까지 스크롤돼요.'
+                          : 'extendSafeAreaX를 주면 항목 목록이 extend-x에 inset을 더한 만큼 넓어져 화면 끝까지 스크롤돼요.',
+                      _attachmentField(dropzone: dropzone),
+                    ),
+                  ),
+              ],
             ),
             section(
               'Image Frame',
               'bleedX="safeArea"를 주면 이미지가 화면 끝까지 채워지고, floater는 safe area 안에 남아요. 스위치는 bleedX를 켜고 꺼요.',
               _imageFrame(insets),
             ),
+          ],
+          trailing: [
             section(
               '가로 스크롤',
               '스크롤 영역은 bleedX로 화면 끝까지 넓히고, pl과 pr의 safeArea로 내용을 safe area 경계에서 시작해요. gutter는 안쪽 요소가 가져요.',
@@ -843,9 +989,8 @@ class _PluginBasicUiPage extends StatelessWidget {
 }
 
 class _SwipeBackKeyboardPage extends StatefulWidget {
-  const _SwipeBackKeyboardPage({required this.navigate, required this.goBack});
+  const _SwipeBackKeyboardPage({required this.navigate});
   final SpaNavigate navigate;
-  final VoidCallback goBack;
 
   @override
   State<_SwipeBackKeyboardPage> createState() => _SwipeBackKeyboardPageState();
@@ -854,8 +999,6 @@ class _SwipeBackKeyboardPage extends StatefulWidget {
 class _SwipeBackKeyboardPageState extends State<_SwipeBackKeyboardPage> {
   final FocusNode _focusNode = FocusNode();
   bool _focused = false;
-  bool _edgeGesture = false;
-  double _dragDistance = 0;
 
   @override
   void initState() {
@@ -875,21 +1018,8 @@ class _SwipeBackKeyboardPageState extends State<_SwipeBackKeyboardPage> {
   }
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    behavior: HitTestBehavior.translucent,
-    onHorizontalDragStart: (details) {
-      _edgeGesture = details.localPosition.dx < 36;
-      _dragDistance = 0;
-      if (_edgeGesture) _focusNode.unfocus();
-    },
-    onHorizontalDragUpdate: (details) {
-      if (_edgeGesture) _dragDistance += details.delta.dx;
-    },
-    onHorizontalDragEnd: (_) {
-      if (_edgeGesture && _dragDistance > 90) widget.goBack();
-      _edgeGesture = false;
-    },
-    child: _scrollPage([
+  Widget build(BuildContext context) {
+    final page = _scrollPage([
       const SizedBox(height: 16),
       const Text('입력 화면을 한 장 더 열고 글을 입력한 뒤, 왼쪽 가장자리에서 천천히 오른쪽으로 밀어보세요.'),
       const SizedBox(height: 36),
@@ -899,7 +1029,13 @@ class _SwipeBackKeyboardPageState extends State<_SwipeBackKeyboardPage> {
         variant: SeedButtonVariant.brandSolid,
       ),
       const SizedBox(height: 20),
-      const Text('검색어'),
+      TextFieldTapRegion(
+        child: GestureDetector(
+          excludeFromSemantics: true,
+          onTap: _focusNode.requestFocus,
+          child: const Text('검색어'),
+        ),
+      ),
       const SizedBox(height: 8),
       Semantics(
         // React's input has aria-label="검색어" in addition to its
@@ -907,6 +1043,16 @@ class _SwipeBackKeyboardPageState extends State<_SwipeBackKeyboardPage> {
         label: '검색어',
         child: TextField(
           focusNode: _focusNode,
+          // The unsubmitted HTML input retains focus on Enter. A touch drag
+          // also keeps focus unless the route claims a back gesture.
+          onEditingComplete: kIsWeb ? () {} : null,
+          onTapOutside: kIsWeb
+              ? (event) {
+                  if (event.kind != PointerDeviceKind.touch) {
+                    _focusNode.unfocus();
+                  }
+                }
+              : null,
           decoration: const InputDecoration(
             hintText: '여기를 눌러 키보드를 여세요',
             border: OutlineInputBorder(
@@ -922,9 +1068,10 @@ class _SwipeBackKeyboardPageState extends State<_SwipeBackKeyboardPage> {
         ),
       ),
       const SizedBox(height: 36),
-      Text(
-        '입력 포커스: ${_focused ? '있음' : '없음'}',
-        semanticsLabel: '입력 포커스: ${_focused ? '있음' : '없음'}',
+      Semantics(
+        container: true,
+        liveRegion: true,
+        child: Text('입력 포커스: ${_focused ? '있음' : '없음'}'),
       ),
       const SizedBox(height: 52),
       const Text(
@@ -936,8 +1083,14 @@ class _SwipeBackKeyboardPageState extends State<_SwipeBackKeyboardPage> {
         '실제 키보드와 커서 잔상은 iPhone의 Safari 또는 앱 웹뷰에서 확인하세요. '
         '데스크톱에서는 모바일 터치 에뮬레이션으로 포커스 상태를 확인할 수 있습니다.',
       ),
-    ], padding: const EdgeInsets.all(20)),
-  );
+    ], padding: const EdgeInsets.all(20));
+    if (!kIsWeb) return page;
+    return GestureDetector(
+      excludeFromSemantics: true,
+      onTap: _focusNode.unfocus,
+      child: page,
+    );
+  }
 }
 
 class _TransitionStylePage extends StatefulWidget {
@@ -951,13 +1104,13 @@ class _TransitionStylePage extends StatefulWidget {
 
 class _TransitionStylePageState extends State<_TransitionStylePage> {
   bool preventSwipeBack = false;
-  SpaCupertinoRoute<dynamic>? _gestureRoute;
+  SpaSwipeRoute<dynamic>? _gestureRoute;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final current = ModalRoute.of(context);
-    final next = current is SpaCupertinoRoute ? current : null;
+    final next = current is SpaSwipeRoute ? current : null;
     if (identical(next, _gestureRoute)) return;
     _gestureRoute?.swipeEvent.removeListener(_showSwipeFeedback);
     _gestureRoute = next;
@@ -1003,9 +1156,14 @@ class _TransitionStylePageState extends State<_TransitionStylePage> {
       ],
       const SizedBox(height: 16),
       Center(
-        child: Text('Prevent Swipe Back', style: context.seedTypography.t3Bold),
+        child: ExcludeSemantics(
+          child: Text(
+            'Prevent Swipe Back',
+            style: context.seedTypography.t3Bold,
+          ),
+        ),
       ),
-      _gap,
+      const SizedBox(height: 8),
       Center(
         child: SizedBox(
           width: 180,
@@ -1018,7 +1176,7 @@ class _TransitionStylePageState extends State<_TransitionStylePage> {
             value: preventSwipeBack,
             onValueChange: (next) {
               setState(() => preventSwipeBack = next);
-              if (route is SpaCupertinoRoute) route.preventSwipeBack = next;
+              if (route is SpaSwipeRoute) route.preventSwipeBack = next;
             },
           ),
         ),
@@ -1066,16 +1224,22 @@ class _PullToRefreshTabsPageState extends State<_PullToRefreshTabsPage> {
       Expanded(
         // React TabsContent keeps an inactive panel mounted. Removing Tab 1
         // destroys an in-flight PTR gesture/state before pointer-up.
-        child: IndexedStack(
-          index: selectedTab,
-          children: [
-            SeedPullToRefresh(
-              onReady: () {},
-              onRefresh: _refreshAfterDelay,
-              child: _ptrScroll([const Text(_lorem)]),
-            ),
-            _ptrScroll([const Text('PTR is not available in this tab.')]),
-          ],
+        child: Semantics(
+          role: SemanticsRole.tabPanel,
+          container: true,
+          explicitChildNodes: true,
+          label: 'Tab ${selectedTab + 1}',
+          child: IndexedStack(
+            index: selectedTab,
+            children: [
+              SeedPullToRefresh(
+                onReady: () {},
+                onRefresh: _refreshAfterDelay,
+                child: _ptrScroll([const Text(_lorem)]),
+              ),
+              _ptrScroll([const Text('PTR is not available in this tab.')]),
+            ],
+          ),
         ),
       ),
     ],
@@ -1144,20 +1308,33 @@ class _ArticlePreventPullPage extends StatelessWidget {
       ),
       const SizedBox(height: 32),
       SeedPullToRefreshPreventPull(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: _gutter),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Article', style: context.seedTypography.t6Bold),
-              const SizedBox(height: 12),
-              SelectableText(
-                '이 요소는 Article 내부에 있으므로 텍스트 선택이 가능합니다. '
-                '이 Article은 PTR 제스처를 호출하지 않도록 설정되어 있습니다. '
-                '여기를 아래로 끌어 당기면 PTR이 작동하는 대신 텍스트가 선택됩니다.',
-                style: context.seedTypography.articleBody,
+        child: ColoredBox(
+          color: Colors.transparent,
+          child: SeedArticle(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: _gutter),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Semantics(
+                    container: true,
+                    header: true,
+                    headingLevel: 1,
+                    child: Text(
+                      'Article',
+                      style: context.seedTypography.t6Bold,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    '이 요소는 Article 내부에 있으므로 텍스트 선택이 가능합니다. '
+                    '이 Article은 PTR 제스처를 호출하지 않도록 설정되어 있습니다. '
+                    '여기를 아래로 끌어 당기면 PTR이 작동하는 대신 텍스트가 선택됩니다.',
+                    style: context.seedTypography.articleBody,
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -1169,7 +1346,12 @@ class _ArticlePreventPullPage extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Article 외부', style: context.seedTypography.t6Bold),
+            Semantics(
+              container: true,
+              header: true,
+              headingLevel: 1,
+              child: Text('Article 외부', style: context.seedTypography.t6Bold),
+            ),
             const SizedBox(height: 12),
             Text(
               '이 요소는 Article 외부에 있으므로 텍스트 선택이 불가능합니다. '
@@ -1666,6 +1848,13 @@ Widget _previewScaffold(
     titleText: 'Preview',
     platform: SeedTopNavigationPlatform.cupertino,
     gradient: transparent,
+    // Extend the fade to 66px without changing the toolbar's 56px hit area.
+    bottom: transparent
+        ? const PreferredSize(
+            preferredSize: Size.fromHeight(10),
+            child: SizedBox(height: 10),
+          )
+        : null,
     tone: transparent
         ? SeedTopNavigationTone.transparent
         : SeedTopNavigationTone.layer,
@@ -1707,7 +1896,9 @@ class _AppScreenAppBarCustomizationPage extends StatelessWidget {
     appBar: SeedTopNavigation(
       centerTitle: false,
       platform: SeedTopNavigationPlatform.android,
-      leading: const SizedBox.shrink(),
+      // AppBarMain starts at the 16px root gutter without an AppBarLeft.
+      // The toolbar already contributes 6px on each side of leading.
+      leading: const SizedBox(width: 4),
       backgroundColor: context.seedColor.isDark
           ? SeedPalette.blue200Dark
           : SeedPalette.blue200Light,
@@ -1718,6 +1909,7 @@ class _AppScreenAppBarCustomizationPage extends StatelessWidget {
           semanticsLabel: 'Notification',
           icon: Icon(
             Icons.notifications,
+            size: 20,
             color: context.seedColor.isDark
                 ? SeedPalette.blue500Dark
                 : SeedPalette.blue500Light,
@@ -1789,6 +1981,7 @@ class _ResultSectionCtaProgressCirclePageState
                   description: inProgress ? '잠시만 기다려주세요' : '환불 요청에 실패했어요',
                 ),
               ),
+              const SizedBox(height: 16),
               Padding(
                 padding: const EdgeInsets.fromLTRB(_gutter, 12, _gutter, 8),
                 child: SeedButton(

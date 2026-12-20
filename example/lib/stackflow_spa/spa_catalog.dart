@@ -89,10 +89,12 @@ const spaSections = <SpaSection>[
   ]),
   SpaSection('Navigation', Icons.explore_outlined, [
     SpaEntry('Tabs', 'ActivityTabs'),
+    SpaEntry('Bottom Sheet 안의 Tabs', 'ActivityTabsInBottomSheet'),
     SpaEntry('Animated Tabs', 'ActivityAnimatedTabs'),
     SpaEntry('Swipeable Tabs', 'ActivitySwipeableTabs'),
     SpaEntry('Tabs autoHeight와 지연 로딩', 'ActivityTabsAutoHeightLazy'),
     SpaEntry('Chip Tabs와 Scroll Fog', 'ActivityChipTabsScrollFog'),
+    SpaEntry('Chip Tabs swipeable=false', 'ActivityChipTabsSwipeDisabled'),
     SpaEntry('Pagination', 'ActivityPagination'),
     SpaEntry('Side Navigation', 'ActivitySideNavigation'),
     SpaEntry('Navigation Menu', 'ActivityNavigationMenu'),
@@ -150,11 +152,17 @@ const spaSections = <SpaSection>[
   SpaSection('Foundation', Icons.palette_outlined, [
     SpaEntry('텍스트 너비·로딩·고정 글자 크기', 'ActivityTextAndLoading'),
     SpaEntry('컴포넌트 가로 안전 영역', 'ActivityExtendSafeAreaX'),
-    SpaEntry('Box margin (EdgeInsets)', 'ActivityMarginPlayground'),
+    SpaEntry('Box margin prop', 'ActivityMarginPlayground'),
+    SpaEntry('IACVT 상속 누수 (구형 iOS)', 'ActivityIacvtLeak'),
+    SpaEntry('Side Panel IACVT (구형 iOS)', 'ActivityIacvtSidePanel'),
+    SpaEntry('오버레이 IACVT (구형 iOS)', 'ActivityIacvtOverlay'),
+    SpaEntry('margin·bleed IACVT (구형 iOS)', 'ActivityIacvtMargin'),
+    SpaEntry('IACVT: initial 폴백 가설 (순수 CSS)', 'ActivityIacvtExperiment'),
     SpaEntry('폰트 배율 레이아웃', 'ActivityFontMultiplierLayout'),
     SpaEntry('타이포그래피 스케일', 'ActivityTypographyScale'),
     SpaEntry('Scale Feedback', 'ActivityScaleFeedback'),
     SpaEntry('부분 다크 모드', 'ActivityPartialDarkMode'),
+    SpaEntry('v2 변수 × v3 토큰 혼용', 'ActivityMixedVersionTest'),
   ]),
 ];
 
@@ -179,6 +187,15 @@ const flutterExamples = <(SpaEntry, String)>[
 String spaActivityTitle(String activity) {
   const titles = {
     'ActivityFlutterExamples': flutterExamplesTitle,
+    'ActivityChipTabsSwipeDisabled': 'ChipTabs swipeable',
+    'ActivityCodegenTest': 'Codegen Test',
+    'ActivityPerfCheck': 'Performance Check',
+    'ActivityMixedVersionTest': 'Mixed Version Test',
+    'ActivityIacvtLeak': 'IACVT Leak Check',
+    'ActivityIacvtSidePanel': 'SidePanel IACVT',
+    'ActivityIacvtOverlay': 'Overlay IACVT',
+    'ActivityIacvtMargin': 'Margin/Bleed IACVT',
+    'ActivityIacvtExperiment': 'IACVT initial-fallback 실험',
     'ActivityAnimateFalseTest': 'animate: false Test',
     'ActivityPopTest': 'Pop Test',
     'ActivityE2EImageBehavior': 'E2E Image Behavior',

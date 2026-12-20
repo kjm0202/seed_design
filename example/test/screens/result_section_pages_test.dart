@@ -1,8 +1,10 @@
-import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 import 'package:seed_design_example/stackflow_spa/stackflow_spa.dart';
+
+import '../support/example_test_fonts.dart';
 
 Future<void> _open(WidgetTester tester, String route, Size size) async {
   tester.view
@@ -20,19 +22,14 @@ void main() {
   testWidgets('enlarged result section scrolls to both actions', (
     tester,
   ) async {
-    await tester.runAsync(
-      () =>
-          (FontLoader('WantedSans')..addFont(
-                rootBundle.load('assets/fonts/WantedSansVariable.ttf'),
-              ))
-              .load(),
-    );
+    await tester.runAsync(loadExampleTestFonts);
     tester.platformDispatcher
       ..textScaleFactorTestValue = 2
       ..platformBrightnessTestValue = Brightness.dark;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
 
+    // Keep both the full-height view and a shorter, scrolling viewport.
     await _open(tester, '/result-section', const Size(320, 640));
     expect(tester.takeException(), isNull);
     final result = find.byType(SeedResultSection);
@@ -40,11 +37,15 @@ void main() {
     expect(MediaQuery.textScalerOf(context).scale(10), 20);
     expect(Theme.of(context).brightness, Brightness.dark);
     expect(context.seedTypography.t5Regular.fontFamily, 'WantedSans');
+    tester.view.physicalSize = const Size(320, 560);
+    await tester.pumpAndSettle();
     final scrollable = Scrollable.of(context);
     expect(scrollable.position.maxScrollExtent, greaterThan(0));
 
-    final viewport = find.byType(RefreshIndicator);
-    await tester.drag(viewport, const Offset(0, -100));
+    final viewport = find.byType(SeedPullToRefresh);
+    // The browser test font can add several wrapped lines at 2×.
+    final distance = kIsWeb ? scrollable.position.maxScrollExtent + 100 : 100.0;
+    await tester.drag(viewport, Offset(0, -distance));
     await tester.pumpAndSettle();
     expect(
       scrollable.position.pixels,
@@ -75,12 +76,20 @@ void main() {
       tester.getCenter(contents.first).dy,
       closeTo(tester.getCenter(viewport).dy, 1),
     );
-    await tester.drag(viewport, const Offset(0, 300));
-    await tester.pump(const Duration(milliseconds: 200));
-    expect(find.byType(RefreshProgressIndicator), findsOneWidget);
+    final idle = tester.getCenter(contents.first);
+    final gesture = await tester.startGesture(tester.getCenter(viewport));
+    await gesture.moveBy(const Offset(0, 24));
+    await gesture.moveBy(const Offset(0, 200));
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final indicator = find.byType(SeedProgressCircle);
+    expect(tester.widget<SeedProgressCircle>(indicator).value, isNull);
+    expect(tester.getCenter(contents.first).dy, greaterThan(idle.dy));
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
-    expect(find.byType(RefreshProgressIndicator), findsNothing);
+    expect(tester.widget<SeedProgressCircle>(indicator).value, 0);
+    expect(tester.getCenter(contents.first), idle);
     expect(tester.takeException(), isNull);
   });
 }

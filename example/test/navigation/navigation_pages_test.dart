@@ -1,15 +1,32 @@
-// Original MISMATCH: p2_list_item_800_suffix_{first,second}_alert, /list-item at 800x800.
-// The browser event is observed through the callback test seam; the actual
-// native window.alert API is implemented by list_item_native_alert_web.dart.
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 import 'package:seed_design_example/stackflow_spa/navigation_pages.dart';
 import 'package:seed_design_example/stackflow_spa/stackflow_spa.dart';
+import 'package:url_launcher_platform_interface/link.dart';
+import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
+
+import '../support/showcase_route.dart';
+
+class _LinkLauncher extends UrlLauncherPlatform {
+  final urls = <String>[];
+
+  @override
+  LinkDelegate? get linkDelegate => null;
+
+  @override
+  Future<bool> launchUrl(String url, LaunchOptions options) async {
+    urls.add(url);
+    return true;
+  }
+}
 
 /// Mount the real Activity without the unrelated SPA Home layout so viewport
 /// height, intrinsic feed extent and the vertical scroll owner are observable.
@@ -49,6 +66,15 @@ Future<void> _mountSwipeableTabs(
     ),
   );
   await tester.pumpAndSettle();
+}
+
+Future<TestGesture> _pullDown(WidgetTester tester, Offset start) async {
+  final gesture = await tester.startGesture(start);
+  for (final dy in [40.0, 60.0, 70.0, 80.0]) {
+    await gesture.moveBy(Offset(0, dy));
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+  return gesture;
 }
 
 Future<Finder> _openListButtonPage(WidgetTester tester) async {
@@ -220,22 +246,6 @@ Future<NavigatorState> open(
   return navigator;
 }
 
-Future<void> openStackflowSpaVisualFix(
-  WidgetTester tester,
-  String route, {
-  double width = 800,
-  double height = 800,
-}) async {
-  tester.view.physicalSize = Size(width, height);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.resetPhysicalSize);
-  addTearDown(tester.view.resetDevicePixelRatio);
-  await tester.pumpWidget(const StackflowSpaApp());
-  await tester.pumpAndSettle();
-  tester.state<NavigatorState>(find.byType(Navigator)).pushNamed(route);
-  await tester.pumpAndSettle();
-}
-
 Semantics _listRadio(WidgetTester tester, String label) =>
     tester.widget<Semantics>(
       find.byWidgetPredicate(
@@ -266,11 +276,95 @@ Future<void> _tapText(WidgetTester tester, String label) async {
 }
 
 void main() {
+  testWidgets(
+    'sheet tab samples keep independent selections and close together',
+    (tester) async {
+      await pushShowcaseRoute(
+        tester,
+        '/tabs-in-bottom-sheet',
+        width: 390,
+        height: 844,
+      );
+      expect(find.text('탭 1 콘텐츠'), findsNWidgets(2));
+      for (var i = 0; i < 3; i++) {
+        final labels = find.text('라벨 ${i + 1}');
+        expect(labels, findsNWidgets(2));
+        for (final label in [labels.first, labels.last]) {
+          expect(
+            tester.getCenter(label).dx,
+            closeTo(16 + (i + .5) * (390 - 32) / 3, 1),
+          );
+        }
+      }
+      await tester.tap(find.text('라벨 3').last);
+      await tester.pumpAndSettle();
+      expect(find.text('탭 1 콘텐츠'), findsOneWidget);
+      expect(find.text('탭 3 콘텐츠'), findsOneWidget);
+      await tester.tap(find.text('라벨 2').first);
+      await tester.pumpAndSettle();
+      expect(find.text('탭 2 콘텐츠'), findsOneWidget);
+      expect(find.text('탭 3 콘텐츠'), findsOneWidget);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expect(find.text('Tabs in Bottom Sheet'), findsNothing);
+    },
+  );
+
   group('Tabs and SwipeableTabs', () {
+    testWidgets(
+      'Chip tabs honor the swipe switch after resizing and adding tabs',
+      (tester) async {
+        await open(
+          tester,
+          '/chip-tabs-swipe-disabled',
+          size: const Size(390, 844),
+        );
+        expect(find.text('ChipTabs swipeable'), findsOneWidget);
+        final firstChip = find.widgetWithText(SeedPressable, 'Tab 1');
+        expect(tester.getTopLeft(firstChip).dx, 16);
+        final pages = find.descendant(
+          of: find.byType(SeedTabsView),
+          matching: find.byType(PageView),
+        );
+
+        Future<void> action(String label) async {
+          await tester.tap(find.text(label).hitTestable());
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> swipeTo(int expected) async {
+          await tester.drag(pages, const Offset(-280, 0));
+          await tester.pumpAndSettle();
+          expect(find.text('Selected tab: $expected'), findsOneWidget);
+        }
+
+        expect(tester.getSize(pages).height, 232);
+        await swipeTo(1);
+        await action('Change height');
+        expect(tester.getSize(pages).height, 432);
+        await swipeTo(1);
+        await action('Add tab');
+        await swipeTo(1);
+        await action('Swipeable: off');
+        await swipeTo(2);
+        await action('Swipeable: on');
+        await action('Change height');
+        await swipeTo(2);
+        await tester.tap(
+          find.descendant(
+            of: find.byType(SeedTabs),
+            matching: find.text('Tab 4'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Selected tab: 4'), findsOneWidget);
+      },
+    );
+
     testWidgets('Animated Tabs panels keep their inline text inset', (
       tester,
     ) async {
-      await openStackflowSpaVisualFix(tester, '/animated-tabs');
+      await pushShowcaseRoute(tester, '/animated-tabs');
       final tabsLeft = tester.getTopLeft(find.byType(SeedTabs)).dx;
       const borderAndPadding = 1 + SeedDimension.x2;
       expect(
@@ -294,7 +388,7 @@ void main() {
           addTearDown(
             tester.platformDispatcher.clearPlatformBrightnessTestValue,
           );
-          await openStackflowSpaVisualFix(tester, '/animated-tabs');
+          await pushShowcaseRoute(tester, '/animated-tabs');
 
           final disabled = find.text('Disabled');
           final fill = find.ancestor(
@@ -325,34 +419,117 @@ void main() {
       );
 
       for (final route in ['/chip-tabs-scroll-fog', '/tabs-auto-height-lazy']) {
-        testWidgets('$route informative panel is readable in $brightness', (
-          tester,
-        ) async {
-          tester.platformDispatcher.platformBrightnessTestValue = brightness;
-          addTearDown(
-            tester.platformDispatcher.clearPlatformBrightnessTestValue,
-          );
-          await openStackflowSpaVisualFix(tester, route);
+        testWidgets(
+          '$route selected panels use SEED colors and hug content in $brightness',
+          (tester) async {
+            tester.platformDispatcher.platformBrightnessTestValue = brightness;
+            addTearDown(
+              tester.platformDispatcher.clearPlatformBrightnessTestValue,
+            );
+            await pushShowcaseRoute(tester, route, width: 390, height: 844);
+            final colors = brightness == Brightness.dark
+                ? const SeedColorScheme.dark()
+                : const SeedColorScheme.light();
+            final bg = colors.bg;
+            final fg = colors.fg;
+            final note = find.textContaining(
+              route == '/chip-tabs-scroll-fog'
+                  ? 'Check 1 (DES-1532)'
+                  : 'Bug: Tab 2/4',
+            );
+            expect(_renderedTextColor(tester, note), fg.neutralMuted);
 
-          final label = find.text('Tab 1: Immediate (100px)');
-          expect(label.hitTestable(), findsOneWidget);
-          final panel = find.ancestor(
-            of: label,
-            matching: find.byType(DecoratedBox),
-          );
-          final fill = tester.widget<DecoratedBox>(panel.first).decoration;
-          final background = (fill as BoxDecoration).color!;
-          final foreground = _renderedTextColor(tester, label);
-          expect(
-            _contrastRatio(foreground, background),
-            greaterThanOrEqualTo(4.5),
-          );
-          final dark = brightness == Brightness.dark;
-          expect(
-            background,
-            dark ? SeedPalette.blue100Dark : SeedPalette.blue100Light,
-          );
-        });
+            Future<void> select(String title) async {
+              final trigger = find.text(title);
+              await tester.ensureVisible(trigger);
+              await tester.pumpAndSettle();
+              await tester.tap(trigger.hitTestable());
+              await tester.pumpAndSettle();
+            }
+
+            void checkPanel(
+              String text,
+              double height,
+              Color background,
+              Color foreground, {
+              double? minimumContrast,
+            }) {
+              final label = find.text(text);
+              expect(label.hitTestable(), findsOneWidget);
+              final fill = find
+                  .ancestor(of: label, matching: find.byType(ColoredBox))
+                  .first;
+              final actualBackground = tester.widget<ColoredBox>(fill).color;
+              final actualForeground = _renderedTextColor(tester, label);
+              expect(actualBackground, background, reason: text);
+              if (minimumContrast != null) {
+                expect(
+                  _contrastRatio(actualForeground, actualBackground),
+                  greaterThanOrEqualTo(minimumContrast),
+                  reason: text,
+                );
+              }
+              expect(actualForeground, foreground, reason: text);
+              expect(
+                tester.getSize(find.byType(PageView)).height,
+                closeTo(height, 0.05),
+              );
+            }
+
+            checkPanel(
+              'Tab 1: Immediate (100px)',
+              132,
+              bg.informativeSolid,
+              SeedPalette.staticBlack,
+              minimumContrast: 4.5,
+            );
+            await select('Async');
+            expect(find.text('Loading...'), findsOneWidget);
+            await tester.pump(const Duration(seconds: 1));
+            await tester.pumpAndSettle();
+            checkPanel(
+              'Tab 2: Async loaded (500px, 1s delay)',
+              532,
+              bg.criticalSolid,
+              fg.criticalContrast,
+            );
+            await select('Immediate 2');
+            checkPanel(
+              'Tab 3: Immediate (200px)',
+              232,
+              bg.positiveSolid,
+              fg.positiveContrast,
+            );
+            await select('Suspense');
+            expect(find.text('Suspense loading...'), findsOneWidget);
+            await tester.pump(const Duration(milliseconds: 1500));
+            await tester.pumpAndSettle();
+            checkPanel(
+              'Lazy loaded content (400px tall, 1500ms delay)',
+              432,
+              bg.criticalSolid,
+              fg.criticalContrast,
+            );
+            await select('Immediate 3');
+            checkPanel(
+              'Tab 5: Immediate (150px)',
+              182,
+              bg.warningSolid,
+              fg.warningContrast,
+            );
+            if (route == '/chip-tabs-scroll-fog') {
+              for (var n = 6; n <= 10; n++) {
+                await select('라벨$n');
+                checkPanel(
+                  'Tab $n: Immediate (120px)',
+                  152,
+                  Colors.transparent,
+                  fg.neutral,
+                );
+              }
+            }
+          },
+        );
       }
     }
 
@@ -390,6 +567,49 @@ void main() {
 
       double heightOf(WidgetTester tester, Finder carousel) =>
           tester.getSize(carousel).height;
+
+      for (final route in ['/tabs-auto-height-lazy', '/chip-tabs-scroll-fog']) {
+        testWidgets('$route keeps loading Suspense after leaving the page', (
+          tester,
+        ) async {
+          final nav = await _open(tester, route, 800);
+          Future<void> select(String label) async {
+            await tester.ensureVisible(find.text(label));
+            await tester.pumpAndSettle();
+            await tester.tap(find.text(label).hitTestable());
+            await tester.pumpAndSettle();
+          }
+
+          await select('Async');
+          await tester.pump(const Duration(seconds: 1));
+          await tester.pumpAndSettle();
+          expect(
+            find.text('Tab 2: Async loaded (500px, 1s delay)'),
+            findsOneWidget,
+          );
+          await select('Suspense');
+          expect(find.text('Suspense loading...'), findsOneWidget);
+          nav.pop();
+          await tester.pumpAndSettle();
+          expect(
+            find.text('Suspense loading...', skipOffstage: false),
+            findsNothing,
+          );
+          await tester.pump(const Duration(milliseconds: 1500));
+          nav.pushNamed(route);
+          await tester.pumpAndSettle();
+          await select('Suspense');
+          expect(find.text('Suspense loading...'), findsNothing);
+          expect(
+            find.text('Lazy loaded content (400px tall, 1500ms delay)'),
+            findsOneWidget,
+          );
+          await select('Async');
+          expect(find.text('Loading...'), findsOneWidget);
+          await tester.pump(const Duration(seconds: 1));
+          await tester.pumpAndSettle();
+        });
+      }
 
       for (final size in [const Size(390, 844), const Size(800, 800)]) {
         final width = size.width.toInt();
@@ -469,6 +689,88 @@ void main() {
       }
     });
     group('SwipeableTabs gestures', () {
+      for (final (viewport, scale) in const [
+        (Size(1080, 800), 1.0),
+        (Size(390, 600), 1.4),
+      ]) {
+        testWidgets(
+          'tabbing through refresh keeps the dialog trigger visible at $viewport',
+          (tester) async {
+            // Include the activity's Tab actions and its real app bar.
+            tester.platformDispatcher.textScaleFactorTestValue = scale;
+            addTearDown(
+              tester.platformDispatcher.clearTextScaleFactorTestValue,
+            );
+            await open(tester, '/swipeable-tabs', size: viewport);
+            final trigger = find.text('AlertDialog (step)');
+            void expectVisibleTrigger() {
+              expect(Focus.of(tester.element(trigger)).hasFocus, isTrue);
+              expect(trigger.hitTestable(), findsOneWidget);
+              expect(tester.getTopLeft(trigger).dy, greaterThanOrEqualTo(56));
+              expect(
+                tester.getBottomLeft(trigger).dy,
+                lessThanOrEqualTo(viewport.height),
+              );
+              expect(
+                tester.widget<PageView>(find.byType(PageView)).controller!.page,
+                0,
+              );
+            }
+
+            for (var i = 0; i < 3; i++) {
+              await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+              await tester.pumpAndSettle();
+            }
+            expectVisibleTrigger();
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pumpAndSettle();
+            expect(Focus.of(tester.element(trigger)).hasFocus, isFalse);
+            await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+            await tester.pumpAndSettle();
+            expectVisibleTrigger();
+          },
+        );
+      }
+
+      testWidgets(
+        'crossing halfway and reversing before release keeps the first feed',
+        (tester) async {
+          await _mountSwipeableTabs(
+            tester,
+            viewport: const Size(390, 600),
+            scale: 1,
+          );
+          final page = tester.element(find.byType(PageView));
+          final gesture = await tester.startGesture(const Offset(330, 280));
+          await gesture.moveBy(const Offset(-35, 0));
+          await tester.pump();
+          await gesture.moveBy(const Offset(-215, 0));
+          await tester.pump(const Duration(milliseconds: 200));
+          expect(
+            tester.widget<PageView>(find.byType(PageView)).controller!.page,
+            greaterThan(.5),
+          );
+          expect(
+            tester.widget<SeedTabs>(find.byType(SeedTabs)).selectedIndex,
+            0,
+          );
+          await gesture.moveBy(const Offset(220, 0));
+          await tester.pump(const Duration(milliseconds: 200));
+          await gesture.up();
+          await tester.pumpAndSettle();
+          expect(tester.element(find.byType(PageView)), same(page));
+          expect(
+            tester.widget<SeedTabs>(find.byType(SeedTabs)).selectedIndex,
+            0,
+          );
+          expect(
+            tester.widget<PageView>(find.byType(PageView)).controller!.page,
+            0,
+          );
+        },
+      );
       testWidgets(
         'horizontal inner scrolling does not switch tabs; page edge swipe does',
         (tester) async {
@@ -493,12 +795,87 @@ void main() {
           await tester.drag(horizontal.first, const Offset(-150, 0));
           await tester.pumpAndSettle();
           expect(horizontalScroll.position.pixels, greaterThan(0));
-          expect(find.byType(SeedPullToRefresh), findsOneWidget);
+          expect(
+            tester
+                .widget<SeedPullToRefresh>(find.byType(SeedPullToRefresh))
+                .enabled,
+            isTrue,
+          );
 
+          final innerOffset = horizontalScroll.position.pixels;
+          final screen = tester
+              .widget<SingleChildScrollView>(horizontal.last)
+              .controller!;
+          final extent = screen.position.maxScrollExtent;
+          screen.jumpTo(120);
+          await tester.pumpAndSettle();
           await tester.dragFrom(const Offset(330, 280), const Offset(-300, 0));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 80));
+          expect(
+            tester.widget<SeedTabs>(find.byType(SeedTabs)).selectedIndex,
+            2,
+          );
           await tester.pumpAndSettle();
           expect(find.byType(SeedPullToRefresh), findsNothing);
+          expect(
+            tester
+                .widget<SeedPullToRefresh>(
+                  find.byType(SeedPullToRefresh, skipOffstage: false),
+                )
+                .enabled,
+            isFalse,
+          );
+          expect(screen.offset, 120);
+          expect(screen.position.maxScrollExtent, extent);
+          await tester.dragFrom(const Offset(60, 280), const Offset(300, 0));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 80));
+          expect(
+            tester.widget<SeedTabs>(find.byType(SeedTabs)).selectedIndex,
+            0,
+          );
+          await tester.pumpAndSettle();
+          expect(find.byType(SeedPullToRefresh), findsOneWidget);
+          expect(horizontalScroll.position.pixels, innerOffset);
+          expect(screen.offset, 120);
           expect(tester.takeException(), isNull);
+        },
+      );
+
+      testWidgets(
+        'strip pulls stay inert and reversing a feed pull resumes screen scroll',
+        (tester) async {
+          await _mountSwipeableTabs(
+            tester,
+            viewport: const Size(390, 600),
+            scale: 1,
+          );
+          final tabs = find.byType(SeedTabs);
+          final strip = tester.getRect(tabs);
+          final feed = find.text('Scrolling Area');
+          final indicator = find.byType(SeedProgressCircle);
+          final headerDrag = await _pullDown(tester, strip.center);
+          expect(tester.getTopLeft(feed).dy, strip.bottom);
+          await headerDrag.up();
+          await tester.pumpAndSettle();
+          expect(tester.widget<SeedProgressCircle>(indicator).value, 0);
+
+          final drag = await _pullDown(tester, const Offset(200, 220));
+          expect(tester.getTopLeft(feed).dy, greaterThan(strip.bottom));
+          await drag.moveBy(const Offset(0, -40));
+          await tester.pump();
+          expect(tester.getRect(tabs), strip);
+          expect(tester.getTopLeft(feed).dy, greaterThan(strip.bottom));
+          await drag.moveBy(const Offset(0, -200));
+          await tester.pump();
+          await drag.moveBy(const Offset(0, -70));
+          await tester.pump();
+          expect(tester.getTopLeft(tabs).dy, lessThan(strip.top));
+          expect(tester.getTopLeft(feed).dy, tester.getBottomLeft(tabs).dy);
+          await drag.up();
+          await tester.pumpAndSettle();
+          expect(tester.widget<SeedProgressCircle>(indicator).value, 0);
         },
       );
 
@@ -510,21 +887,35 @@ void main() {
             viewport: const Size(390, 600),
             scale: 1,
           );
-          final gesture = await tester.startGesture(const Offset(220, 175));
-          await gesture.moveBy(const Offset(0, 45));
-          await tester.pump(const Duration(milliseconds: 20));
-          await gesture.moveBy(const Offset(0, 145));
-          await tester.pump(const Duration(milliseconds: 20));
-          await gesture.moveBy(const Offset(0, 170));
-          await tester.pump(const Duration(milliseconds: 20));
+          final tabs = find.byType(SeedTabs);
+          final strip = tester.getRect(tabs);
+          final feed = find.text('Scrolling Area');
+          expect(strip.top, 56);
+          expect(tester.getTopLeft(feed).dy, strip.bottom);
+          final gesture = await _pullDown(tester, const Offset(220, 175));
+          expect(tester.getRect(tabs), strip);
+          expect(tester.getTopLeft(feed).dy, greaterThan(strip.bottom));
           await gesture.up();
           await tester.pump();
+          await tester.pump(const Duration(milliseconds: 550));
           final indicator = find.byType(SeedProgressCircle);
           expect(indicator, findsOneWidget);
           expect(tester.widget<SeedProgressCircle>(indicator).value, isNull);
-          await tester.pump(const Duration(milliseconds: 1050));
+          expect(tester.getRect(tabs), strip);
+          expect(
+            tester.widget<SeedProgressCircle>(indicator).tone,
+            SeedProgressCircleTone.brand,
+          );
+          expect(tester.getSize(indicator), const Size.square(24));
+          expect(
+            tester.getCenter(indicator),
+            strip.bottomCenter + const Offset(0, 44),
+          );
+          expect(tester.getTopLeft(feed).dy, strip.bottom + 88);
+          await tester.pump(const Duration(milliseconds: 500));
           await tester.pumpAndSettle();
           expect(tester.widget<SeedProgressCircle>(indicator).value, 0);
+          expect(tester.getTopLeft(feed).dy, strip.bottom);
           expect(tester.takeException(), isNull);
         },
       );
@@ -555,6 +946,14 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.widget<SeedTabs>(tabs).selectedIndex, 2);
           expect(find.byType(SeedPullToRefresh), findsNothing);
+          expect(
+            tester
+                .widget<SeedPullToRefresh>(
+                  find.byType(SeedPullToRefresh, skipOffstage: false),
+                )
+                .enabled,
+            isFalse,
+          );
           final first = tester.widget<SeedPressable>(
             find
                 .ancestor(
@@ -568,11 +967,102 @@ void main() {
           await tester.sendKeyEvent(LogicalKeyboardKey.enter);
           await tester.pumpAndSettle();
           expect(tester.widget<SeedTabs>(tabs).selectedIndex, 0);
-          expect(find.byType(SeedPullToRefresh), findsOneWidget);
+          expect(
+            tester
+                .widget<SeedPullToRefresh>(find.byType(SeedPullToRefresh))
+                .enabled,
+            isTrue,
+          );
           expect(tester.takeException(), isNull);
         },
       );
     });
+  });
+
+  testWidgets('List link and both suffix buttons have separate tap targets', (
+    tester,
+  ) async {
+    final previous = UrlLauncherPlatform.instance;
+    final launcher = _LinkLauncher();
+    UrlLauncherPlatform.instance = launcher;
+    addTearDown(() => UrlLauncherPlatform.instance = previous);
+    await _open(tester, '/list-item-link', 390);
+    const label = 'none-title-buttons';
+    final row = find.byKey(const ValueKey(label));
+    final link = tester.getSemantics(find.text(label));
+    expect(link.flagsCollection.isLink, isTrue);
+    expect(link.getSemanticsData().linkUrl, Uri.parse('https://example.com'));
+    final buttons = _suffixes(row);
+    expect(buttons, findsNWidgets(2));
+    final item = find.descendant(of: row, matching: find.byType(SeedListItem));
+    SeedInteractionState interaction() =>
+        SeedInteractionState.maybeOf(tester.element(item))!;
+    final padding = tester.getRect(item).centerLeft + const Offset(3, 0);
+    for (final target in [padding, tester.getCenter(find.text(label))]) {
+      final press = await tester.startGesture(target);
+      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pumpAndSettle();
+      expect(interaction().pressed, isTrue);
+      await press.cancel();
+      await tester.pumpAndSettle();
+      expect(interaction().pressed, isFalse);
+    }
+    final held = await tester.startGesture(tester.getCenter(buttons.first));
+    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pumpAndSettle();
+    expect(interaction().pressed, isFalse);
+    await held.cancel();
+    await tester.pumpAndSettle();
+    for (final button in [buttons.first, buttons.last]) {
+      final node = tester.getSemantics(button);
+      expect(node.flagsCollection.isButton, isTrue);
+      for (var parent = node.parent; parent != null; parent = parent.parent) {
+        expect(parent.flagsCollection.isLink, isFalse);
+      }
+      await tester.tap(button);
+      tester.binding.renderViews.first.owner!.semanticsOwner!.performAction(
+        node.id,
+        ui.SemanticsAction.tap,
+      );
+      await tester.pumpAndSettle();
+      expect(launcher.urls, isEmpty);
+    }
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+    expect(launcher.urls, ['https://example.com']);
+    await tester.tapAt(padding);
+    await tester.pumpAndSettle();
+    expect(launcher.urls, List.filled(2, 'https://example.com'));
+
+    final pressable = tester.widget<SeedPressable>(
+      find
+          .ancestor(of: find.text(label), matching: find.byType(SeedPressable))
+          .first,
+    );
+    pressable.focusNode!.requestFocus();
+    await tester.sendKeyEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(interaction().focusVisible, isTrue);
+    expect(pressable.paintFocusRing, isFalse);
+    final ring = find
+        .ancestor(
+          of: item,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is DecoratedBox &&
+                widget.position == DecorationPosition.foreground &&
+                widget.decoration is BoxDecoration &&
+                (widget.decoration as BoxDecoration).border != null,
+          ),
+        )
+        .first;
+    expect(tester.getRect(ring), tester.getRect(item));
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(launcher.urls, List.filled(3, 'https://example.com'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(interaction().focusVisible, isFalse);
   });
 
   group('ListButtonItem suffix', () {
@@ -718,6 +1208,8 @@ void main() {
           expect(tester.takeException(), isNull);
           handle.dispose();
         },
+        // A real browser shows window.alert instead of the native fallback.
+        skip: kIsWeb,
       );
     }
   });
@@ -815,59 +1307,94 @@ void main() {
         },
       );
     }
+    Finder gridViewport(Finder group) => find
+        .ancestor(of: group, matching: find.byType(SingleChildScrollView))
+        .first;
+
+    Future<void> selectCard(WidgetTester tester, String value) async {
+      final card = find.byKey(ValueKey('side-nav-grid-card-$value'));
+      await Scrollable.ensureVisible(tester.element(card), alignment: .5);
+      await tester.pumpAndSettle();
+      expect(card.hitTestable(), findsOneWidget);
+      await tester.tap(card);
+    }
+
+    testWidgets(
+      'Side navigation lets users pan to the end of the settings grid',
+      (tester) async {
+        await _mountSideNav(tester, width: 390);
+        final tone = _groups().first;
+        final viewport = gridViewport(tone);
+        final first = find.byKey(const ValueKey('side-nav-grid-card-neutral'));
+        final last = find.byKey(
+          const ValueKey('side-nav-grid-card-transparent'),
+        );
+        expect(tester.getSize(first).width, tester.getSize(last).width);
+        expect(tester.getRect(last).left - tester.getRect(first).right, 12);
+        expect(tester.getRect(first).left, tester.getRect(viewport).left);
+        await tester.drag(viewport, const Offset(-600, 0));
+        await tester.pumpAndSettle();
+        expect(
+          tester.getRect(last).right,
+          closeTo(tester.getRect(viewport).right, .1),
+        );
+        await tester.tapAt(tester.getCenter(viewport));
+        await tester.pumpAndSettle();
+        expect(tester.widget<SeedSelectBoxGroup>(tone).value, 'transparent');
+        expect(tester.takeException(), isNull);
+      },
+    );
+
     testWidgets('320px narrow grid retains selectable radio semantics', (
       tester,
     ) async {
       await _mountSideNav(tester, width: 320);
       final tone = _groups().first;
       expect(tester.widget<SeedSelectBoxGroup>(tone).value, 'neutral');
-      await tester.tapAt(
-        tester.getCenter(
-          find.byKey(const ValueKey('side-nav-grid-card-transparent')),
-        ),
-      );
+      await selectCard(tester, 'transparent');
       await tester.pumpAndSettle();
       expect(tester.widget<SeedSelectBoxGroup>(tone).value, 'transparent');
       expect(tester.takeException(), isNull);
     });
 
     testWidgets(
-      '320 → 600 → 390 responsive selection persists without scroll',
+      '320 → 600 → 390 responsive selection persists across grid resizing',
       (tester) async {
         await _mountSideNav(tester, width: 320);
         final tone = find.byWidgetPredicate(
           (w) => w is SeedSelectBoxGroup && w.value == 'neutral',
         );
-        await tester.tapAt(
-          tester.getCenter(
-            find.byKey(const ValueKey('side-nav-grid-card-transparent')),
-          ),
-        );
+        await selectCard(tester, 'transparent');
         await tester.pumpAndSettle();
         final transparent = find.byWidgetPredicate(
           (w) => w is SeedSelectBoxGroup && w.value == 'transparent',
         );
         expect(transparent, findsOneWidget);
-        expect(tester.getSize(transparent).width, closeTo(48, .1));
+        expect(
+          tester.getSize(gridViewport(transparent)).width,
+          closeTo(48, .1),
+        );
 
         tester.view.physicalSize = const Size(600, 844);
         await tester.pumpAndSettle();
         expect(transparent, findsOneWidget);
-        expect(tester.getSize(transparent).width, closeTo(328, .1));
+        expect(
+          tester.getSize(gridViewport(transparent)).width,
+          closeTo(328, .1),
+        );
 
         tester.view.physicalSize = const Size(390, 844);
         await tester.pumpAndSettle();
         expect(transparent, findsOneWidget);
-        expect(tester.getSize(transparent).width, closeTo(118, .1));
+        expect(
+          tester.getSize(gridViewport(transparent)).width,
+          closeTo(118, .1),
+        );
         expect(
           find.byKey(const ValueKey('side-nav-grid-card-neutral')),
           findsOneWidget,
         );
-        await tester.tapAt(
-          tester.getCenter(
-            find.byKey(const ValueKey('side-nav-grid-card-neutral')),
-          ),
-        );
+        await selectCard(tester, 'neutral');
         await tester.pumpAndSettle();
         expect(tone, findsOneWidget);
         expect(tester.takeException(), isNull);
@@ -875,7 +1402,7 @@ void main() {
     );
 
     testWidgets(
-      '320px textScale2 tiny density track remains a selectable radio',
+      '320px textScale2 density cards retain full labels and selectable radios',
       (tester) async {
         await _mountSideNav(tester, width: 320, scale: 2);
         final density = find.byWidgetPredicate(
@@ -899,8 +1426,16 @@ void main() {
         expect(density, findsOneWidget);
         final high = find.byKey(const ValueKey('side-nav-grid-card-high'));
         expect(high, findsOneWidget);
-        expect(tester.getSize(high).width, closeTo(8, .1));
-        await tester.tapAt(tester.getCenter(high));
+        expect(tester.getSize(gridViewport(density)).width, closeTo(48, .1));
+        expect(tester.getSize(high).width, greaterThan(58));
+        final label = find
+            .descendant(of: high, matching: find.byType(RichText))
+            .first;
+        expect(
+          tester.renderObject<RenderParagraph>(label).didExceedMaxLines,
+          isFalse,
+        );
+        await selectCard(tester, 'high');
         await tester.pumpAndSettle();
         expect(
           find.byWidgetPredicate(
@@ -956,6 +1491,14 @@ void main() {
       await tester.tap(find.text('Tab 2'));
       await tester.pumpAndSettle();
       expect(find.byType(SeedPullToRefresh), findsNothing);
+      final row = find.text('독서 습관 만들기').first;
+      final initial = tester.getTopLeft(row);
+      final drag = await _pullDown(tester, const Offset(200, 200));
+      expect(tester.getTopLeft(row), initial);
+      await drag.up();
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(find.byType(SeedProgressCircle), findsNothing);
+      expect(tester.getTopLeft(row), initial);
       expect(tester.takeException(), isNull);
     });
   });
@@ -964,7 +1507,7 @@ void main() {
     testWidgets(
       'Sticky tab list pins below AppBar while its introduction scrolls away',
       (tester) async {
-        await openStackflowSpaVisualFix(tester, '/tabs');
+        await pushShowcaseRoute(tester, '/tabs');
         expect(find.text('Sticky Tablist'), findsOneWidget);
         await tester.drag(
           find.byType(CustomScrollView).last,
@@ -984,7 +1527,7 @@ void main() {
     testWidgets(
       'SideNavigation collapses and expands without layout overflow',
       (tester) async {
-        await openStackflowSpaVisualFix(tester, '/side-navigation');
+        await pushShowcaseRoute(tester, '/side-navigation');
         expect(tester.getTopLeft(find.byType(SeedSideNavigation)).dy, 0);
         await tester.tap(find.byTooltip('사이드바 닫기'));
         await tester.pump(const Duration(milliseconds: 100));
@@ -999,11 +1542,54 @@ void main() {
       },
     );
 
+    testWidgets('the footer tooltip only appears after the sidebar collapses', (
+      tester,
+    ) async {
+      await pushShowcaseRoute(tester, '/side-navigation');
+      final footer = find.bySemanticsLabel('알림');
+      final bubble = find.byWidgetPredicate(
+        (w) => w is SeedHelpBubbleTooltip && w.title == '알림',
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: tester.getCenter(footer));
+      addTearDown(mouse.removePointer);
+      await tester.pump(const Duration(milliseconds: 900));
+      await tester.pumpAndSettle();
+      expect(find.text('알림'), findsOneWidget);
+      expect(find.byTooltip('알림'), findsNothing);
+      expect(bubble, findsNothing);
+
+      await mouse.moveTo(const Offset(380, 200));
+      await tester.tap(find.byTooltip('사이드바 닫기'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(bubble, findsNothing);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SeedHelpBubbleTooltip>(bubble).side,
+        SeedOverlaySide.right,
+      );
+      expect(find.text('알림'), findsNothing);
+      final target = tester.getRect(bubble);
+      await mouse.moveTo(target.center);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.text('알림')).dx, greaterThan(target.right));
+      await mouse.moveTo(const Offset(380, 200));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(find.text('알림'), findsNothing);
+      await tester.tap(find.byTooltip('사이드바 열기'));
+      await tester.pumpAndSettle();
+      expect(bubble, findsNothing);
+      expect(footer, findsOneWidget);
+    });
+
     for (final width in [390.0, 800.0]) {
       testWidgets('ListRadio ArrowDown chooses next enabled item at $width', (
         tester,
       ) async {
-        await openStackflowSpaVisualFix(
+        await pushShowcaseRoute(
           tester,
           '/list-item-radio',
           width: width,
@@ -1053,63 +1639,225 @@ void main() {
       });
     }
 
-    testWidgets('ListRadio wraps to a lazy row and back with the keyboard', (
-      tester,
-    ) async {
-      await openStackflowSpaVisualFix(tester, '/list-item-radio', width: 390);
-      const first = 'prefix-title-unchecked-suffix-none';
-      const last = 'suffix-title-detail-highlighted-unchecked-prefix-avatar';
-      await tester.tap(find.text(first));
-      await tester.pumpAndSettle();
-      expect(find.text(last), findsNothing);
+    testWidgets(
+      'ListRadio wraps to an offscreen row and back with the keyboard',
+      (tester) async {
+        await pushShowcaseRoute(tester, '/list-item-radio', width: 390);
+        const first = 'prefix-title-unchecked-suffix-none';
+        const last = 'suffix-title-detail-highlighted-unchecked-prefix-avatar';
+        await tester.tap(find.text(first));
+        await tester.pumpAndSettle();
+        expect(find.text(last).hitTestable(), findsNothing);
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-      await tester.pumpAndSettle();
-      expect(find.text(last).hitTestable(), findsOneWidget);
-      expect(_listRadio(tester, last).properties.checked, isTrue);
-      expect(FocusManager.instance.primaryFocus?.debugLabel, 'ListRadio $last');
-      expect(find.text(first), findsNothing);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pumpAndSettle();
+        expect(find.text(last).hitTestable(), findsOneWidget);
+        expect(_listRadio(tester, last).properties.checked, isTrue);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'ListRadio $last',
+        );
+        expect(find.text(first).hitTestable(), findsNothing);
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await tester.pumpAndSettle();
-      expect(find.text(first).hitTestable(), findsOneWidget);
-      expect(_listRadio(tester, first).properties.checked, isTrue);
-      expect(
-        FocusManager.instance.primaryFocus?.debugLabel,
-        'ListRadio $first',
-      );
-    });
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(find.text(first).hitTestable(), findsOneWidget);
+        expect(_listRadio(tester, first).properties.checked, isTrue);
+        expect(
+          FocusManager.instance.primaryFocus?.debugLabel,
+          'ListRadio $first',
+        );
+      },
+    );
 
-    testWidgets('ListRadio Space activates the row reached by Tab', (
-      tester,
-    ) async {
-      await openStackflowSpaVisualFix(tester, '/list-item-radio', width: 390);
-      const first = 'prefix-title-unchecked-suffix-none';
-      const second = 'prefix-title-unchecked-suffix-icon-info';
-      String? focusedLabel() => FocusManager.instance.primaryFocus?.debugLabel;
-      for (var attempt = 0; attempt < 12; attempt++) {
-        if (focusedLabel() == 'ListRadio $first') break;
+    testWidgets(
+      'ListRadio uses a single Tab stop and Space selects a focused row',
+      (tester) async {
+        await pushShowcaseRoute(tester, '/list-item-radio', width: 390);
+        const first = 'prefix-title-unchecked-suffix-none';
+        const second = 'prefix-title-unchecked-suffix-icon-info';
+        String? focusedLabel() =>
+            FocusManager.instance.primaryFocus?.debugLabel;
+        for (var attempt = 0; attempt < 12; attempt++) {
+          if (focusedLabel() == 'ListRadio $first') break;
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pumpAndSettle();
+        }
+        expect(focusedLabel(), 'ListRadio $first');
+
         await tester.sendKeyEvent(LogicalKeyboardKey.tab);
         await tester.pumpAndSettle();
-      }
-      expect(focusedLabel(), 'ListRadio $first');
+        expect(focusedLabel(), isNot(startsWith('ListRadio ')));
+        final secondRow = find
+            .ancestor(
+              of: find.text(second),
+              matching: find.byType(SeedPressable),
+            )
+            .first;
+        tester.widget<SeedPressable>(secondRow).focusNode!.requestFocus();
+        await tester.pumpAndSettle();
+        expect(focusedLabel(), 'ListRadio $second');
+        expect(_listRadio(tester, first).properties.checked, isTrue);
+        expect(_listRadio(tester, second).properties.checked, isFalse);
+        if (kIsWeb) {
+          final unselected = tester
+              .getSemantics(find.text(second))
+              .getSemanticsData();
+          expect(unselected.flagsCollection.isFocused, ui.Tristate.none);
+          expect(unselected.hasAction(ui.SemanticsAction.tap), isTrue);
+        } else {
+          expect(_listRadio(tester, second).properties.focused, isTrue);
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(_listRadio(tester, second).properties.checked, isFalse);
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-      await tester.pumpAndSettle();
-      expect(focusedLabel(), 'ListRadio $second');
-      expect(_listRadio(tester, first).properties.checked, isTrue);
-      expect(_listRadio(tester, second).properties.checked, isFalse);
-      expect(_listRadio(tester, second).properties.focused, isTrue);
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-      expect(_listRadio(tester, second).properties.checked, isFalse);
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.pumpAndSettle();
+        expect(_listRadio(tester, first).properties.checked, isFalse);
+        expect(_listRadio(tester, second).properties.checked, isTrue);
+        expect(focusedLabel(), 'ListRadio $second');
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        expect(
+          focusedLabel(),
+          'ListRadio prefix-title-unchecked-suffix-icon-chevron',
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        expect(focusedLabel(), isNot(startsWith('ListRadio ')));
+      },
+    );
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.space);
-      await tester.pumpAndSettle();
-      expect(_listRadio(tester, first).properties.checked, isFalse);
-      expect(_listRadio(tester, second).properties.checked, isTrue);
-      expect(focusedLabel(), 'ListRadio $second');
-    });
+    for (final route in ['/list-item-check', '/list-item-radio']) {
+      testWidgets('$route mark follows mouse hover without a press', (
+        tester,
+      ) async {
+        await pushShowcaseRoute(tester, route, width: 390);
+        const label = 'prefix-title-unchecked-suffix-none';
+        final row = find.byKey(const ValueKey(label));
+        final colors = tester.element(row).seedColor;
+        void checkHover(bool hovered) {
+          if (route == '/list-item-check') {
+            final mark = find.descendant(
+              of: row,
+              matching: find.byType(SeedCheckmark),
+            );
+            expect(tester.widget<SeedCheckmark>(mark).pressed, hovered);
+          } else {
+            final circle = find.descendant(
+              of: row,
+              matching: find.byWidgetPredicate(
+                (w) =>
+                    w is Container &&
+                    w.constraints?.maxWidth == 24 &&
+                    w.decoration is BoxDecoration &&
+                    (w.decoration! as BoxDecoration).shape == BoxShape.circle,
+              ),
+            );
+            final decoration =
+                tester.widget<Container>(circle).decoration! as BoxDecoration;
+            expect(
+              decoration.color,
+              hovered ? colors.bg.brandSolidPressed : colors.bg.brandSolid,
+            );
+            expect(decoration.border, isNull);
+          }
+        }
+
+        checkHover(false);
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        await mouse.moveTo(tester.getCenter(find.text(label)));
+        await tester.pumpAndSettle();
+        checkHover(true);
+        await mouse.removePointer();
+        await tester.pumpAndSettle();
+        checkHover(false);
+      });
+    }
+
+    testWidgets(
+      'Switch rows keep keyboard focus on the row in both positions',
+      (tester) async {
+        await pushShowcaseRoute(tester, '/list-item-switch', width: 390);
+        for (final label in [
+          'prefix-title-unchecked-suffix-none',
+          'suffix-title-unchecked-prefix-none',
+        ]) {
+          final title = find.text(label);
+          await tester.scrollUntilVisible(
+            title,
+            400,
+            maxScrolls: 50,
+            scrollable: find
+                .descendant(
+                  of: find.byType(SeedPullToRefresh).last,
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          );
+          await tester.pumpAndSettle();
+          Focus.of(tester.element(title)).requestFocus();
+          await tester.sendKeyEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.pumpAndSettle();
+          expect(
+            SeedInteractionState.maybeOf(tester.element(title))?.focusVisible,
+            isTrue,
+          );
+          final mark = find.descendant(
+            of: find.byKey(ValueKey(label)),
+            matching: find.byType(SeedSwitchMark),
+          );
+          expect(
+            SeedInteractionState.maybeOf(tester.element(mark))?.focusVisible,
+            isFalse,
+          );
+        }
+      },
+    );
+
+    for (final route in ['/list-item-check', '/list-item-switch']) {
+      testWidgets('$route avatar keeps the row control name, role and action', (
+        tester,
+      ) async {
+        await pushShowcaseRoute(tester, route, width: 390);
+        const label = 'suffix-title-unchecked-prefix-avatar';
+        final title = find.text(label);
+        await tester.scrollUntilVisible(
+          title,
+          400,
+          maxScrolls: 50,
+          scrollable: find
+              .descendant(
+                of: find.byType(SeedPullToRefresh).last,
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tester.pumpAndSettle();
+        final node = tester.getSemantics(title);
+        expect(node.label, label);
+        expect(node.flagsCollection.isImage, isFalse);
+        expect(
+          node.getSemanticsData().hasAction(ui.SemanticsAction.tap),
+          isTrue,
+        );
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const ValueKey(label)),
+            matching: find.byType(SeedAvatar),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final flags = tester.getSemantics(title).flagsCollection;
+        if (route == '/list-item-switch') {
+          expect(flags.isToggled, ui.Tristate.isTrue);
+        } else {
+          expect(flags.isChecked, ui.CheckedState.isTrue);
+        }
+      });
+    }
 
     for (final width in [390.0, 800.0]) {
       for (final (route, isSwitch) in [
@@ -1119,7 +1867,7 @@ void main() {
         testWidgets('$route activates with Space, not Enter at $width', (
           tester,
         ) async {
-          await openStackflowSpaVisualFix(tester, route, width: width);
+          await pushShowcaseRoute(tester, route, width: width);
           const label = 'prefix-title-unchecked-suffix-none';
           final rowFinder = find.byKey(const ValueKey(label));
           bool value() {

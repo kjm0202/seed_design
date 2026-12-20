@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
+import 'spa_routes.dart';
 import 'spa_types.dart';
 
 /// React Stackflow SPA's indirect pages. The host provides the Scaffold/AppBar.
@@ -35,7 +36,6 @@ Widget? buildExtraPage(
   }
 }
 
-const _gap = SizedBox(height: 16);
 const _styles = ['slideFromRightIOS', 'fadeFromBottomAndroid', 'fadeIn'];
 
 Widget _button(
@@ -88,7 +88,14 @@ class _DetailPage extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          // Leave room for the longest transition name on small screens.
+          padding: EdgeInsets.symmetric(
+            horizontal: ((MediaQuery.sizeOf(context).width - 312) / 2).clamp(
+              4.0,
+              16.0,
+            ),
+            vertical: 12,
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -172,20 +179,26 @@ class _CategorySheetRouteState extends State<_CategorySheetRoute> {
     final initial = args['defaultValue'] is String
         ? args['defaultValue'] as String
         : null;
+    // Stackflow keeps a directly opened root active. Avoid dismissing its
+    // sheet so a no-op pop preserves the list position and focused option.
+    final canPop = ModalRoute.of(context)?.isFirst == false;
     final result = await showSeedBottomSheet<Map<String, String>>(
       context: context,
-      child: _CategorySheetContent(
-        initial: _lastSelected ?? initial,
-        onSelectionChanged: (next) => _lastSelected = next,
+      isDismissible: canPop,
+      enableDrag: canPop,
+      child: PopScope<Map<String, String>>(
+        canPop: canPop,
+        child: _CategorySheetContent(
+          canPop: canPop,
+          initial: _lastSelected ?? initial,
+          onSelectionChanged: (next) => _lastSelected = next,
+        ),
       ),
     );
     if (!mounted) return;
     _lastSelected = result?['value'] ?? _lastSelected;
     if (ModalRoute.of(context)?.isFirst ?? true) {
-      // Stackflow's pop() on an externally opened root has no predecessor.
-      // React therefore leaves this root activity's sheet visible, including
-      // after Confirm. Re-present the same selection instead of leaving an
-      // empty root route when Flutter's sheet overlay was dismissed.
+      // A programmatic Navigator.pop can bypass PopScope.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _present();
       });
@@ -200,7 +213,12 @@ class _CategorySheetRouteState extends State<_CategorySheetRoute> {
 }
 
 class _CategorySheetContent extends StatefulWidget {
-  const _CategorySheetContent({this.initial, this.onSelectionChanged});
+  const _CategorySheetContent({
+    required this.canPop,
+    this.initial,
+    this.onSelectionChanged,
+  });
+  final bool canPop;
   final String? initial;
   final ValueChanged<String?>? onSelectionChanged;
   @override
@@ -214,7 +232,7 @@ class _CategorySheetContentState extends State<_CategorySheetContent> {
 
   void _confirm() {
     final value = selected;
-    if (value == null) return;
+    if (value == null || !widget.canPop) return;
     final label = _categories.firstWhere((item) => item.value == value).label;
     Navigator.of(context)
         .pop<Map<String, String>>({'value': value, 'label': label});
@@ -224,27 +242,34 @@ class _CategorySheetContentState extends State<_CategorySheetContent> {
   Widget build(BuildContext context) => SeedBottomSheet(
     title: '카테고리 선택',
     showHandle: true,
+    onClosePressed: widget.canPop ? null : () {},
     contentPadding: EdgeInsets.zero,
     content: ConstrainedBox(
       // React ActivityCategorySheet: maxHeight=400, not fixed height=400.
       constraints: const BoxConstraints(maxHeight: 400),
-      child: ListView.builder(
-        shrinkWrap: true,
-        itemCount: _categories.length,
-        itemBuilder: (context, index) {
-          final category = _categories[index];
-          return SeedRadioListItem<String>(
-            title: category.label,
-            value: category.value,
-            groupValue: selected,
-            onChanged: (next) {
-              setState(() => selected = next);
-              widget.onSelectionChanged?.call(next);
-            },
-            showDivider: false,
-            tone: SeedControlTone.neutral,
-          );
+      child: RadioGroup<String>(
+        groupValue: selected,
+        onChanged: (next) {
+          setState(() => selected = next);
+          widget.onSelectionChanged?.call(next);
         },
+        child: Semantics(
+          label: '카테고리 선택',
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: _categories.length,
+            itemBuilder: (context, index) {
+              final category = _categories[index];
+              return SeedRadioListItem<String>(
+                title: category.label,
+                value: category.value,
+                groupValue: selected,
+                showDivider: false,
+                tone: SeedControlTone.neutral,
+              );
+            },
+          ),
+        ),
       ),
     ),
     footer: SeedButton(
@@ -266,9 +291,10 @@ class _AppBarSlotPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isRoot = ModalRoute.of(context)?.isFirst ?? true;
-    return Scaffold(
-      backgroundColor: context.seedColor.bg.layerDefault,
-      appBar: SeedTopNavigation(
+    return spaCupertinoScaffold(
+      context,
+      background: context.seedColor.bg.layerDefault,
+      bar: SeedTopNavigation(
         leading: isRoot
             ? null
             : SeedTopNavigationIconButton(
@@ -319,10 +345,11 @@ class _AppBarSlotPage extends StatelessWidget {
         ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            const Text(
+            Text(
               'AppBar.Slot은 커스텀 요소에 stackflow 트랜지션 애니메이션을 적용합니다. 이 페이지에서 뒤로 swipe하면 검색바가 IconButton과 동일하게 fade 트랜지션됩니다.',
+              style: context.seedTypography.articleBody,
             ),
-            _gap,
+            const SizedBox(height: 12),
             _button('이 액티비티 다시 열기', () => navigate('ActivityAppBarSlot')),
           ],
         ),
@@ -392,15 +419,12 @@ class _DialogPageState extends State<_DialogPage> {
   Widget build(BuildContext context) => ListView(
     padding: const EdgeInsets.all(24),
     children: [
-      Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: SeedSwitch(
-          label: '긴 본문 (오버플로)',
-          size: SeedSwitchSize.size16,
-          tone: SeedControlTone.neutral,
-          checked: overflow,
-          onCheckedChange: (next) => setState(() => overflow = next),
-        ),
+      SeedSwitch(
+        label: '긴 본문 (오버플로)',
+        size: SeedSwitchSize.size16,
+        tone: SeedControlTone.neutral,
+        checked: overflow,
+        onCheckedChange: (next) => setState(() => overflow = next),
       ),
       const SizedBox(height: 20),
       _button('다이얼로그 열기', _openDialog),
@@ -428,7 +452,7 @@ class _IntersectionObserverPageState extends State<_IntersectionObserverPage> {
 
   void _updateTone() {
     if (!scroll.hasClients) return;
-    final visible = scroll.offset < 400;
+    final visible = scroll.offset <= 400;
     if (visible != whiteVisible) setState(() => whiteVisible = visible);
   }
 
@@ -449,7 +473,7 @@ class _IntersectionObserverPageState extends State<_IntersectionObserverPage> {
       tone: whiteVisible
           ? SeedTopNavigationTone.transparent
           : SeedTopNavigationTone.layer,
-      gradient: whiteVisible,
+      automaticallyImplyLeading: false,
       // React AppBarCloseButton renders only for activity.isRoot. The SPA
       // Navigator's isFirst corresponds to its retained Activity root, not
       // to whether this route was reached through a deep link or a PUSH.
@@ -471,33 +495,61 @@ class _IntersectionObserverPageState extends State<_IntersectionObserverPage> {
         ),
       ],
     ),
-    body: ListView(
-      controller: scroll,
-      padding: EdgeInsets.zero,
+    body: Stack(
+      fit: StackFit.expand,
       children: [
-        // The text inherits the page color, so it disappears in dark mode, as
-        // it does in the official example.
-        const SizedBox(
-          height: 400,
-          child: ColoredBox(
-            color: Colors.white,
-            child: Center(child: Text('하얀 이미지')),
+        spaSideSafeArea(
+          ListView(
+            controller: scroll,
+            padding: EdgeInsets.zero,
+            children: [
+              // The text inherits the page color, so it disappears in dark mode, as
+              // it does in the official example.
+              const SizedBox(
+                height: 400,
+                child: ColoredBox(
+                  color: Colors.white,
+                  child: Center(child: Text('하얀 이미지')),
+                ),
+              ),
+              SizedBox(
+                height: 1000,
+                child: ColoredBox(
+                  color: context.seedColor.isDark
+                      ? SeedPalette.gray800Dark
+                      : SeedPalette.gray800Light,
+                  child: Center(
+                    child: Text(
+                      '컨텐츠 영역',
+                      style: TextStyle(
+                        color: context.seedColor.fg.onNeutralSolid,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        SizedBox(
-          height: 1000,
-          child: ColoredBox(
-            color: context.seedColor.isDark
-                ? SeedPalette.gray800Dark
-                : SeedPalette.gray800Light,
-            child: Center(
-              child: Text(
-                '컨텐츠 영역',
-                style: TextStyle(color: context.seedColor.fg.onNeutralSolid),
+        // AppScreen's fade extends 10px beyond the 56px toolbar.
+        if (whiteVisible)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 66 + MediaQuery.paddingOf(context).top,
+            child: const IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Color(0x59000000), Color(0x00000000)],
+                  ),
+                ),
               ),
             ),
           ),
-        ),
       ],
     ),
   );
@@ -571,25 +623,34 @@ class _ArticlePreventDragPage extends StatelessWidget {
             variant: SeedPageBannerVariant.solid,
           ),
           const SizedBox(height: 32),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: GestureDetector(
-              // Consume horizontal drags within Article, while allowing text
-              // selection; the rest of the page can switch tabs by swiping.
-              onHorizontalDragStart: (_) {},
-              onHorizontalDragUpdate: (_) {},
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Article', style: context.seedTypography.t6Bold),
-                  const SizedBox(height: 12),
-                  SelectableText(
-                    '이 요소는 Article 내부에 있으므로 텍스트 선택이 가능합니다. '
-                    '이 Article은 Tabs 제스처를 호출하지 않도록 설정되어 있습니다. '
-                    '여기를 왼쪽으로 스와이프하면 탭이 전환되는 대신 텍스트가 선택됩니다.',
-                    style: context.seedTypography.articleBody,
-                  ),
-                ],
+          GestureDetector(
+            // Tabs.carouselPreventDrag covers the Article's padding too.
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragStart: (_) {},
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: SeedArticle(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Semantics(
+                      container: true,
+                      header: true,
+                      headingLevel: 1,
+                      child: Text(
+                        'Article',
+                        style: context.seedTypography.t6Bold,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      '이 요소는 Article 내부에 있으므로 텍스트 선택이 가능합니다. '
+                      '이 Article은 Tabs 제스처를 호출하지 않도록 설정되어 있습니다. '
+                      '여기를 왼쪽으로 스와이프하면 탭이 전환되는 대신 텍스트가 선택됩니다.',
+                      style: context.seedTypography.articleBody,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -601,7 +662,15 @@ class _ArticlePreventDragPage extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Article 외부', style: context.seedTypography.t6Bold),
+                Semantics(
+                  container: true,
+                  header: true,
+                  headingLevel: 1,
+                  child: Text(
+                    'Article 외부',
+                    style: context.seedTypography.t6Bold,
+                  ),
+                ),
                 const SizedBox(height: 12),
                 Text(
                   '이 요소는 Article 외부에 있으므로 텍스트 선택이 불가능합니다. '

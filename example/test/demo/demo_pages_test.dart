@@ -93,7 +93,23 @@ void main() {
       final navigator = tester.state<NavigatorState>(find.byType(Navigator));
       navigator.pushNamed('/demo/article-detail?articleId=3');
       await tester.pumpAndSettle();
-      expect(find.text('알프스 하이킹 가이드'), findsOneWidget);
+      final title = tester.getSemantics(find.text('알프스 하이킹 가이드'));
+      expect(title.flagsCollection.isHeader, isTrue);
+      final article = find.byType(SeedArticle);
+      expect(
+        find.descendant(of: article, matching: find.byType(SelectionArea)),
+        findsOneWidget,
+      );
+      for (final text in [spaArticles[2].title, spaArticles[2].content]) {
+        expect(
+          find.descendant(of: article, matching: find.text(text)),
+          findsOneWidget,
+        );
+      }
+      final comment = tester.getSemantics(find.byType(EditableText));
+      expect(comment.label, contains('댓글'));
+      expect(comment.label, isNot(contains('알프스')));
+      expect(comment.label, isNot(contains('댓글 없음')));
     });
 
     testWidgets(
@@ -152,8 +168,11 @@ void main() {
         final navigator = tester.state<NavigatorState>(find.byType(Navigator));
         navigator.pushNamed('/demo/home');
         await tester.pumpAndSettle();
-        await tester.ensureVisible(find.text('알프스 하이킹 가이드'));
-        await tester.tap(find.text('알프스 하이킹 가이드'));
+        final title = find.text('알프스 하이킹 가이드');
+        await tester.ensureVisible(title);
+        final semantics = tester.getSemantics(title);
+        expect(semantics.flagsCollection.isButton, isTrue);
+        await tester.tap(title);
         await tester.pumpAndSettle();
         expect(find.text('알프스 하이킹 가이드'), findsOneWidget);
         expect(updates.last['uri'], '/demo/article-detail/?articleId=3');
@@ -179,6 +198,44 @@ void main() {
         expect(updates.last['uri'], '/demo/article-detail/?articleId=3');
       },
     );
+
+    testWidgets('hero uses safe width and updates tone after resize', (
+      tester,
+    ) async {
+      tester.view.padding = const FakeViewPadding(left: 20, right: 10);
+      await _open(
+        tester,
+        '/demo/article-detail',
+        arguments: 1,
+        width: 430,
+        height: 500,
+      );
+      final image = find.byWidgetPredicate(
+        (w) => w is Image && w.semanticLabel == 'penguin',
+      );
+      expect(tester.getSize(image), const Size.square(400));
+      expect(tester.getTopLeft(image).dx, 20);
+      expect(tester.getTopLeft(find.text(spaArticles.first.title)).dx, 36);
+      final scroll = tester.widget<ListView>(find.byType(ListView)).controller!;
+      SeedTopNavigation bar() => tester.widget(find.byType(SeedTopNavigation));
+      scroll.jumpTo(380);
+      await tester.pumpAndSettle();
+      expect(bar().tone, SeedTopNavigationTone.transparent);
+      tester.view.physicalSize = const Size(390, 500);
+      await tester.pumpAndSettle();
+      expect(bar().tone, SeedTopNavigationTone.layer);
+      scroll.jumpTo(360);
+      await tester.pumpAndSettle();
+      expect(bar().tone, SeedTopNavigationTone.transparent);
+    });
+
+    testWidgets('Demo title clamps large text at the AppBar limit', (
+      tester,
+    ) async {
+      await _openDemo(tester, size: const Size(390, 844), keyboardBottom: 0);
+      final title = tester.widget<Text>(find.text('Demo'));
+      expect(title.textScaler!.scale(18), closeTo(21.6, .01));
+    });
 
     testWidgets('Demo has leading title, top subscription state and no Back', (
       tester,
@@ -206,8 +263,21 @@ void main() {
       tester,
     ) async {
       await _open(tester, '/demo/home');
+      const notice = '카테고리로만 필터링할 수 있어요';
+      await tester.tap(find.widgetWithText(SeedChip, '동네'));
+      await tester.pumpAndSettle();
+      expect(find.text(notice), findsOneWidget);
+      await tester.tap(find.text('확인'));
+      await tester.pumpAndSettle();
+      expect(find.text(notice), findsNothing);
+
+      await tester.tap(find.widgetWithText(SeedChip, '작성자'));
+      await tester.pumpAndSettle();
+      expect(find.text(notice), findsOneWidget);
       await tester.tap(find.widgetWithText(SeedChip, '카테고리'));
       await tester.pumpAndSettle();
+      expect(find.text(notice), findsNothing);
+      expect(find.text('완료').hitTestable(), findsOneWidget);
       final sheet = tester.widget<SeedBottomSheet>(
         find.byType(SeedBottomSheet),
       );

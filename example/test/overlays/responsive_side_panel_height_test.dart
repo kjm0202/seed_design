@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
@@ -8,11 +8,46 @@ import 'package:seed_design_example/stackflow_spa/stackflow_spa.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
+import '../support/example_test_fonts.dart';
+
 void main() {
-  setUpAll(() async {
-    final font = FontLoader('WantedSans')
-      ..addFont(rootBundle.load('assets/fonts/WantedSansVariable.ttf'));
-    await font.load();
+  setUpAll(loadExampleTestFonts);
+
+  testWidgets('SidePanel size control fits its labels at phone width', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(const StackflowSpaApp());
+    await tester.pumpAndSettle();
+    unawaited(
+      tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .pushNamed<void>('/side-panel'),
+    );
+    await tester.pumpAndSettle();
+    final medium = find.text('Medium');
+    await tester.ensureVisible(medium);
+    await tester.pumpAndSettle();
+    final control = find.ancestor(
+      of: medium,
+      matching: find.byType(SeedSegmentedControl<String>),
+    );
+    // At 390dp the 85⅓dp tracks fit Wanted Sans on one line. With the
+    // browser test font the 38dp text slots fit two 16dp glyphs per line.
+    const labelHeight = kIsWeb ? 66.0 : 22.0;
+    expect(tester.getSize(control).height, closeTo(labelHeight + 20, 1));
+    for (final label in ['Small', 'Medium', 'Large']) {
+      expect(tester.getSize(find.text(label)).height, closeTo(labelHeight, 1));
+    }
+    await tester.tap(find.text('Large'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<SeedSidePanel>(find.byType(SeedSidePanel)).size,
+      SeedSidePanelSize.large,
+    );
+    expect(tester.takeException(), isNull);
   });
 
   for (final (scale, brightness) in [

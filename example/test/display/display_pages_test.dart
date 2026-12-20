@@ -1,10 +1,29 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:ui' show Tristate;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart'
+    show CachingAssetBundle, StandardMessageCodec;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:seed_design/seed_design.dart';
 import 'package:seed_design_example/stackflow_spa/stackflow_spa.dart';
+
+// Web widget tests have no app bundle. AssetImage reads the manifest before
+// looking in the image cache, even for a single image with no variants.
+class _WebImageBundle extends CachingAssetBundle {
+  @override
+  Future<ByteData> load(String key) async {
+    if (key != 'AssetManifest.bin.json') {
+      throw StateError('Unexpected asset $key');
+    }
+    final manifest = const StandardMessageCodec().encodeMessage(const {})!;
+    final json = jsonEncode(base64Encode(Uint8List.sublistView(manifest)));
+    return ByteData.sublistView(utf8.encode(json));
+  }
+}
 
 Future<void> _open(
   WidgetTester tester,
@@ -146,6 +165,14 @@ void main() {
       await tester.tap(find.text('prefix Checkmark'));
       await tester.pumpAndSettle();
       expect(tester.widget<SeedListItem>(prefixRow).checked, false);
+      final suffixRow = find
+          .descendant(of: stage, matching: find.byType(SeedListItem))
+          .last;
+      expect(tester.widget<SeedListItem>(suffixRow).checked, false);
+      await tester.tap(find.text('suffix Checkmark'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SeedListItem>(suffixRow).checked, true);
+      expect(tester.widget<SeedListItem>(prefixRow).checked, false);
       expect(tester.takeException(), isNull);
     });
     testWidgets(
@@ -158,6 +185,13 @@ void main() {
           textScale: 2,
         );
         expect(find.text('t1'), findsOneWidget);
+        final label = find.text('raw rem').first;
+        expect(tester.widget<Text>(label).softWrap, isFalse);
+        expect(
+          tester.getTopLeft(find.text('당근 Ag 12').first).dx -
+              tester.getTopLeft(find.text('dynamic').first).dx,
+          75,
+        );
         final list = find.byType(ListView).first;
         final scroll = find
             .descendant(of: list, matching: find.byType(Scrollable))
@@ -191,7 +225,23 @@ void main() {
         await tester.tap(find.text('All').last);
         await tester.pumpAndSettle();
 
-        expect(find.byType(Table), findsOneWidget);
+        final buttons = find.descendant(
+          of: find.byKey(const ValueKey('analyzer-preview')),
+          matching: find.byType(SeedButton),
+        );
+        expect(buttons, findsNWidgets(7));
+        for (var i = 1; i < 7; i++) {
+          expect(
+            tester.getTopLeft(buttons.at(i)).dy,
+            tester.getTopLeft(buttons.first).dy,
+          );
+          expect(
+            tester.getTopLeft(buttons.at(i)).dx,
+            greaterThanOrEqualTo(
+              tester.getTopRight(buttons.at(i - 1)).dx + 15.99,
+            ),
+          );
+        }
         expect(find.text('그리드 표시'), findsOneWidget);
       },
     );
@@ -248,6 +298,21 @@ void main() {
     });
   });
 
+  testWidgets(
+    'the width marker stays visible with large text on a narrow screen',
+    (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _open(tester, '/text-and-loading', width: 240, height: 960);
+      final marker = find.text('|');
+      expect(tester.getTopRight(marker).dx, lessThanOrEqualTo(240 - 16));
+      final initial = tester.getTopLeft(marker).dx;
+      await _tapText(tester, '굵기 전환');
+      expect(tester.getTopLeft(marker).dx, initial);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('text width, loading layout, and static text scale', (
     tester,
   ) async {
@@ -272,64 +337,172 @@ void main() {
     expect(fontSize('고정 타이포그래피'), 20);
   });
 
-  testWidgets('Image Behavior switches among held, failed and decoded images', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(840, 660);
-    tester.platformDispatcher.defaultRouteNameTestValue = '/e2e/image-behavior';
-    addTearDown(tester.view.reset);
-    addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
-    await tester.pumpWidget(const StackflowSpaApp());
-    await tester.pumpAndSettle();
-    final frame = find.byType(SeedImageFrame);
-    expect(find.text('이미지 로딩 중'), findsOneWidget);
-    final size = tester.getSize(frame);
-    expect(size.width / size.height, closeTo(4 / 3, .01));
-    await tester.tap(find.text('불러오기 실패'));
-    await tester.pumpAndSettle();
-    expect(find.text('이미지 로딩 중'), findsNothing);
-    final fallback = find.widgetWithText(SeedButton, '대체 이미지');
-    await tester.tap(fallback);
-    await tester.pumpAndSettle();
-    expect(find.text('대체 이미지 선택됨'), findsOneWidget);
-    expect(tester.getSize(frame), size);
-    await tester.runAsync(
-      () => precacheImage(
-        const AssetImage('assets/peng.jpeg'),
-        tester.element(frame),
-      ),
-    );
-    await tester.tap(find.text('정상 이미지'));
-    await tester.pumpAndSettle();
-    final image = find.descendant(
+  group('Image Behavior', () {
+    Future<void> openFixture(
+      WidgetTester tester, {
+      double width = 840,
+      _WebImageBundle? bundle,
+    }) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 720);
+      tester.platformDispatcher.defaultRouteNameTestValue =
+          '/e2e/image-behavior';
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearDefaultRouteNameTestValue);
+      const app = StackflowSpaApp();
+      await tester.pumpWidget(
+        bundle == null ? app : DefaultAssetBundle(bundle: bundle, child: app),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Finder loadedImage(Finder frame) => find.descendant(
       of: frame,
       matching: find.byWidgetPredicate(
         (widget) => widget is RawImage && widget.image != null,
       ),
     );
-    expect(image, findsOneWidget);
-    expect(find.text('대체 이미지 선택됨'), findsNothing);
-    expect(find.text('샘플'), findsOneWidget);
-    await tester.tap(find.widgetWithText(SeedSwitch, '프레임 테두리'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<SeedImageFrame>(frame).stroke, isFalse);
-    await tester.tap(find.text('로딩 유지'));
-    await tester.pumpAndSettle();
-    expect(find.text('이미지 로딩 중'), findsOneWidget);
-    expect(tester.getSize(frame), size);
-    await tester.tap(find.text('불러오기 실패'));
-    await tester.pumpAndSettle();
-    expect(find.text('대체 이미지 선택됨'), findsOneWidget);
-    await tester.tap(find.text('로딩 유지'));
-    await tester.pumpAndSettle();
-    expect(find.text('이미지 로딩 중'), findsOneWidget);
-    expect(find.text('대체 이미지 선택됨'), findsNothing);
-    expect(tester.takeException(), isNull);
+
+    void expectToggle(WidgetTester tester, String label, bool pressed) {
+      final data = tester
+          .getSemantics(find.bySemanticsLabel(label))
+          .getSemanticsData();
+      expect(data.hasAction(SemanticsAction.tap), isTrue);
+      expect(
+        data.flagsCollection.isToggled,
+        pressed ? Tristate.isTrue : Tristate.isFalse,
+      );
+    }
+
+    testWidgets(
+      'fallback fills the held and failed frame and accepts edge taps',
+      (tester) async {
+        final bundle = kIsWeb ? _WebImageBundle() : null;
+        await openFixture(tester, bundle: bundle);
+        final frame = find.byType(SeedImageFrame).first;
+        final bounds = tester.getRect(frame);
+        expect(bounds.size, const Size(300, 225));
+        final fallback = find.bySemanticsLabel('fallback');
+        expect(tester.getRect(fallback), bounds);
+        expectToggle(tester, 'fallback', false);
+        await tester.tapAt(bounds.topLeft + const Offset(8, 8));
+        await tester.pumpAndSettle();
+        expectToggle(tester, 'fallback', true);
+        await tester.tap(find.text('불러오기 실패'));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(fallback), bounds);
+        expectToggle(tester, 'fallback', true);
+        await tester.tapAt(bounds.bottomRight - const Offset(8, 8));
+        await tester.pumpAndSettle();
+        expectToggle(tester, 'fallback', false);
+        const asset = AssetImage('assets/peng.jpeg');
+        await tester.runAsync(() async {
+          if (bundle != null) {
+            final image = await createTestImage(cache: false);
+            imageCache.putIfAbsent(
+              AssetBundleImageKey(
+                bundle: bundle,
+                name: asset.keyName,
+                scale: 1,
+              ),
+              () => OneFrameImageStreamCompleter(
+                Future.value(ImageInfo(image: image)),
+              ),
+            );
+          }
+          await precacheImage(asset, tester.element(frame));
+        });
+        await tester.tap(find.text('정상 이미지'));
+        await tester.pumpAndSettle();
+        expect(loadedImage(frame), findsOneWidget);
+        expect(fallback, findsNothing);
+        await tester.tap(find.widgetWithText(SeedSwitch, '프레임 테두리'));
+        await tester.pumpAndSettle();
+        expect(tester.widget<SeedImageFrame>(frame).stroke, isTrue);
+        await tester.tap(find.text('로딩 유지'));
+        await tester.pumpAndSettle();
+        expect(loadedImage(frame), findsNothing);
+        expect(tester.getRect(fallback), bounds);
+      },
+    );
+
+    testWidgets('bottom-end overlays receive hits above loaded squares', (
+      tester,
+    ) async {
+      await openFixture(tester);
+      for (final kind in ['badge', 'icon', 'indicator', 'reaction']) {
+        final frame = find.byKey(ValueKey('overlay-$kind-frame'));
+        final overlay = find.byKey(ValueKey('overlay-$kind'));
+        expect(tester.getSize(frame), const Size.square(120));
+        expect(loadedImage(frame), findsOneWidget);
+        expect(
+          tester.getBottomRight(frame) - tester.getBottomRight(overlay),
+          const Offset(6, 6),
+        );
+        expect(overlay.hitTestable(), findsOneWidget);
+      }
+      expect(find.text('NEW'), findsOneWidget);
+      expect(find.text('+9'), findsOneWidget);
+      expect(find.byType(SeedImageFrameIcon), findsOneWidget);
+      expectToggle(tester, 'Like', false);
+      await tester.tap(find.bySemanticsLabel('Like'));
+      await tester.pumpAndSettle();
+      expectToggle(tester, 'Like', true);
+      final position = Scrollable.of(tester.element(find.text('NEW'))).position;
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      position.jumpTo(0);
+      await tester.pumpAndSettle();
+      expectToggle(tester, 'Like', true);
+    });
+
+    testWidgets('narrow frames clamp and the lazy image mounts on scroll', (
+      tester,
+    ) async {
+      await openFixture(tester, width: 320);
+      final held = find.byType(SeedImageFrame).first;
+      expect(tester.getSize(held), const Size(280, 210));
+      final lazy = find.byKey(
+        const ValueKey('lazy-image-frame'),
+        skipOffstage: false,
+      );
+      expect(lazy, findsNothing);
+      final position = Scrollable.of(tester.element(held)).position;
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(lazy), const Size(280, 210));
+      expect(loadedImage(lazy), findsOneWidget);
+    });
   });
 
   group('Grid toggle semantics', () {
-    for (final route in ['/avatar', '/checkbox']) {
+    testWidgets('grid preference follows the SPA across retained previews', (
+      tester,
+    ) async {
+      final navigator = await open(tester, '/action-button');
+      final toggle = find.byType(SeedSwitch).first;
+      bool checked() => tester.widget<SeedSwitch>(toggle).checked!;
+      expect(checked(), isFalse);
+      navigator.pushNamed('/checkbox');
+      await tester.pumpAndSettle();
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(checked(), isTrue);
+
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(checked(), isTrue);
+      navigator.pushNamed('/manner-temp-level');
+      await tester.pumpAndSettle();
+      expect(checked(), isTrue);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      navigator.pop();
+      await tester.pumpAndSettle();
+      expect(checked(), isFalse);
+    });
+
+    for (final route in ['/avatar', '/checkbox', '/manner-temp-level']) {
       testWidgets('$route announces the grid name and toggle state once', (
         tester,
       ) async {

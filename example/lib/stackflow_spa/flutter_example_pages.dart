@@ -256,6 +256,7 @@ class _FormAndLayoutState extends State<_FormAndLayout> {
               child: SeedSelectFormField<String>(
                 label: '공개 범위',
                 placeholder: '범위 선택',
+                autovalidateMode: AutovalidateMode.onUserInteraction,
                 groups: const [
                   SeedSelectGroup(
                     items: [

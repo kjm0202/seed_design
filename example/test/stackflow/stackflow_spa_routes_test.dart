@@ -10,21 +10,6 @@ import 'package:seed_design_example/stackflow_spa/spa_types.dart'
     show spaModalActivities;
 import 'package:seed_design_example/stackflow_spa/stackflow_spa.dart';
 
-// Registered diagnostic routes that intentionally render the generic
-// "unsupported example" page. Keep this list independent of production
-// dispatch: a lost build*Page case must not silently reclassify an implemented
-// route as unsupported.
-const _unsupportedActivities = <String>{
-  'ActivityCodegenTest',
-  'ActivityPerfCheck',
-  'ActivityIacvtLeak',
-  'ActivityIacvtSidePanel',
-  'ActivityIacvtOverlay',
-  'ActivityIacvtMargin',
-  'ActivityIacvtExperiment',
-  'ActivityMixedVersionTest',
-};
-
 // Implemented routes that are not part of the themed SPA tour, checked
 // separately below.
 const _notFoundActivity = 'ActivityNotFound';
@@ -93,10 +78,7 @@ void _expectActiveRouteTheme(
   String path, {
   required Brightness brightness,
 }) {
-  // Wheel Picker opens a sheet from its own host instead of the SPA modal host.
-  final opensModal =
-      spaModalActivities.contains(activity) ||
-      activity == 'ActivityWheelPicker';
+  final opensModal = spaModalActivities.contains(activity);
   const pagesWithCustomNavigation = {
     'ActivityDemoHome',
     'ActivitySideNavigation',
@@ -175,6 +157,277 @@ Future<NavigatorState> _startAtRoute(
 }
 
 void main() {
+  group('keyboard traversal in scrollable activities', () {
+    Future<FocusNode> step(WidgetTester tester, {bool reverse = false}) async {
+      if (reverse) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      if (reverse) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      return FocusManager.instance.primaryFocus!;
+    }
+
+    T? focusedWidget<T extends Widget>() => FocusManager
+        .instance
+        .primaryFocus
+        ?.context
+        ?.findAncestorWidgetOfExactType<T>();
+
+    testWidgets(
+      'demo tab stays before the filters and articles while scrolling',
+      (tester) async {
+        await _startAtRoute(tester, '/demo/home', size: const Size(1080, 800));
+        final tab = await step(tester);
+        expect(focusedWidget<SeedTabs>(), isNotNull);
+        final body = <FocusNode>[];
+        for (var i = 0; i < 14; i++) {
+          body.add(await step(tester));
+        }
+        expect(body.toSet(), hasLength(14));
+        expect(await step(tester), same(tab));
+        for (final node in body.reversed) {
+          expect(await step(tester, reverse: true), same(node));
+        }
+        expect(await step(tester, reverse: true), same(tab));
+      },
+    );
+
+    for (final (route, first, last, actions) in [
+      ('/menu', 'Medium', 'AlertDialog 열기', ['알림', '더보기', 'Home']),
+      ('/popover', '기본', '다음 버튼', ['도움말', 'Home']),
+      ('/help-bubble', 'BottomSheet 안에서 테스트', 'Portal 트리거 테스트', ['Home']),
+    ]) {
+      testWidgets('$route reaches the app bar after the whole body', (
+        tester,
+      ) async {
+        const size = Size(390, 540);
+        await _startAtRoute(tester, route, size: size);
+        String? button() => focusedWidget<SeedButton>()?.label;
+        String? action() =>
+            focusedWidget<SeedTopNavigationIconButton>()?.semanticsLabel;
+        await step(tester);
+        expect(button(), first);
+        for (final label in actions.reversed) {
+          await step(tester, reverse: true);
+          expect(action(), label);
+        }
+        final end = await step(tester, reverse: true);
+        expect(button(), last);
+        expect(end.rect.bottom, lessThanOrEqualTo(size.height));
+        for (final label in actions) {
+          await step(tester);
+          expect(action(), label);
+        }
+        final start = await step(tester);
+        expect(button(), first);
+        expect(start.rect.top, greaterThanOrEqualTo(56));
+      });
+    }
+
+    for (final size in const [Size(390, 520), Size(1080, 800)]) {
+      testWidgets(
+        'safe area keeps focus above the fixed footer in both directions at $size',
+        (tester) async {
+          await _startAtRoute(tester, '/safe-area-bleed', size: size);
+          final footer = find.widgetWithText(SeedButton, '확인');
+          final top = tester.getTopLeft(footer).dy - 12;
+          final first = await step(tester);
+          expect(focusedWidget<SeedSwitch>(), isNotNull);
+          bool atFooter() => focusedWidget<SeedButton>()?.label == '확인';
+          void checkReaction(FocusNode node) {
+            expect(focusedWidget<SeedImageFrameReactionButton>(), isNotNull);
+            expect(node.rect.bottom, lessThanOrEqualTo(top + 0.1));
+            expect(
+              find.byType(SeedImageFrameReactionButton).hitTestable(),
+              findsOneWidget,
+            );
+          }
+
+          // Go through the banner and both strips of eight reorder/remove pairs.
+          for (var i = 0; i < 4 + 2 * 8 * 2; i++) {
+            final node = await step(tester);
+            expect(atFooter(), isFalse, reason: 'body stop $i');
+            expect(node.rect.bottom, lessThanOrEqualTo(top + 0.1));
+          }
+          checkReaction(await step(tester));
+          await step(tester);
+          expect(atFooter(), isTrue);
+          await step(tester);
+          expect(primaryFocus, same(first));
+          await step(tester, reverse: true);
+          expect(atFooter(), isTrue);
+          checkReaction(await step(tester, reverse: true));
+          for (var i = 0; i < 2 * 8 * 2; i++) {
+            final node = await step(tester, reverse: true);
+            expect(
+              focusedWidget<SeedAttachmentField>(),
+              isNotNull,
+              reason: 'return $i',
+            );
+            expect(node.rect.bottom, lessThanOrEqualTo(top + 0.1));
+          }
+        },
+      );
+    }
+    for (final route in ['/swipeable-tabs', '/attachment-field']) {
+      for (final reverse in [false, true]) {
+        final key = reverse ? 'Shift+Tab' : 'Tab';
+        testWidgets('$route reveals the action after Home on $key', (
+          tester,
+        ) async {
+          const size = Size(1080, 800);
+          await _startAtRoute(tester, route, size: size);
+          final first = await step(tester);
+          expect(first.rect.top, greaterThanOrEqualTo(56));
+          bool atHome() =>
+              focusedWidget<SeedTopNavigationIconButton>()?.semanticsLabel ==
+              'Home';
+          if (reverse) {
+            await step(tester, reverse: true);
+          } else {
+            for (var i = 0; i < 24 && !atHome(); i++) {
+              await step(tester);
+            }
+          }
+          expect(atHome(), isTrue);
+          final action = await step(tester, reverse: reverse);
+          expect(atHome(), isFalse);
+          if (!reverse) expect(action, same(first));
+          expect(action.rect.top, greaterThanOrEqualTo(56));
+          expect(action.rect.bottom, lessThanOrEqualTo(size.height));
+          if (route == '/swipeable-tabs') {
+            expect(
+              tester.widget<PageView>(find.byType(PageView)).controller!.page,
+              0,
+            );
+          }
+        });
+      }
+    }
+
+    testWidgets(
+      'Tab reenters the selected radio after scrolling it offscreen',
+      (tester) async {
+        await _startAtRoute(
+          tester,
+          '/list-item-radio',
+          size: const Size(390, 600),
+        );
+        final refresh = await step(tester);
+        expect(refresh.debugLabel, 'SeedPullToRefresh');
+        final viewport = find
+            .descendant(
+              of: find.byType(SeedPullToRefresh),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        final scroll = tester.state<ScrollableState>(viewport).position;
+        scroll.jumpTo(scroll.maxScrollExtent);
+        await tester.pumpAndSettle();
+        const selected = 'prefix-title-unchecked-suffix-none';
+        expect(find.text(selected).hitTestable(), findsNothing);
+        final radio = await step(tester);
+        expect(radio.debugLabel, 'ListRadio $selected');
+        expect(find.text(selected).hitTestable(), findsOneWidget);
+        await step(tester);
+        expect(
+          focusedWidget<SeedTopNavigationIconButton>()?.semanticsLabel,
+          'Home',
+        );
+      },
+    );
+
+    for (final (route, tone, last) in [
+      (
+        '/list-item-check',
+        'ghost',
+        'suffix-title-detail-highlighted-ghost-checked-prefix-avatar',
+      ),
+      (
+        '/list-item-switch',
+        'neutral',
+        'suffix-title-detail-neutral-checked-prefix-avatar',
+      ),
+    ]) {
+      testWidgets('$route traverses disabled blocks in both directions', (
+        tester,
+      ) async {
+        await _startAtRoute(tester, route, size: const Size(390, 600));
+        await step(tester); // Pull to refresh.
+        Future<void> verifyRow(String label, {bool reverse = false}) async {
+          await step(tester, reverse: reverse);
+          expect(focusedWidget<SeedListItem>()?.key, ValueKey(label));
+          expect(find.text(label).hitTestable(), findsOneWidget);
+        }
+
+        // The previous block ends with six disabled rows. None of them
+        // should become a Tab stop or end traversal at the viewport edge.
+        for (var i = 0; i < 12; i++) {
+          await step(tester);
+        }
+        await verifyRow('prefix-title-detail-unchecked-suffix-none');
+        await step(tester, reverse: true);
+        expect(
+          focusedWidget<SeedListItem>()?.key,
+          ValueKey('prefix-title-$tone-checked-suffix-icon-chevron'),
+        );
+        for (var i = 0; i < 13; i++) {
+          await step(tester, reverse: true);
+        }
+        expect(
+          focusedWidget<SeedTopNavigationIconButton>()?.semanticsLabel,
+          'Home',
+        );
+        await verifyRow(last, reverse: true);
+      });
+    }
+
+    // Both ends pinned, just the footer pinned, then everything scrolls.
+    for (final size in const [
+      Size(1080, 800),
+      Size(390, 360),
+      Size(390, 185),
+    ]) {
+      testWidgets(
+        'form submit follows the last agreement in both directions at $size',
+        (tester) async {
+          await _startAtRoute(tester, '/form', size: size);
+          const label = '마케팅 수신 동의 (선택)';
+          bool atMarketing() => focusedWidget<SeedCheckbox>()?.label == label;
+          bool atSubmit() => focusedWidget<SeedButton>()?.label == '제출';
+          final first = await step(tester);
+          expect(focusedWidget<SeedSegmentedControl<String>>(), isNotNull);
+          var thumbs = 0;
+          for (var i = 0; i < 30 && !atMarketing(); i++) {
+            expect(atSubmit(), isFalse, reason: 'Unexpected submit stop $i');
+            await step(tester);
+            if (focusedWidget<RangeSlider>() != null) {
+              thumbs++;
+              final mask = find.byType(SeedScrollFogMask).last;
+              final bottom =
+                  tester.getBottomLeft(mask).dy -
+                  tester.widget<SeedScrollFogMask>(mask).size;
+              expect(
+                tester.getBottomLeft(find.byType(RangeSlider)).dy,
+                lessThanOrEqualTo(bottom),
+              );
+            }
+          }
+          expect(thumbs, 2);
+          expect(atMarketing(), isTrue);
+          expect(find.text(label).hitTestable(), findsOneWidget);
+          await step(tester);
+          expect(atSubmit(), isTrue);
+          expect(await step(tester), same(first));
+          await step(tester, reverse: true);
+          expect(atSubmit(), isTrue);
+          await step(tester, reverse: true);
+          expect(atMarketing(), isTrue);
+          expect(find.text(label).hitTestable(), findsOneWidget);
+        },
+      );
+    }
+  });
+
   group('showcase browser address', () {
     for (final (location, path, title, opensStep, rewrites) in [
       ('/#/accordion', '/accordion', 'Accordion', false, true),
@@ -243,14 +496,8 @@ void main() {
 
   final tourRoutes = spaActivityPaths.entries
       .where(
-        (entry) =>
-            !_unsupportedActivities.contains(entry.key) &&
-            entry.key != _notFoundActivity &&
-            entry.key != _e2eActivity,
+        (entry) => entry.key != _notFoundActivity && entry.key != _e2eActivity,
       )
-      .toList(growable: false);
-  final unsupportedRoutes = spaActivityPaths.entries
-      .where((entry) => _unsupportedActivities.contains(entry.key))
       .toList(growable: false);
   const darkThemeActivities = {
     'ActivityAccordion',
@@ -266,7 +513,6 @@ void main() {
       spaActivityPaths.length,
       reason: 'Each activity must have a unique browser path.',
     );
-    expect(spaActivityPaths.keys, containsAll(_unsupportedActivities));
     expect(
       spaActivityPaths.keys,
       containsAll(const [_notFoundActivity, _e2eActivity]),
@@ -276,10 +522,7 @@ void main() {
       tourRoutes.map((route) => route.key),
       containsAll(darkThemeActivities),
     );
-    expect(
-      tourRoutes.length + unsupportedRoutes.length + 2,
-      spaActivityPaths.length,
-    );
+    expect(tourRoutes.length + 2, spaActivityPaths.length);
   });
 
   final themedRoutes = [
@@ -318,29 +561,6 @@ void main() {
     );
   }
 
-  group('registered unsupported diagnostic routes', () {
-    for (final route in unsupportedRoutes) {
-      testWidgets('${route.key} (${route.value}) shows the generic fallback', (
-        tester,
-      ) async {
-        await _openRoute(tester, route.value);
-
-        expect(
-          find.text(_unsupportedText, skipOffstage: false),
-          findsOneWidget,
-          reason: '${route.key} must remain an explicit unsupported example.',
-        );
-        expect(
-          find.text(_notFoundText, skipOffstage: false),
-          findsNothing,
-          reason: '${route.key} is registered and must not be treated as 404.',
-        );
-
-        await _disposeRoute(tester, route.value);
-      });
-    }
-  });
-
   testWidgets('$_e2eActivity opens without fallback or 404', (tester) async {
     final path = spaActivityPaths[_e2eActivity]!;
     await _openRoute(tester, path);
@@ -378,16 +598,19 @@ void main() {
 
   group('Not found page', () {
     for (final brightness in Brightness.values) {
-      testWidgets('404 uses a safe content gutter in ${brightness.name} mode', (
-        tester,
-      ) async {
-        tester.platformDispatcher.platformBrightnessTestValue = brightness;
-        tester.view.padding = const FakeViewPadding(left: 30, right: 14);
-        addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
-        await _startAtRoute(tester, '/404', size: const Size(800, 460));
-        final message = find.text('404 Not Found');
-        expect(tester.getRect(message).left, 46);
-      });
+      testWidgets(
+        '404 respects only the system inset in ${brightness.name} mode',
+        (tester) async {
+          tester.platformDispatcher.platformBrightnessTestValue = brightness;
+          tester.view.padding = const FakeViewPadding(left: 30, right: 14);
+          addTearDown(
+            tester.platformDispatcher.clearPlatformBrightnessTestValue,
+          );
+          await _startAtRoute(tester, '/404', size: const Size(800, 460));
+          final message = find.text('404 Not Found');
+          expect(tester.getRect(message).left, 30);
+        },
+      );
     }
 
     testWidgets('dark 404 text remains readable alongside the Dialog example', (

@@ -184,6 +184,9 @@ class _CardNumberField extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SeedField(
     label: '카드번호',
+    helperText: suffix == null
+        ? 'maskedDigits=8 (default)'
+        : 'maskedDigits=4, suffix',
     child: SeedSegmentedTextInput(
       children: [
         ..._cardSegments({for (var i = 4 - maskedDigits ~/ 4; i < 4; i++) i}),
@@ -254,9 +257,35 @@ class _SegmentedDemoState extends State<_SegmentedDemo> {
   @override
   Widget build(BuildContext context) => _demoBody([
     const Text('실제 번호 대신 테스트용 숫자를 입력하세요.'),
-    if (_officialCard)
-      const _CardNumberField(suffix: Icon(Icons.credit_card, size: 16))
-    else
+    if (_officialCard) ...[
+      const _CardNumberField(),
+      _CardNumberField(
+        maskedDigits: 4,
+        suffix: Semantics(
+          label: '카드사',
+          image: true,
+          child: const SizedBox(
+            width: 30,
+            height: 20,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Color(0xff00a05b),
+                borderRadius: BorderRadius.all(Radius.circular(4)),
+              ),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(5, 7, 17, 7),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Color(0xd9ffffff),
+                    borderRadius: BorderRadius.all(Radius.circular(1.5)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ] else
       SeedField(
         label: '카드번호 · 가운데 두 칸 가림',
         child: SeedSegmentedTextInput(children: _cardSegments({1, 2})),
@@ -462,9 +491,11 @@ class _TextAndLoadingDemoState extends State<_TextAndLoadingDemo> {
     return _demoBody([
       Row(
         children: [
-          SeedConsistentWidth(
-            '텍스트 너비',
-            style: _bold ? typography.t5Bold : typography.t5Regular,
+          Flexible(
+            child: SeedConsistentWidth(
+              '텍스트 너비',
+              style: _bold ? typography.t5Bold : typography.t5Regular,
+            ),
           ),
           const SizedBox(width: 8),
           const Text('|'),

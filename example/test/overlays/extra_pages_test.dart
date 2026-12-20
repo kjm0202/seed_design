@@ -2,6 +2,7 @@
 // Stackflow pop() cannot pop the only history activity, so the sheet remains.
 // Pushed CategorySheet from Form still sends its result and closes normally.
 import 'dart:async';
+import 'dart:ui' show SemanticsRole;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -122,12 +123,89 @@ void _scrollPastHeader(WidgetTester tester) {
 }
 
 void main() {
+  testWidgets(
+    'category URL selects the initial option in a named radio group',
+    (tester) async {
+      await _direct(tester, '/category-sheet?defaultValue=fashion');
+      expect(
+        tester
+            .widget<RadioGroup<String>>(find.byType(RadioGroup<String>))
+            .groupValue,
+        'fashion',
+      );
+      final groups = tester.semantics.simulatedAccessibilityTraversal().where(
+        (node) => node.role == SemanticsRole.radioGroup,
+      );
+      expect(groups.map((node) => node.label), contains('카테고리 선택'));
+      expect(
+        tester
+            .widget<SeedButton>(find.widgetWithText(SeedButton, '완료'))
+            .enabled,
+        isTrue,
+      );
+    },
+  );
+
+  testWidgets('dialog overflow switch toggles across the padded width', (
+    tester,
+  ) async {
+    await _openDemo(tester, '/dialog');
+    final toggle = find.byType(SeedSwitch);
+    expect(tester.getSize(toggle).width, 390 - 48);
+    await tester.tapAt(
+      tester.getRect(toggle).centerRight - const Offset(60, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<SeedSwitch>(toggle).checked, isFalse);
+  });
+
+  testWidgets('animation scenarios compare the current and previous layers', (
+    tester,
+  ) async {
+    await _direct(tester, '/animate-false-test');
+    await tester.tap(find.text('Push (애니메이션 없음)'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('최상단   0.0%'), findsOneWidget);
+    expect(find.textContaining('바로 뒤   -30.0%'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Pop (애니메이션 없음)')).dy,
+      lessThan(tester.getTopLeft(find.text('Push (애니메이션 없음)')).dy),
+    );
+  });
+
+  testWidgets('batch pop removes two native activities in one request', (
+    tester,
+  ) async {
+    await _direct(tester, '/pop-test');
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.textContaining('화면 더 쌓기 (push)'));
+      await tester.pumpAndSettle();
+    }
+    final root = ModalRoute.of(
+      tester.element(find.text('깊이 1', skipOffstage: false)),
+    )!;
+    await tester.tap(find.textContaining('pop(2) —'));
+    expect(root.isCurrent, isTrue);
+    await tester.pumpAndSettle();
+    expect(find.text('깊이 1'), findsOneWidget);
+  });
+
   for (final width in [390.0, 800.0]) {
     testWidgets('direct URL app-bar-slot has no back $width', (tester) async {
       tester.view.physicalSize = Size(width, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await _direct(tester, '/app-bar-slot');
+      final description = find.textContaining('AppBar.Slot은');
+      expect(
+        tester.widget<Text>(description).style,
+        tester.element(description).seedTypography.articleBody,
+      );
+      expect(
+        tester.getTopLeft(find.widgetWithText(SeedButton, '이 액티비티 다시 열기')).dy -
+            tester.getBottomLeft(description).dy,
+        closeTo(12, .1),
+      );
       expect(find.byIcon(Icons.chevron_left_rounded), findsNothing);
       expect(find.byType(SeedTopNavigation), findsOneWidget);
     });
@@ -297,6 +375,48 @@ void main() {
   });
 
   group('CategorySheet root retention', () {
+    testWidgets('root dismissal keeps the last category in view', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _direct(tester, '/category-sheet');
+      final list = find
+          .descendant(
+            of: find.byType(ListView).last,
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final last = find.text('기타');
+      await tester.scrollUntilVisible(last, 280, scrollable: list);
+      await tester.pumpAndSettle();
+      await tester.tap(last);
+      await tester.pumpAndSettle();
+      final state = tester.state<ScrollableState>(list);
+      final offset = state.position.pixels;
+      expect(offset, greaterThan(0));
+      for (final dismiss in <Future<void> Function()>[
+        () => tester.tap(find.text('완료')),
+        () => tester.tap(find.bySemanticsLabel('닫기').first),
+        () => tester.tapAt(const Offset(15, 40)),
+        () => tester.sendKeyEvent(LogicalKeyboardKey.escape),
+        () => tester.drag(find.text('카테고리 선택'), const Offset(0, 400)),
+      ]) {
+        await dismiss();
+        await tester.pumpAndSettle();
+        expect(tester.state<ScrollableState>(list), same(state));
+        expect(state.position.pixels, offset);
+        expect(last.hitTestable(), findsOneWidget);
+        expect(
+          tester
+              .widget<RadioGroup<String>>(find.byType(RadioGroup<String>))
+              .groupValue,
+          'etc',
+        );
+      }
+    });
+
     for (final viewport in [const Size(390, 844), const Size(800, 800)]) {
       testWidgets(
         '${viewport.width.toInt()} direct root Fashion→완료 keeps visible sheet, does not leave empty route',
@@ -389,9 +509,21 @@ void main() {
           final scroll = tester
               .widget<ListView>(find.byType(ListView))
               .controller!;
+          expect(appBar().automaticallyImplyLeading, isFalse);
+          final fade = find.byWidgetPredicate(
+            (widget) =>
+                widget is Positioned &&
+                widget.height == 66 &&
+                widget.child is IgnorePointer,
+          );
+          expect(fade, findsOneWidget);
+          scroll.jumpTo(400);
+          await tester.pumpAndSettle();
+          expect(appBar().tone, SeedTopNavigationTone.transparent);
           scroll.jumpTo(401);
           await tester.pumpAndSettle();
           expect(appBar().tone, SeedTopNavigationTone.layer);
+          expect(fade, findsNothing);
           scroll.jumpTo(0);
           await tester.pumpAndSettle();
           expect(appBar().tone, SeedTopNavigationTone.transparent);
@@ -405,6 +537,32 @@ void main() {
           SeedTabs tabs() => tester.widget(find.byType(SeedTabs).first);
           expect(tabs().selectedIndex, 0);
           final paragraph = find.textContaining('이 요소는 Article 내부에 있으므로');
+          for (final title in ['Article', 'Article 외부']) {
+            expect(
+              tester.getSemantics(find.text(title)).flagsCollection.isHeader,
+              isTrue,
+            );
+          }
+          expect(
+            find.ancestor(
+              of: find.text('Article'),
+              matching: find.byType(SelectionArea),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.ancestor(
+              of: find.text('Article 외부'),
+              matching: find.byType(SelectionArea),
+            ),
+            findsNothing,
+          );
+          await tester.dragFrom(
+            Offset(width - 6, tester.getCenter(paragraph).dy),
+            Offset(-width * .65, 0),
+          );
+          await tester.pumpAndSettle();
+          expect(tabs().selectedIndex, 0);
           await tester.drag(paragraph, const Offset(-170, 0));
           await tester.pumpAndSettle();
           expect(tabs().selectedIndex, 0);

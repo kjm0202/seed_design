@@ -1,22 +1,17 @@
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
-
 import 'dart:async';
 import 'dart:ui' show SemanticsRole;
 
-import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart'
-    show
-        OverflowBoxFit,
-        RenderAbstractViewport,
-        RenderProxyBox,
-        ScrollCacheExtent;
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/rendering.dart' show RenderProxyBox, ScrollCacheExtent;
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'spa_types.dart';
-import 'spa_history.dart';
+import 'alert_dialog_step.dart';
 import 'list_item_native_alert_stub.dart'
     if (dart.library.js_interop) 'list_item_native_alert_web.dart'
     as browser_alert;
@@ -34,6 +29,9 @@ Widget? buildNavigationPage(
   required VoidCallback goBack,
   Object? arguments,
 }) {
+  if (activity == 'ActivityChipTabsSwipeDisabled') {
+    return const _ChipTabsSwipeDemo();
+  }
   const names = {
     'ActivityTabs',
     'ActivityAnimatedTabs',
@@ -58,6 +56,115 @@ Widget? buildNavigationPage(
   );
 }
 
+class _ChipTabsSwipeDemo extends StatefulWidget {
+  const _ChipTabsSwipeDemo();
+
+  @override
+  State<_ChipTabsSwipeDemo> createState() => _ChipTabsSwipeDemoState();
+}
+
+class _ChipTabsSwipeDemoState extends State<_ChipTabsSwipeDemo> {
+  String _value = '1';
+  bool _swipeable = false;
+  bool _tall = false;
+  int _count = 3;
+
+  Widget _action(String label, VoidCallback onPressed) => SeedButton(
+    size: SeedButtonSize.small,
+    variant: SeedButtonVariant.neutralWeak,
+    label: label,
+    onPressed: onPressed,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.seedColor;
+    final note = context.seedTypography.t4Regular.copyWith(
+      color: colors.fg.neutralMuted,
+    );
+    const inset = EdgeInsets.all(SeedDimension.x4);
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: inset,
+            child: Column(
+              spacing: SeedDimension.x3,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Column(
+                  spacing: SeedDimension.x1,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'With swipeable off, dragging the colored box sideways '
+                      'never changes the tab, even after "Change height" or "Add tab".',
+                      style: note,
+                    ),
+                    Text(
+                      'With swipeable on, each drag moves one tab.',
+                      style: note,
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: SeedDimension.x2,
+                  runSpacing: SeedDimension.x2,
+                  children: [
+                    _action(
+                      'Swipeable: ${_swipeable ? "on" : "off"}',
+                      () => setState(() => _swipeable = !_swipeable),
+                    ),
+                    _action(
+                      'Change height',
+                      () => setState(() => _tall = !_tall),
+                    ),
+                    _action('Add tab', () => setState(() => _count++)),
+                  ],
+                ),
+                Text(
+                  'Selected tab: $_value',
+                  style: context.seedTypography.t5Bold,
+                ),
+              ],
+            ),
+          ),
+          SeedTabsView(
+            value: _value,
+            onValueChange: (value) => setState(() => _value = value),
+            variant: SeedTabsVariant.chipSolid,
+            fill: false,
+            carousel: true,
+            dynamicHeight: true,
+            swipeable: _swipeable,
+            items: [
+              for (var i = 1; i <= _count; i++)
+                SeedTabItem(label: 'Tab $i', value: '$i'),
+            ],
+            children: [
+              for (var i = 1; i <= _count; i++)
+                Container(
+                  // The React box adds its padding outside the content height.
+                  height: (_tall ? 400 : 200) + inset.vertical,
+                  padding: inset,
+                  alignment: AlignmentDirectional.topStart,
+                  color: i.isOdd
+                      ? colors.bg.informativeSolid
+                      : colors.bg.positiveSolid,
+                  child: Text(
+                    'Tab $i',
+                    style: TextStyle(color: colors.fg.informativeContrast),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _NavigationPage extends StatefulWidget {
   const _NavigationPage({
     super.key,
@@ -71,7 +178,8 @@ class _NavigationPage extends StatefulWidget {
   State<_NavigationPage> createState() => _NavigationPageState();
 }
 
-class _NavigationPageState extends State<_NavigationPage> {
+class _NavigationPageState extends State<_NavigationPage>
+    with AlertDialogStep<_NavigationPage> {
   int _page = 5;
   SeedTablePaginationValue _table = const SeedTablePaginationValue(
     page: 3,
@@ -83,6 +191,7 @@ class _NavigationPageState extends State<_NavigationPage> {
   );
   String _navSelection = '홈';
   bool _collapsed = false;
+  bool _changedCollapsed = false;
   SeedSideNavTone _navTone = SeedSideNavTone.neutral;
   String _density = 'medium';
   int _simpleTab = 0;
@@ -93,30 +202,42 @@ class _NavigationPageState extends State<_NavigationPage> {
   final ScrollController _swipeScroll = ScrollController();
   final Map<int, double> _swipePanelHeights = {};
 
-  void _onSwipePageChanged(int index) {
-    if (_swipeTab == index) return;
-    setState(() => _swipeTab = index);
-    // Tab 1 owns PullToRefresh while Tab 2 does not. Changing that wrapper
-    // remounts the nested PageView. Restore Embla's selected slide after its
-    // new viewport attaches, otherwise Flutter resets it to initialPage=0.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_swipePages.hasClients || _swipeTab != index) return;
-      if ((_swipePages.page ?? index).round() != index) {
-        _swipePages.jumpToPage(index);
-      }
-    });
+  final _firstFeed = GlobalKey();
+  bool _holdingPull = false;
+
+  // The screen owns vertical gestures, but only the first slide owns PTR.
+  // Relay its scroll events into that slide so PTR can detect the top edge.
+  bool _forwardScreenScroll(ScrollNotification event) {
+    if (_swipeTab == 0 &&
+        event.depth == 0 &&
+        event.metrics.axis == Axis.vertical) {
+      final feed = _firstFeed.currentContext;
+      if (feed != null) event.dispatch(feed);
+    }
+    return false;
+  }
+
+  bool _onFeedScroll(ScrollNotification event) {
+    final metrics = event.metrics;
+    if (event.depth != 0 || metrics is! PageMetrics) return false;
+    final index = metrics.page?.round();
+    if (index == null || index == _swipeTab) return false;
+    // Embla selects before settling. A held drag can still reverse, and
+    // programmatic motion can still be closer to the previous tab.
+    final approaching =
+        event is ScrollUpdateNotification &&
+        event.dragDetails == null &&
+        (event.scrollDelta ?? 0) * (index - _swipeTab) > 0;
+    if (approaching || event is ScrollEndNotification) {
+      setState(() => _swipeTab = index);
+    }
+    return false;
   }
 
   String _radioSelection = 'prefix-title-unchecked-suffix-none';
-  String? _pendingRadioFocus;
-  final ScrollController _radioScroll = ScrollController();
   late final List<_ListCase> _radioEntries = _variants();
   final Map<String, FocusNode> _radioFocusNodes = {};
   final Map<String, bool> _checks = {};
-  bool _feedDialogShowing = false;
-  bool _feedDialogClosedLocally = false;
-  bool _feedDialogPushPending = false;
-  Route<dynamic>? _feedDialogRoute;
 
   @override
   void initState() {
@@ -132,10 +253,11 @@ class _NavigationPageState extends State<_NavigationPage> {
   Future<void> _restoreCollapsed() async {
     final collapsed =
         await SharedPreferencesAsync().getBool('sidebar-collapsed') ?? false;
-    if (mounted) setState(() => _collapsed = collapsed);
+    if (mounted && !_changedCollapsed) setState(() => _collapsed = collapsed);
   }
 
   void _setCollapsed(bool value) {
+    _changedCollapsed = true;
     setState(() => _collapsed = value);
     unawaited(SharedPreferencesAsync().setBool('sidebar-collapsed', value));
   }
@@ -145,7 +267,6 @@ class _NavigationPageState extends State<_NavigationPage> {
     _tabTwoTimer?.cancel();
     _swipePages.dispose();
     _swipeScroll.dispose();
-    _radioScroll.dispose();
     for (final node in _radioFocusNodes.values) {
       node.dispose();
     }
@@ -167,77 +288,23 @@ class _NavigationPageState extends State<_NavigationPage> {
     final focused = enabled.indexWhere(
       (entry) => _radioFocusNodes[entry.key]?.hasPrimaryFocus ?? false,
     );
-    final current = _pendingRadioFocus == null && focused != -1
+    final current = focused != -1
         ? focused
         : enabled.indexWhere((entry) => entry.key == _radioSelection);
     final next = enabled[(current + direction) % enabled.length].key;
-    final scheduleReveal = _pendingRadioFocus == null;
     setState(() => _radioSelection = next);
-    _pendingRadioFocus = next;
-    // Keep receiving arrow keys while the newly selected row is built.
-    if (_radioFocusNodes[next]?.context?.mounted != true) group.requestFocus();
-    if (scheduleReveal) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _revealRadio(group));
-    }
+    final node = _radioFocusNodes[next]!;
+    node.requestFocus();
+    node.context?.findRenderObject()?.showOnScreen();
     return KeyEventResult.handled;
-  }
-
-  void _revealRadio(FocusNode group) {
-    final key = _pendingRadioFocus;
-    if (!mounted || key == null) return;
-    if (!group.hasFocus || !_radioScroll.hasClients) {
-      _pendingRadioFocus = null;
-      return;
-    }
-
-    final position = _radioScroll.position;
-    final node = _radioFocusNodes[key];
-    final rowContext = node?.context;
-    if (node != null && rowContext != null && rowContext.mounted) {
-      final row = rowContext.findRenderObject()!;
-      final viewport = RenderAbstractViewport.of(row);
-      final leadingOffset = viewport.getOffsetToReveal(row, 0).offset;
-      unawaited(
-        position.ensureVisible(
-          row,
-          alignmentPolicy: leadingOffset < position.pixels
-              ? ScrollPositionAlignmentPolicy.keepVisibleAtStart
-              : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-        ),
-      );
-      _pendingRadioFocus = null;
-      node.requestFocus();
-      return;
-    }
-
-    // Lazy rows may wrap to a different height. Advance by a viewport and let
-    // the list lay out more children until it can reveal the actual row.
-    final firstBuilt = _radioEntries.indexWhere(
-      (entry) => _radioFocusNodes[entry.key]?.context?.mounted ?? false,
-    );
-    final target = _radioEntries.indexWhere((entry) => entry.key == key);
-    final step = target < firstBuilt ? -1 : 1;
-    final offset = (position.pixels + step * position.viewportDimension).clamp(
-      position.minScrollExtent,
-      position.maxScrollExtent,
-    );
-    if (offset == position.pixels) {
-      _pendingRadioFocus = null;
-      return;
-    }
-    position.jumpTo(offset);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _revealRadio(group));
   }
 
   @override
   Widget build(BuildContext context) {
     if (widget.activity == 'ActivitySwipeableTabs') {
-      final history = SpaHistoryDelegate.maybeOf(context);
-      if (history != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _reconcileFeedDialog(history);
-        });
-      }
+      bindAlertDialogStep(navigate: widget.navigate, keepOpenOnPush: true);
+    } else if (widget.activity == 'ActivityListButtonItem') {
+      bindAlertDialogStep();
     }
     switch (widget.activity) {
       case 'ActivityTabs':
@@ -309,14 +376,20 @@ class _NavigationPageState extends State<_NavigationPage> {
           ),
         ),
         SliverToBoxAdapter(
-          child: _simpleTab == 1
-              ? (_tabTwoLoaded
-                    ? _outlinedTabsPanel('Tab 2 content')
-                    : const Text('Loading...'))
-              : _outlinedTabsPanel(
-                  'Tab ${_simpleTab + 1} content',
-                  contentHeight: _simpleTab == 0 ? 1000 : null,
-                ),
+          child: Semantics(
+            role: SemanticsRole.tabPanel,
+            label: labels[_simpleTab],
+            container: true,
+            explicitChildNodes: true,
+            child: _simpleTab == 1
+                ? (_tabTwoLoaded
+                      ? _outlinedTabsPanel('Tab 2 content')
+                      : const Text('Loading...'))
+                : _outlinedTabsPanel(
+                    'Tab ${_simpleTab + 1} content',
+                    contentHeight: _simpleTab == 0 ? 1000 : null,
+                  ),
+          ),
         ),
       ],
     );
@@ -338,76 +411,13 @@ class _NavigationPageState extends State<_NavigationPage> {
           : measuredHeights.reduce(
               (max, height) => max > height ? max : height,
             );
-      final content = SingleChildScrollView(
+      final behavior = ScrollConfiguration.of(context);
+      final screen = SingleChildScrollView(
+        physics: _SwipeScreenPhysics(() => _holdingPull),
         key: const PageStorageKey<String>('swipeable-tabs-screen-scroll'),
         controller: _swipeScroll,
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          children: [
-            SeedPullToRefreshPreventPull(
-              child: SeedTabs(
-                items: const [
-                  SeedTabItem(label: 'Tab 1', value: '1'),
-                  SeedTabItem(label: 'Disabled', value: 'x', enabled: false),
-                  SeedTabItem(
-                    label: 'Tab 2',
-                    value: '2',
-                    showNotificationDot: true,
-                  ),
-                ],
-                selectedIndex: _swipeTab == 0 ? 0 : 2,
-                fill: true,
-                onTabSelected: (index) {
-                  if (index == 1) return;
-                  _swipePages.animateToPage(
-                    index == 0 ? 0 : 1,
-                    duration: const Duration(milliseconds: 250),
-                    curve: Curves.easeOut,
-                  );
-                },
-              ),
-            ),
-            AnimatedContainer(
-              duration: _swipePanelHeights.containsKey(_swipeTab)
-                  ? const Duration(milliseconds: 250)
-                  : Duration.zero,
-              curve: Curves.easeOut,
-              height: carouselHeight,
-              child: PageView(
-                key: const PageStorageKey<String>('swipeable-tabs-carousel'),
-                // Embla's carousel also takes mouse drags.
-                scrollBehavior: ScrollConfiguration.of(context).copyWith(
-                  dragDevices: {
-                    ...ScrollConfiguration.of(context).dragDevices,
-                    PointerDeviceKind.mouse,
-                  },
-                ),
-                controller: _swipePages,
-                onPageChanged: _onSwipePageChanged,
-                allowImplicitScrolling: true,
-                scrollCacheExtent: ScrollCacheExtent.viewport(2),
-                children: [
-                  _swipeFeedPanel(0, withDialog: true),
-                  _swipeFeedPanel(1, withDialog: false),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-      // React mounts PTR in the first TabsContent only. Flutter's listener
-      // must enclose the actual vertical Scrollable to receive overscroll at
-      // the top, and the second tab must have no PTR gesture handler.
-      return _swipeTab == 0
-          ? SeedPullToRefresh(
-              onRefresh: () => Future<void>.delayed(const Duration(seconds: 1)),
-              child: content,
-            )
-          : content;
-    }
-    if (animated) {
-      return SingleChildScrollView(
-        child: Column(
           children: [
             SeedTabs(
               items: const [
@@ -419,19 +429,67 @@ class _NavigationPageState extends State<_NavigationPage> {
                   showNotificationDot: true,
                 ),
               ],
-              fill: true,
               selectedIndex: _swipeTab == 0 ? 0 : 2,
+              fill: true,
               onTabSelected: (index) {
-                if (index != 1) setState(() => _swipeTab = index == 0 ? 0 : 1);
+                if (index == 1) return;
+                final target = index == 0 ? 0 : 1;
+                setState(() => _swipeTab = target);
+                _swipePages.animateToPage(
+                  target,
+                  duration: const Duration(milliseconds: 250),
+                  curve: Curves.easeOut,
+                );
               },
             ),
-            AnimatedSize(
-              duration: const Duration(milliseconds: 250),
-              alignment: Alignment.topCenter,
-              child: _swipeTab == 0
-                  ? _outlinedTabsPanel('Tab 1 content', contentHeight: 1000)
-                  : _animatedCompactPanel(),
+            AnimatedContainer(
+              duration: _swipePanelHeights.containsKey(_swipeTab)
+                  ? const Duration(milliseconds: 250)
+                  : Duration.zero,
+              curve: Curves.easeOut,
+              height: carouselHeight,
+              child: NotificationListener<ScrollNotification>(
+                onNotification: _onFeedScroll,
+                child: PageView(
+                  key: const PageStorageKey<String>('swipeable-tabs-carousel'),
+                  controller: _swipePages,
+                  allowImplicitScrolling: true,
+                  scrollCacheExtent: ScrollCacheExtent.viewport(2),
+                  children: [_swipeFeedPanel(0), _swipeFeedPanel(1)],
+                ),
+              ),
             ),
+          ],
+        ),
+      );
+      return ScrollConfiguration(
+        behavior: behavior.copyWith(
+          overscroll: false,
+          dragDevices: {...behavior.dragDevices, PointerDeviceKind.mouse},
+        ),
+        child: NotificationListener<ScrollNotification>(
+          onNotification: _forwardScreenScroll,
+          child: screen,
+        ),
+      );
+    }
+    if (animated) {
+      return SingleChildScrollView(
+        child: SeedTabsView(
+          items: const [
+            SeedTabItem(label: 'Tab 1', value: '1'),
+            SeedTabItem(label: 'Disabled', value: 'x', enabled: false),
+            SeedTabItem(label: 'Tab 2', value: '2', showNotificationDot: true),
+          ],
+          defaultValue: '1',
+          carousel: true,
+          swipeable: false,
+          dynamicHeight: true,
+          lazyMount: true,
+          children: [
+            _outlinedTabsPanel('Tab 1 content', contentHeight: 1000),
+            const SizedBox.shrink(),
+            _animatedCompactPanel(),
           ],
         ),
       );
@@ -457,9 +515,10 @@ class _NavigationPageState extends State<_NavigationPage> {
       _panel(
         'Tab 1: Immediate (100px)',
         height: 132,
-        showBorder: false,
-        color: context.seedColor.bg.informativeWeak,
-        foreground: context.seedColor.fg.informativeContrast,
+        color: context.seedColor.bg.informativeSolid,
+        // Example only: React's fg.informativeContrast falls below 4.5:1
+        // on this solid fill. Black keeps the label readable in both themes.
+        foreground: SeedPalette.staticBlack,
       ),
       _DelayedPanel(
         key: const ValueKey('async-2'),
@@ -470,7 +529,6 @@ class _NavigationPageState extends State<_NavigationPage> {
       ),
       _panel(
         'Tab 3: Immediate (200px)',
-        showBorder: false,
         // React selected Tab3 has a 232px outer rect: 200px + p=x4 (32px).
         height: 232,
         color: context.seedColor.bg.positiveSolid,
@@ -478,6 +536,7 @@ class _NavigationPageState extends State<_NavigationPage> {
       ),
       _DelayedPanel(
         key: const ValueKey('lazy-4'),
+        cacheKey: widget.activity,
         delay: const Duration(milliseconds: 1500),
         height: 432,
         label: 'Lazy loaded content (400px tall, 1500ms delay)',
@@ -485,17 +544,22 @@ class _NavigationPageState extends State<_NavigationPage> {
       ),
       _panel(
         'Tab 5: Immediate (150px)',
-        showBorder: false,
         height: 182,
         color: context.seedColor.bg.warningSolid,
         foreground: context.seedColor.fg.warningContrast,
       ),
       if (chip)
         for (var n = 6; n <= 10; n++)
-          _panel('Tab $n: Immediate (120px)', height: 152, showBorder: false),
+          _panel(
+            'Tab $n: Immediate (120px)',
+            height: 152,
+            // CSS 3.7.0 has no bg.neutral token, so the screen shows through.
+            color: Colors.transparent,
+            foreground: context.seedColor.fg.neutral,
+          ),
     ];
     final explanation = chip
-        ? 'Check 1 (DES-1532): tab 2/4 content loads after a delay and the carousel height follows.\n'
+        ? 'Check 1 (DES-1532): tab 2/4 content loads after a delay and the carousel height follows. '
               'Check 2 (DES-1889): the chip strip scrolls horizontally on WKWebView/Safari.'
         : 'Bug: Tab 2/4 content loads after delay but carousel height stays fixed.';
     final tabs = SeedTabsView(
@@ -519,9 +583,7 @@ class _NavigationPageState extends State<_NavigationPage> {
             padding: const EdgeInsets.all(16),
             child: Text(
               explanation,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
+              style: TextStyle(color: context.seedColor.fg.neutralMuted),
             ),
           ),
           tabs,
@@ -533,20 +595,13 @@ class _NavigationPageState extends State<_NavigationPage> {
   Widget _panel(
     String label, {
     required double height,
-    EdgeInsetsGeometry padding = const EdgeInsets.all(SeedDimension.x4),
-    Color? color,
-    Color? foreground,
-    bool showBorder = true,
+    required Color color,
+    required Color foreground,
   }) => Container(
     height: height,
     alignment: Alignment.topLeft,
-    padding: padding,
-    decoration: BoxDecoration(
-      color: color ?? Theme.of(context).colorScheme.surface,
-      border: showBorder
-          ? Border.all(color: Theme.of(context).dividerColor)
-          : null,
-    ),
+    padding: const EdgeInsets.all(SeedDimension.x4),
+    color: color,
     child: Text(label, style: TextStyle(color: foreground)),
   );
 
@@ -586,7 +641,7 @@ class _NavigationPageState extends State<_NavigationPage> {
     child: Text('Tab 2 content', style: context.seedTypography.t5Regular),
   );
 
-  Widget _swipeFeedPanel(int index, {required bool withDialog}) => OverflowBox(
+  Widget _swipeFeedPanel(int index) => OverflowBox(
     minHeight: 0,
     maxHeight: double.infinity,
     alignment: Alignment.topCenter,
@@ -596,7 +651,38 @@ class _NavigationPageState extends State<_NavigationPage> {
         if ((_swipePanelHeights[index] ?? -1) == height) return;
         setState(() => _swipePanelHeights[index] = height);
       },
-      child: _feedList(withDialog: withDialog),
+      child: ExcludeSemantics(
+        excluding: index != _swipeTab,
+        child: ExcludeFocus(
+          excluding: index != _swipeTab,
+          child: Semantics(
+            role: SemanticsRole.tabPanel,
+            label: 'Tab ${index + 1}',
+            container: true,
+            explicitChildNodes: true,
+            child: index == 0
+                ? _refreshableFeed()
+                : _feedList(withDialog: false),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _refreshableFeed() => NotificationListener<ScrollNotification>(
+    // Stop the relayed event before it bubbles through the carousel again.
+    onNotification: (event) => event.metrics.axis == Axis.vertical,
+    child: SeedPullToRefresh(
+      enabled: _swipeTab == 0,
+      onPullMove: (details) => _holdingPull = details.displacement > 0,
+      onPullEnd: (_) => _holdingPull = false,
+      onRefresh: () => Future<void>.delayed(const Duration(seconds: 1)),
+      indicatorBuilder: (value) => SeedProgressCircle(
+        size: SeedDimension.x6,
+        tone: SeedProgressCircleTone.brand,
+        value: value,
+      ),
+      child: KeyedSubtree(key: _firstFeed, child: _feedList(withDialog: true)),
     ),
   );
 
@@ -623,7 +709,10 @@ class _NavigationPageState extends State<_NavigationPage> {
               ),
             ),
           ),
-          SeedListItem(titleText: 'AlertDialog (step)', onTap: _showFeedDialog),
+          SeedListItem(
+            titleText: 'AlertDialog (step)',
+            onTap: openAlertDialogStep,
+          ),
         ],
         for (var i = 0; i < 10; i++) _feedRow(),
       ],
@@ -676,96 +765,6 @@ class _NavigationPageState extends State<_NavigationPage> {
     );
   }
 
-  void _showFeedDialog() {
-    final history = SpaHistoryDelegate.maybeOf(context);
-    if (history == null) {
-      _openFeedDialog(null);
-      return;
-    }
-    if (_feedDialogClosedLocally && history.isStepOpen('alert-dialog')) {
-      // React's Step keeps the query parameter after setOpen(false). The
-      // trigger can reopen that same Step without another history entry.
-      _feedDialogClosedLocally = false;
-      if (!_feedDialogShowing) _openFeedDialog(history);
-    } else {
-      history.pushStep('alert-dialog');
-    }
-  }
-
-  void _removeFeedDialog() {
-    final route = _feedDialogRoute;
-    if (route != null && route.isActive) {
-      Navigator.of(context, rootNavigator: true).removeRoute(route);
-    }
-  }
-
-  void _reconcileFeedDialog(SpaHistoryDelegate history) {
-    if (!history.isActiveActivity(context)) return;
-    final expectedOpen = history.isStepOpen('alert-dialog');
-    if (!expectedOpen) _feedDialogClosedLocally = false;
-    if (expectedOpen && !_feedDialogShowing && !_feedDialogClosedLocally) {
-      _openFeedDialog(history);
-    } else if (!expectedOpen && _feedDialogShowing) {
-      _removeFeedDialog();
-    }
-  }
-
-  Future<void> _openFeedDialog(SpaHistoryDelegate? history) async {
-    if (_feedDialogShowing) return;
-    _feedDialogShowing = true;
-    try {
-      await showSeedDialog<void>(
-        context: context,
-        child: Builder(
-          builder: (dialogContext) {
-            _feedDialogRoute = ModalRoute.of(dialogContext);
-            return SeedAlertDialog(
-              title: '제목',
-              description:
-                  'Lorem ipsum dolor sit amet consectetur adipisicing elit.',
-              footer: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SeedButton(
-                    label: '확인',
-                    onPressed: () {
-                      _feedDialogClosedLocally = true;
-                      _removeFeedDialog();
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  SeedButton(
-                    label: 'ActivityChipButton',
-                    variant: SeedButtonVariant.neutralSolid,
-                    onPressed: () {
-                      _feedDialogPushPending = true;
-                      _removeFeedDialog();
-                    },
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-      );
-    } finally {
-      _feedDialogShowing = false;
-      _feedDialogRoute = null;
-      if (mounted && (history?.isActiveActivity(context) ?? true)) {
-        if (_feedDialogPushPending) {
-          _feedDialogPushPending = false;
-          // Keep the source Step's history entry. Back from the child must
-          // restore ?alert-dialog=open and its dialog, as React does.
-          widget.navigate('ActivityChipButton');
-        } else if (history != null &&
-            !_feedDialogClosedLocally &&
-            history.isStepOpen('alert-dialog')) {
-          history.popStep('alert-dialog');
-        }
-      }
-    }
-  }
-
   Widget _pagination() => ListView(
     // Official ActivityPagination uses px=x4 (16) and py=x6 (24).
     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
@@ -775,6 +774,7 @@ class _NavigationPageState extends State<_NavigationPage> {
       Center(
         child: SeedPagination(
           totalPages: 10,
+          visibleItemCount: MediaQuery.sizeOf(context).width >= 480 ? 9 : 7,
           page: _page,
           onPageChanged: (page) => setState(() => _page = page),
           semanticsLabel: '게시글 페이지',
@@ -846,76 +846,38 @@ class _NavigationPageState extends State<_NavigationPage> {
         .toList(),
   );
 
-  /// React's SelectBox.Group is a fixed-column CSS grid:
-  /// repeat(columns, minmax(0, 1fr)). The *grid tracks* must always fill the
-  /// real content inset, even when only a few pixels remain beside the 240px
-  /// sidebar. React's SelectBox root clips its overflowing contents; Flutter
-  /// otherwise lets its Row constraints leak out of the cell. Keep the native
-  /// SeedSelectBox radio/focus semantics but clip its visual subtree inside
-  /// each exact-width grid track at extremely narrow widths.
-  Widget _scrollableSelectGroup({
-    required int columns,
-    required SeedSelectBoxGroup child,
-  }) => LayoutBuilder(
+  // Preserve the recipe's equal columns and gap. When the inset is too
+  // narrow, let users pan the grid instead of clipping words or radio marks.
+  Widget _scrollableSelectGroup(SeedSelectBoxGroup group) => LayoutBuilder(
     builder: (context, bounds) {
-      const contentMinWidth = 68.0;
-      final minWidth = columns * contentMinWidth + (columns - 1) * 12;
-      // Official English option labels are indivisible words (normal CSS
-      // word-break); Flutter's default character wrapping would grow even a
-      // fully visible 69-100px card at high text scale.
-      Widget keepLabelsOnOneLine(Widget subtree) => DefaultTextStyle.merge(
-        softWrap: false,
+      final columns = group.columns!;
+      final style = DefaultTextStyle.of(context).style
+          .merge(context.seedTypography.t5Medium);
+      final painter = TextPainter(
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
         maxLines: 1,
-        overflow: TextOverflow.clip,
-        child: subtree,
       );
-      if (bounds.maxWidth >= minWidth) {
-        return keepLabelsOnOneLine(child);
+      var widest = 0.0;
+      for (final card in group.children.cast<SeedSelectBox>()) {
+        painter.text = TextSpan(text: card.title, style: style);
+        painter.layout();
+        if (painter.width > widest) widest = painter.width;
       }
-      final selected = child.value;
-      return SeedSelectBoxGroup(
-        semanticsLabel: child.semanticsLabel,
-        columns: columns,
-        value: selected,
-        onValueChange: child.onValueChange,
-        children: [
-          for (final item in child.children)
-            Stack(
-              key: item is SeedSelectBox
-                  ? ValueKey('side-nav-grid-card-${item.value}')
-                  : null,
-              children: [
-                ClipRect(
-                  child: OverflowBox(
-                    fit: OverflowBoxFit.deferToChild,
-                    alignment: Alignment.topLeft,
-                    minWidth: contentMinWidth,
-                    maxWidth: contentMinWidth,
-                    child: keepLabelsOnOneLine(item),
-                  ),
-                ),
-                // The original root's right border would otherwise be clipped
-                // away with its content. CSS grid still paints that border at
-                // the exact end of each minmax(0) track.
-                if (item is SeedSelectBox)
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: SeedBorderRadius.r3,
-                          border: Border.all(
-                            width: selected == item.value ? 2 : 1,
-                            color: selected == item.value
-                                ? context.seedColor.stroke.neutralContrast
-                                : context.seedColor.stroke.neutralWeak,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-        ],
+      painter.dispose();
+      // Vertical SelectBox has 16px inline padding, a 6px gap and 20px mark.
+      final cardWidth =
+          widest.ceilToDouble() +
+          2 * SeedDimension.x4 +
+          SeedDimension.x1_5 +
+          20;
+      final minWidth = columns * cardWidth + (columns - 1) * SeedDimension.x3;
+      return SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SizedBox(
+          width: minWidth > bounds.maxWidth ? minWidth : bounds.maxWidth,
+          child: group,
+        ),
       );
     },
   );
@@ -955,6 +917,68 @@ class _NavigationPageState extends State<_NavigationPage> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _notificationButton(BuildContext context) {
+    final nav = SeedSideNavigationProvider.of(context);
+    final selected = _navSelection == '알림';
+    final colors = context.seedColor;
+    final button = SeedPressable(
+      enableScale: false,
+      selected: selected,
+      semanticsLabel: '알림',
+      focusRingInside: true,
+      focusBorderRadius: SeedBorderRadius.r2_5,
+      onTap: () => setState(() => _navSelection = '알림'),
+      builder: (context, engaged) => Container(
+        height: 44,
+        alignment: nav.collapsed
+            ? Alignment.center
+            : AlignmentDirectional.centerStart,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          borderRadius: SeedBorderRadius.r2_5,
+          color: selected
+              ? (engaged
+                    ? colors.bg.transparentSelectedPressed
+                    : colors.bg.transparentSelected)
+              : (engaged
+                    ? colors.bg.transparentPressed
+                    : colors.bg.transparent),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.notifications,
+              size: 20,
+              color: selected
+                  ? colors.fg.neutral
+                  : colors.isDark
+                  ? SeedPalette.gray600Dark
+                  : SeedPalette.gray600Light,
+            ),
+            if (!nav.collapsed) ...[
+              const SizedBox(width: 12),
+              Flexible(
+                child: Text(
+                  '알림',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.seedTypography.t4Medium,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+    if (!nav.collapsed || nav.transitioning) return button;
+    return SeedHelpBubbleTooltip(
+      title: '알림',
+      side: SeedOverlaySide.right,
+      child: button,
     );
   }
 
@@ -1059,47 +1083,7 @@ class _NavigationPageState extends State<_NavigationPage> {
                   showCollapseButton: true,
                   tone: _navTone,
                   width: 240,
-                  footer: Semantics(
-                    container: true,
-                    button: true,
-                    selected: _navSelection == '알림',
-                    child: Tooltip(
-                      message: '알림',
-                      // The visible text already names the official button.
-                      excludeFromSemantics: true,
-                      child: InkWell(
-                        onTap: () => setState(() => _navSelection = '알림'),
-                        borderRadius: BorderRadius.circular(10),
-                        child: Container(
-                          height: 44,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(10),
-                            color: _navSelection == '알림'
-                                ? context.seedColor.bg.transparentSelected
-                                : Colors.transparent,
-                          ),
-                          child: Row(
-                            mainAxisAlignment: _collapsed
-                                ? MainAxisAlignment.center
-                                : MainAxisAlignment.start,
-                            children: [
-                              const Icon(Icons.notifications, size: 20),
-                              if (!_collapsed) ...[
-                                const SizedBox(width: 12),
-                                Text(
-                                  '알림',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: context.seedTypography.t4Medium,
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+                  footer: Builder(builder: _notificationButton),
                 ),
               ),
               Expanded(
@@ -1117,14 +1101,16 @@ class _NavigationPageState extends State<_NavigationPage> {
                       child: ListView(
                         padding: const EdgeInsets.all(16),
                         children: [
-                          Text(
-                            'Side Navigation Tone',
-                            style: context.seedTypography.t5Medium,
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 2),
+                            child: Text(
+                              'Side Navigation Tone',
+                              style: context.seedTypography.t5Medium,
+                            ),
                           ),
                           const SizedBox(height: 8),
                           _scrollableSelectGroup(
-                            columns: 2,
-                            child: SeedSelectBoxGroup(
+                            SeedSelectBoxGroup(
                               semanticsLabel: 'Side Navigation Tone',
                               columns: 2,
                               value: _navTone.name,
@@ -1139,6 +1125,9 @@ class _NavigationPageState extends State<_NavigationPage> {
                               children: [
                                 for (final tone in SeedSideNavTone.values)
                                   SeedSelectBox(
+                                    key: ValueKey(
+                                      'side-nav-grid-card-${tone.name}',
+                                    ),
                                     title: tone.name,
                                     value: tone.name,
                                     control: SeedSelectBoxControl.radiomark,
@@ -1146,15 +1135,17 @@ class _NavigationPageState extends State<_NavigationPage> {
                               ],
                             ),
                           ),
-                          const SizedBox(height: 16),
-                          Text(
-                            'Layout Density',
-                            style: context.seedTypography.t5Medium,
+                          const SizedBox(height: 12),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 2),
+                            child: Text(
+                              'Layout Density',
+                              style: context.seedTypography.t5Medium,
+                            ),
                           ),
                           const SizedBox(height: 8),
                           _scrollableSelectGroup(
-                            columns: 3,
-                            child: SeedSelectBoxGroup(
+                            SeedSelectBoxGroup(
                               semanticsLabel: 'Layout Density',
                               columns: 3,
                               value: _density,
@@ -1166,6 +1157,9 @@ class _NavigationPageState extends State<_NavigationPage> {
                               children: [
                                 for (final density in ['low', 'medium', 'high'])
                                   SeedSelectBox(
+                                    key: ValueKey(
+                                      'side-nav-grid-card-$density',
+                                    ),
                                     title: density,
                                     value: density,
                                     control: SeedSelectBoxControl.radiomark,
@@ -1314,11 +1308,18 @@ class _NavigationPageState extends State<_NavigationPage> {
   Widget _variantList() {
     final isRadio = widget.activity == 'ActivityListRadioItem';
     final entries = isRadio ? _radioEntries : _variants();
-    final list = ListView.builder(
-      controller: isRadio ? _radioScroll : null,
-      itemCount: entries.length,
-      itemBuilder: (context, index) =>
-          _variantItem(entries[index], index == entries.length - 1),
+    // Keep each finite gallery mounted. Tab must cross long stretches of
+    // disabled rows and reach a selected radio even after scrolling away.
+    final list = FocusTraversalGroup(
+      child: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final entry in entries)
+              _variantItem(entry, entry == entries.last),
+          ],
+        ),
+      ),
     );
     return SeedPullToRefresh(
       onRefresh: () => Future<void>.delayed(const Duration(seconds: 1)),
@@ -1358,20 +1359,34 @@ class _NavigationPageState extends State<_NavigationPage> {
     final mark = radio
         ? _RadioListMark(checked: marked, enabled: !entry.disabled)
         : check
-        ? SeedCheckmark(
-            value: value,
-            variant: entry.state.startsWith('ghost')
-                ? SeedCheckboxShape.ghost
-                : SeedCheckboxShape.square,
-            size: SeedCheckboxSize.large,
-            enabled: !entry.disabled,
+        ? Builder(
+            builder: (context) => SeedCheckmark(
+              value: value,
+              pressed: !entry.disabled && _markEngaged(context),
+              variant: entry.state.startsWith('ghost')
+                  ? SeedCheckboxShape.ghost
+                  : SeedCheckboxShape.square,
+              size: SeedCheckboxSize.large,
+              enabled: !entry.disabled,
+            ),
           )
         : toggle
-        ? SeedSwitchMark(
-            checked: value,
-            tone: tone,
-            enabled: !entry.disabled,
-            interactive: false,
+        ? Builder(
+            builder: (context) {
+              // The row owns the focus ring, including for prefix switches.
+              final interaction = SeedInteractionState.maybeOf(context);
+              return SeedInteractionState(
+                pressed: interaction?.pressed ?? false,
+                hovered: interaction?.hovered ?? false,
+                focused: false,
+                child: SeedSwitchMark(
+                  checked: value,
+                  tone: tone,
+                  enabled: !entry.disabled,
+                  interactive: false,
+                ),
+              );
+            },
           )
         : null;
     final prefix = selectable && entry.position == 'prefix'
@@ -1381,11 +1396,7 @@ class _NavigationPageState extends State<_NavigationPage> {
         ? mark
         : _suffix(
             entry.suffix,
-            onPressed: button
-                ? () {}
-                : link
-                ? () => unawaited(_showLinkDestination())
-                : _showSuffixAlert,
+            onPressed: button || link ? () {} : _showSuffixAlert,
           );
     String? detail;
     if (entry.content.contains('detail')) {
@@ -1404,13 +1415,28 @@ class _NavigationPageState extends State<_NavigationPage> {
             : context.seedColor.fg.neutral,
       ),
     );
-    // React ListLinkItem has href=https://example.com, target=_blank.
-    // The dedicated link row supplies URI/link semantics while the callback
-    // continues to request an external browser tab.
     if (link) {
+      final uri = Uri.parse('https://example.com');
+      void openLink() => unawaited(_showLinkDestination());
+      if (entry.suffix == 'buttons') {
+        // Web turns a link node into an anchor. Keep the action buttons
+        // outside it as in ListLinkItem, and extend pointer hits over the
+        // row padding and prefix like the recipe's content::after.
+        return _LinkWithButtons(
+          key: ValueKey(entry.key),
+          uri: uri,
+          onTap: openLink,
+          title: title,
+          detail: detail,
+          prefix: prefix,
+          buttons: suffix!,
+          highlighted: entry.content.contains('highlighted'),
+          showDivider: !isLast,
+        );
+      }
       return SeedListLinkItem(
         key: ValueKey(entry.key),
-        uri: Uri.parse('https://example.com'),
+        uri: uri,
         title: title,
         detailText: detail,
         prefix: prefix,
@@ -1418,7 +1444,7 @@ class _NavigationPageState extends State<_NavigationPage> {
         highlighted: entry.content.contains('highlighted'),
         enabled: !entry.disabled,
         showDivider: !isLast,
-        onTap: () => unawaited(_showLinkDestination()),
+        onTap: openLink,
       );
     }
     final row = SeedListItem(
@@ -1435,15 +1461,21 @@ class _NavigationPageState extends State<_NavigationPage> {
       onTap: check || toggle
           ? () => setState(() => _checks[entry.key] = !value)
           : button
-          ? () => _showListDialog()
+          ? openAlertDialogStep
           : null,
     );
     if (radio) {
       final node = _radioFocusNodes.putIfAbsent(
         entry.key,
         () => FocusNode(debugLabel: 'ListRadio ${entry.key}'),
-      );
-      return SeedPressable(
+      )..skipTraversal = !marked;
+      void select() {
+        node.requestFocus();
+        setState(() => _radioSelection = entry.key);
+      }
+
+      final label = detail == null ? entry.key : '${entry.key}\n$detail';
+      final pressable = SeedPressable(
         focusNode: node,
         enabled: !entry.disabled,
         semanticButton: false,
@@ -1453,26 +1485,42 @@ class _NavigationPageState extends State<_NavigationPage> {
         focusRingInside: true,
         checked: marked,
         inMutuallyExclusiveGroup: true,
-        semanticsLabel: detail == null ? entry.key : '${entry.key}\n$detail',
-        onTap: () {
-          _pendingRadioFocus = null;
-          node.requestFocus();
-          setState(() => _radioSelection = entry.key);
-        },
+        semanticsLabel: kIsWeb && !marked ? null : label,
+        onTap: select,
         child: row,
       );
+      if (!kIsWeb) return pressable;
+      // Web assigns tabindex=0 to every focusable semantics node even when
+      // skipTraversal is set. Keep the Pressable mounted for arrow focus,
+      // but only expose its focusable node for the selected radio.
+      return Semantics(
+        container: !marked,
+        excludeSemantics: !marked,
+        label: marked ? null : label,
+        checked: marked ? null : false,
+        enabled: marked ? null : !entry.disabled,
+        inMutuallyExclusiveGroup: marked ? null : true,
+        onTap: marked || entry.disabled ? null : select,
+        child: pressable,
+      );
     }
-    return row;
+    // Static rows have no pressable boundary of their own. Keep their
+    // labels separate when adjacent rows have no actions.
+    return activity == 'ActivityListItem'
+        ? Semantics(container: true, child: row)
+        : row;
   }
 
   Widget? _prefix(String variant) => switch (variant) {
     'icon' => const Icon(Icons.account_circle_outlined),
-    'avatar' => const SeedAvatar(
-      image: NetworkImage(
-        'https://avatars.githubusercontent.com/u/54893898?v=4',
+    'avatar' => const ExcludeSemantics(
+      child: SeedAvatar(
+        image: NetworkImage(
+          'https://avatars.githubusercontent.com/u/54893898?v=4',
+        ),
+        placeholder: SeedIdentityPlaceholder(),
+        size: SeedAvatarSize.size48,
       ),
-      placeholder: SeedIdentityPlaceholder(),
-      size: SeedAvatarSize.size48,
     ),
     _ => null,
   };
@@ -1501,14 +1549,6 @@ class _NavigationPageState extends State<_NavigationPage> {
         ),
         _ => null,
       };
-
-  void _showListDialog() => showSeedAlertDialog(
-    context: context,
-    title: 'consectetur',
-    description: 'Veniam qui nulla minim sit ad Lorem fugiat consequat ad consequat velit ullamco proident id.',
-    confirmText: '닫기',
-    cancelText: null,
-  );
 
   void _showSuffixAlert() {
     const message = 'Button clicked';
@@ -1546,6 +1586,159 @@ class _NavigationPageState extends State<_NavigationPage> {
           .show(child: SeedSnackbar(message: value));
 }
 
+class _LinkWithButtons extends StatefulWidget {
+  const _LinkWithButtons({
+    super.key,
+    required this.uri,
+    required this.onTap,
+    required this.title,
+    required this.detail,
+    required this.prefix,
+    required this.buttons,
+    required this.highlighted,
+    required this.showDivider,
+  });
+
+  final Uri uri;
+  final VoidCallback onTap;
+  final Widget title, buttons;
+  final String? detail;
+  final Widget? prefix;
+  final bool highlighted, showDivider;
+
+  @override
+  State<_LinkWithButtons> createState() => _LinkWithButtonsState();
+}
+
+class _LinkWithButtonsState extends State<_LinkWithButtons> {
+  final _focus = FocusNode();
+  final _buttons = GlobalKey();
+  bool _hovered = false;
+  bool _overButtons = false;
+  bool _paddingPressed = false;
+  bool _linkPressed = false;
+  bool _focusVisible = false;
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Widget _content(BuildContext context, bool _) {
+    final interaction = SeedInteractionState.maybeOf(context)!;
+    // Only the title owns link semantics and keyboard activation. Mirror its
+    // feedback to the row once the pressable has finished building.
+    if (_linkPressed != interaction.pressed ||
+        _focusVisible != interaction.focusVisible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() {
+          _linkPressed = interaction.pressed;
+          _focusVisible = interaction.focusVisible;
+        });
+      });
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        widget.title,
+        if (widget.detail case final detail?) ...[
+          const SizedBox(height: SeedDimension.x0_5),
+          Text(
+            detail,
+            style: context.seedTypography.t3Regular.copyWith(
+              color: context.seedColor.fg.neutralSubtle,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (event) {
+          if (event.kind != PointerDeviceKind.touch &&
+              event.kind != PointerDeviceKind.unknown) {
+            setState(() => _hovered = true);
+          }
+        },
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTapDown: (event) {
+            // A held button can also send tap-down to the enclosing detector
+            // before the gesture arena has chosen a winner.
+            final buttons =
+                _buttons.currentContext!.findRenderObject()! as RenderBox;
+            if (buttons.size.contains(
+              buttons.globalToLocal(event.globalPosition),
+            )) {
+              return;
+            }
+            setState(() => _paddingPressed = true);
+          },
+          onTapCancel: () => setState(() => _paddingPressed = false),
+          onTapUp: (event) {
+            setState(() => _paddingPressed = false);
+            if (event.kind == PointerDeviceKind.mouse ||
+                event.kind == PointerDeviceKind.trackpad) {
+              _focus.requestFocus();
+            }
+          },
+          onTap: widget.onTap,
+          child: DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(4),
+              border: _focusVisible
+                  ? Border.all(
+                      color: context.seedColor.stroke.focusRing,
+                      width: 2,
+                    )
+                  : null,
+            ),
+            child: SeedInteractionState(
+              pressed: _paddingPressed || _linkPressed,
+              hovered: _hovered && !_overButtons,
+              focused: _focus.hasFocus,
+              focusVisible: _focusVisible,
+              child: SeedListItem(
+                prefix: widget.prefix,
+                title: SeedPressable(
+                  semanticButton: false,
+                  semanticsLinkUrl: widget.uri,
+                  focusNode: _focus,
+                  onTap: widget.onTap,
+                  enableScale: false,
+                  paintFocusRing: false,
+                  builder: _content,
+                ),
+                suffix: MouseRegion(
+                  key: _buttons,
+                  onEnter: (_) => setState(() => _overButtons = true),
+                  onExit: (_) => setState(() => _overButtons = false),
+                  child: widget.buttons,
+                ),
+                highlighted: widget.highlighted,
+                showDivider: false,
+              ),
+            ),
+          ),
+        ),
+      ),
+      if (widget.showDivider) const SeedDivider(),
+    ],
+  );
+}
+
 class _ListCase {
   const _ListCase(
     this.key,
@@ -1565,6 +1758,11 @@ class _ListCase {
   final bool disabled;
 }
 
+bool _markEngaged(BuildContext context) {
+  final state = SeedInteractionState.maybeOf(context);
+  return state != null && (state.pressed || state.hovered);
+}
+
 /// The React ListRadioItem prefix is a 24px Radiomark. Its row supplies the
 /// single focus target and radio semantics.
 class _RadioListMark extends StatelessWidget {
@@ -1576,6 +1774,7 @@ class _RadioListMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.seedColor;
+    final pressed = enabled && _markEngaged(context);
     final gray300 = colors.isDark
         ? SeedPalette.gray300Dark
         : SeedPalette.gray300Light;
@@ -1587,17 +1786,17 @@ class _RadioListMark extends StatelessWidget {
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: checked && enabled
-              ? colors.bg.brandSolid
+              ? (pressed ? colors.bg.brandSolidPressed : colors.bg.brandSolid)
+              : pressed
+              ? colors.bg.transparentPressed
               : !enabled && !checked
               ? gray300
               : colors.bg.transparent,
-          border: Border.all(
-            color: checked && enabled
-                ? colors.bg.brandSolid
-                : !enabled && checked
-                ? gray300
-                : colors.stroke.neutralWeak,
-          ),
+          border: checked && enabled
+              ? null
+              : Border.all(
+                  color: checked ? gray300 : colors.stroke.neutralWeak,
+                ),
         ),
         child: checked
             ? Container(
@@ -1621,7 +1820,9 @@ class _DelayedPanel extends StatefulWidget {
     required this.label,
     required this.height,
     this.loadingLabel = 'Loading...',
+    this.cacheKey,
   });
+  final String? cacheKey;
   final Duration delay;
   final String label;
   final String loadingLabel;
@@ -1632,15 +1833,32 @@ class _DelayedPanel extends StatefulWidget {
 }
 
 class _DelayedPanelState extends State<_DelayedPanel> {
+  // React.lazy shares both pending and completed loads across remounts.
+  static final _loads = Expando<Map<String, Completer<void>>>();
   Timer? _timer;
   bool _loaded = false;
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer(widget.delay, () {
-      if (mounted) setState(() => _loaded = true);
+    final key = widget.cacheKey;
+    if (key == null) {
+      // Tab 2 uses a component-local effect with cleanup.
+      _timer = Timer(widget.delay, _finish);
+      return;
+    }
+    final loads = _loads[Navigator.of(context)] ??= {};
+    final load = loads.putIfAbsent(key, () {
+      final result = Completer<void>();
+      Timer(widget.delay, result.complete);
+      return result;
     });
+    _loaded = load.isCompleted;
+    if (!_loaded) unawaited(load.future.then((_) => _finish()));
+  }
+
+  void _finish() {
+    if (mounted) setState(() => _loaded = true);
   }
 
   @override
@@ -1702,6 +1920,24 @@ Widget _minWidthScroller(Widget child) => LayoutBuilder(
     ),
   ),
 );
+
+// A retreat first closes the pull gap, then scrolls the screen normally.
+class _SwipeScreenPhysics extends ClampingScrollPhysics {
+  const _SwipeScreenPhysics(this.holding, {super.parent});
+
+  final bool Function() holding;
+
+  @override
+  _SwipeScreenPhysics applyTo(ScrollPhysics? ancestor) =>
+      _SwipeScreenPhysics(holding, parent: buildParent(ancestor));
+
+  @override
+  bool shouldAcceptUserOffset(ScrollMetrics position) => true;
+
+  @override
+  double applyPhysicsToUserOffset(ScrollMetrics position, double offset) =>
+      holding() ? 0 : super.applyPhysicsToUserOffset(position, offset);
+}
 
 /// Reports a carousel panel's laid-out, unbounded content height to its owner.
 /// React Embla AutoHeight measures the slide itself, not the viewport.

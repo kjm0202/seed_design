@@ -4,10 +4,9 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import 'spa_paths.dart';
 import 'spa_routes.dart';
-import 'spa_history_browser_stub.dart'
-    if (dart.library.js_interop) 'spa_history_browser_web.dart'
-    as browser;
+import 'spa_types.dart';
 
 /// Browser entries describe activities, excluding their unnamed sheet/dialog routes.
 class SpaHistory {
@@ -53,7 +52,40 @@ String _activityStackSignature(Iterable<RouteSettings> activities) =>
 class SpaHistoryParser extends RouteInformationParser<SpaHistory> {
   const SpaHistoryParser();
 
-  static RouteSettings _routeFromUri(Uri uri) {
+  // WebAssembly can receive JS history numbers as doubles. Only exact
+  // integers in the JS safe range can round-trip as activity identifiers.
+  static int? _historyInt(Object? value) {
+    if (value is num &&
+        value.isFinite &&
+        value.abs() <= 9007199254740991 &&
+        value == value.truncateToDouble()) {
+      return value.toInt();
+    }
+    return null;
+  }
+
+  static Map<String, String>? detailArguments(Object? values) {
+    if (values is! Map) return null;
+    final params = <String, String>{
+      for (final key in const ['title', 'body', 'transitionStyle'])
+        if (values[key] case final String value) key: value,
+    };
+    return params.isEmpty ? null : params;
+  }
+
+  static String? _parameter(String path) => switch (path) {
+    '/' || '/transition-style' => 'transitionStyle',
+    '/category-sheet' => 'defaultValue',
+    _ => null,
+  };
+
+  static RouteSettings routeFromUri(Uri uri) {
+    if (_normalizedActivityPath(uri) == '/detail') {
+      return RouteSettings(
+        name: '/detail',
+        arguments: detailArguments(uri.queryParameters),
+      );
+    }
     // React's article route serializes the required Stackflow activity param
     // in the query string. Preserve all other queries (including step URLs).
     if (uri.path == '/demo/article-detail' ||
@@ -63,11 +95,14 @@ class SpaHistoryParser extends RouteInformationParser<SpaHistory> {
         arguments: int.tryParse(uri.queryParameters['articleId'] ?? ''),
       );
     }
-    if (uri.path == '/transition-style' || uri.path == '/transition-style/') {
-      final style = uri.queryParameters['transitionStyle'];
+    final path = _normalizedActivityPath(uri);
+    final key = _parameter(path);
+    if (key != null) {
+      final remaining = {...uri.queryParameters};
+      final value = remaining.remove(key);
       return RouteSettings(
-        name: '/transition-style',
-        arguments: style == null ? null : {'transitionStyle': style},
+        name: _stepRouteName(path, remaining),
+        arguments: value == null ? null : {key: value},
       );
     }
     return RouteSettings(name: uri.toString());
@@ -75,6 +110,14 @@ class SpaHistoryParser extends RouteInformationParser<SpaHistory> {
 
   static Uri _uriForRoute(RouteSettings route) {
     final uri = Uri.parse(route.name ?? '/');
+    if (_normalizedActivityPath(uri) == '/detail') {
+      final params = detailArguments(route.arguments);
+      if (params != null) {
+        return uri.replace(
+          queryParameters: {...uri.queryParameters, ...params},
+        );
+      }
+    }
     if (uri.path == '/demo/article-detail' ||
         uri.path == '/demo/article-detail/') {
       final id = route.arguments is int
@@ -87,15 +130,14 @@ class SpaHistoryParser extends RouteInformationParser<SpaHistory> {
         );
       }
     }
-    if (uri.path == '/transition-style' || uri.path == '/transition-style/') {
-      final args = route.arguments;
-      final style = args is Map ? args['transitionStyle'] : null;
-      if (style is String) {
-        return uri.replace(
-          path: '/transition-style/',
-          queryParameters: {...uri.queryParameters, 'transitionStyle': style},
-        );
-      }
+    final path = _normalizedActivityPath(uri);
+    final key = _parameter(path);
+    final args = route.arguments;
+    if (key != null && args is Map && args[key] is String) {
+      return uri.replace(
+        path: path == '/' ? path : '$path/',
+        queryParameters: {...uri.queryParameters, key: args[key] as String},
+      );
     }
     return uri;
   }
@@ -107,12 +149,20 @@ class SpaHistoryParser extends RouteInformationParser<SpaHistory> {
       final entries = (state['seedActivities'] as List)
           .whereType<Map>()
           .where((entry) => entry['name'] is String)
-          .map(
-            (entry) => RouteSettings(
-              name: entry['name'] as String,
-              arguments: entry['arguments'],
-            ),
-          )
+          .map((entry) {
+            final name = entry['name'] as String;
+            final arguments = entry['arguments'];
+            // Restore articleId before both URI validation and stack matching.
+            final isArticle =
+                _normalizedActivityPath(Uri.tryParse(name)) ==
+                '/demo/article-detail';
+            return RouteSettings(
+              name: name,
+              arguments: isArticle
+                  ? _historyInt(arguments) ?? arguments
+                  : arguments,
+            );
+          })
           .toList();
       if (entries.isNotEmpty &&
           _uriForRoute(entries.last).toString() ==
@@ -127,10 +177,10 @@ class SpaHistoryParser extends RouteInformationParser<SpaHistory> {
                 : null,
             activityStateIds:
                 rawStateIds is List && rawStateIds.length == entries.length
-                ? rawStateIds.map((id) => id is int ? id : null).toList()
+                ? rawStateIds.map(_historyInt).toList()
                 : const [],
             localActivityIds: rawIds is List && rawIds.length == entries.length
-                ? rawIds.map((id) => id is int ? id : null).toList()
+                ? rawIds.map(_historyInt).toList()
                 : const [],
           ),
         );
@@ -140,7 +190,7 @@ class SpaHistoryParser extends RouteInformationParser<SpaHistory> {
       // React history-sync starts with the URL's matching Activity as its
       // first (root) entry, unless the route defines its own defaultHistory.
       // These SPA routes have no defaultHistory entries.
-      SpaHistory([_routeFromUri(routeInformation.uri)], fromExternalUrl: true),
+      SpaHistory([routeFromUri(routeInformation.uri)], fromExternalUrl: true),
     );
   }
 
@@ -168,11 +218,10 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
     with ChangeNotifier, PopNavigatorRouterDelegateMixin<SpaHistory> {
   SpaHistoryDelegate({
     required this.onGenerateRoute,
-    VoidCallback? onBrowserBack,
+    this._onBrowserBack,
     this.onExternalUrlNavigation,
-  }) : _onBrowserBack =
-           onBrowserBack ??
-           (browser.supportsBrowserBack ? browser.goBack : null) {
+    this.previewObserver,
+  }) {
     _observer = _HistoryObserver(
       _changed,
       onPushed: _observedPush,
@@ -181,6 +230,7 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
   }
 
   final RouteFactory onGenerateRoute;
+  final NavigatorObserver? previewObserver;
   final VoidCallback? _onBrowserBack;
   final VoidCallback? onExternalUrlNavigation;
   @override
@@ -193,7 +243,7 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
   // Only a Step explicitly pushed since this SPA started is known to have a
   // previous base entry in *this browser tab's* history. Never navigate off-
   // app merely because a direct URL initially contains ?key=open.
-  final Set<Route<dynamic>> _locallyPushedSteps = {};
+  final Map<Route<dynamic>, Set<String>> _locallyPushedSteps = {};
   // A real browser Back/Forward can reconstruct the named Activity route.
   // Remember which Activity-owned Steps were actually pushed by this live SPA session,
   // so the restored route can still history.back() rather than replaceState.
@@ -230,6 +280,7 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
   bool _replacePending = false;
   bool _sameUriActivityPushPending = false;
   bool _disposed = false;
+  ({Route<dynamic> owner, String key, VoidCallback action})? _afterStepPop;
 
   String _stateStackSignature(Iterable<RouteSettings> activities) =>
       jsonEncode([
@@ -254,13 +305,12 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
       });
 
   void _observedPush(Route<dynamic> route, Route<dynamic>? previous) {
+    if (route.settings.name == null) return;
     if (_restorePushesToIgnore > 0) {
       _restorePushesToIgnore--;
       final id = _restoredActivityIds.removeAt(0);
       final stateId = _restoredActivityStateIds.removeAt(0);
-      if (route.settings.name != null) {
-        _activityStateId(route, restoredId: stateId);
-      }
+      _activityStateId(route, restoredId: stateId);
       if (id != null && _knownLocalActivityIds.contains(id)) {
         _localActivityIds[route] = id;
         _locallyPushedActivities.add(route);
@@ -268,8 +318,8 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
       }
       return;
     }
-    if (route.settings.name != null) _activityStateId(route);
-    if (_restoring || previous == null || route.settings.name == null) return;
+    _activityStateId(route);
+    if (_restoring || previous == null) return;
     _locallyPushedActivities.add(route);
     final id = _nextLocalActivityId++;
     _localActivityIds[route] = id;
@@ -339,6 +389,36 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
   bool isActiveActivity(BuildContext context) =>
       identical(ModalRoute.of(context), _activeNamedRoute);
 
+  /// The preceding Activity's actual layer, skipping its transient overlays.
+  /// The animation diagnostics can follow a normal page as well as another
+  /// diagnostic, without putting non-serializable objects in browser history.
+  ModalRoute<dynamic>? precedingActivity(Route<dynamic> current) {
+    final index = _observer.routes.indexOf(current);
+    for (var i = index - 1; i >= 0; i--) {
+      final route = _observer.routes[i];
+      if (route is ModalRoute<dynamic> && route.settings.name != null) {
+        return route;
+      }
+    }
+    return null;
+  }
+
+  /// Match the immediate named child of this particular Home instance.
+  /// Depending on ModalRoute also updates the trigger on push and return.
+  bool isPresentedFrom(BuildContext context, String activity) {
+    final owner = ModalRoute.of(context);
+    if (owner == null || owner.isCurrent) return false;
+    final index = _observer.routes.indexOf(owner);
+    if (index < 0) return false;
+    for (final route in _observer.routes.skip(index + 1)) {
+      final name = route.settings.name;
+      if (name != null) {
+        return Uri.tryParse(name)?.path == spaActivityPaths[activity];
+      }
+    }
+    return false;
+  }
+
   Map<String, String> _valuesFor(Route<dynamic> route) =>
       _stepValues[route] ??
       Uri.tryParse(route.settings.name ?? '/')?.queryParameters ??
@@ -387,18 +467,25 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
     final slot = _localStepSlot(key);
     if (slot != null) _knownLocallyPushedStepSlots.add(slot);
     _stepValues[route] = next;
-    _locallyPushedSteps.add(route);
+    (_locallyPushedSteps[route] ??= {}).add(key);
     _stepRevision.value++;
     _changed();
   }
 
-  void popStep(String key) {
+  void popStep(String key, {VoidCallback? then}) {
     final route = _activeNamedRoute;
-    if (route == null || !_valuesFor(route).containsKey(key)) return;
-    if (_onBrowserBack != null && _locallyPushedSteps.contains(route)) {
+    if (route == null || !_valuesFor(route).containsKey(key)) {
+      then?.call();
+      return;
+    }
+    if (_onBrowserBack != null &&
+        _locallyPushedSteps[route]?.contains(key) == true) {
       // Official historySyncPlugin.onBeforeStepPop calls history.back(),
       // rather than replacing the current entry, so browser Forward can
       // reopen this Step. setNewRoutePath handles the resulting popstate.
+      // A subsequent Activity PUSH must wait for the popstate. Otherwise
+      // that browser Back can remove the newly pushed Activity instead.
+      if (then != null) _afterStepPop = (owner: route, key: key, action: then);
       _onBrowserBack();
       return;
     }
@@ -409,6 +496,11 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
     _stepValues[route] = next;
     _stepRevision.value++;
     _changed(replace: true);
+    if (then != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_disposed && identical(route, _activeNamedRoute)) then();
+      });
+    }
   }
 
   @override
@@ -469,6 +561,8 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
       _initial = configuration;
       return;
     }
+    final afterStepPop = _afterStepPop;
+    _afterStepPop = null;
     if (configuration.fromExternalUrl) {
       _locallyClosedStepSlots.clear();
       _knownLocallyPushedStepSlots.clear();
@@ -488,9 +582,8 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
     // Steps follow their own rule until the restored Activity loses its Step.
     final restoredActivity = configuration.activities.last;
     final restoredHasStep =
-        Uri.tryParse(restoredActivity.name ?? '/')
-            ?.queryParameters
-            .isNotEmpty ==
+        Uri.tryParse(restoredActivity.name ?? '/')?.queryParameters
+            .containsValue('open') ==
         true;
     _sameUriActivityPushPending = false;
     _lastPublishedRoute = null;
@@ -542,12 +635,16 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
       common++;
     }
     final retained = named.take(common).toSet();
-    _locallyPushedSteps.removeWhere(
-      (route) =>
-          configuration.fromExternalUrl ||
-          !retained.contains(route) ||
-          _valuesFor(route).isEmpty,
-    );
+    // A direct-entry sheet and an alert opened from it share one Activity.
+    // Pushing the alert does not establish a predecessor for the sheet.
+    _locallyPushedSteps.removeWhere((route, keys) {
+      if (configuration.fromExternalUrl || !retained.contains(route)) {
+        return true;
+      }
+      final values = _valuesFor(route);
+      keys.removeWhere((key) => !values.containsKey(key));
+      return keys.isEmpty;
+    });
     _locallyPushedActivities.removeWhere(
       (route) => configuration.fromExternalUrl || !retained.contains(route),
     );
@@ -594,11 +691,13 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
           ? _observer.routes.sublist(_observer.routes.indexOf(named[common]))
           : <Route<dynamic>>[];
       // Keep a route present even when the browser replaces a direct-entry root.
+      var pushedParent = false;
       if (common == 0) {
         final first = configuration.activities.first;
         markRestoredPush(0);
         navigator.pushNamed(first.name!, arguments: first.arguments);
         common = 1;
+        pushedParent = true;
       }
       // Remove the Activity and give its widget tree time to unmount before
       // completing any modal future that belongs to the removed Activity.
@@ -628,7 +727,11 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
       }
       if (modalRoutes.isNotEmpty) {
         await WidgetsBinding.instance.endOfFrame;
+        if (_disposed || !navigator.mounted) return;
         for (final route in modalRoutes.reversed) {
+          // A managed modal (e.g. ResponsiveDialog) can remove its own
+          // route while the host Activity unmounts during the frame.
+          if (route.navigator != navigator || !route.isActive) continue;
           if (animateTop && identical(route, removed.last) && route.isCurrent) {
             navigator.pop();
           } else {
@@ -641,8 +744,21 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
         index < configuration.activities.length;
         index++
       ) {
+        // A modal Activity opens its unnamed overlay after its first frame.
+        // Mount it below the next child, including on a multi-entry Forward.
+        if (pushedParent) {
+          final parent = configuration.activities[index - 1];
+          final path = _normalizedActivityPath(
+            Uri.tryParse(parent.name ?? '/'),
+          );
+          if (spaModalActivities.contains(spaPathActivities[path])) {
+            await WidgetsBinding.instance.endOfFrame;
+            if (_disposed || !navigator.mounted) return;
+          }
+        }
         final activity = configuration.activities[index];
         markRestoredPush(index);
+        pushedParent = true;
         navigator.pushNamed(activity.name!, arguments: activity.arguments);
       }
     } finally {
@@ -664,7 +780,7 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
         if (params?[key] == 'open' &&
             slot != null &&
             _knownLocallyPushedStepSlots.contains(slot)) {
-          _locallyPushedSteps.add(restored);
+          (_locallyPushedSteps[restored] ??= {}).add(key);
         }
       }
     }
@@ -672,6 +788,16 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
       _lastPublishedRoute = restored;
     }
     if (stepChanged) _stepRevision.value++;
+    if (afterStepPop != null &&
+        !configuration.fromExternalUrl &&
+        identical(afterStepPop.owner, restored) &&
+        !isStepOpen(afterStepPop.key)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_disposed && identical(restored, _activeNamedRoute)) {
+          afterStepPop.action();
+        }
+      });
+    }
   }
 
   @override
@@ -680,7 +806,7 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
     notifier: _stepRevision,
     child: Navigator(
       key: navigatorKey,
-      observers: [_gestures, _observer],
+      observers: [_gestures, _observer, ?previewObserver],
       onGenerateRoute: onGenerateRoute,
       onGenerateInitialRoutes: (_, _) {
         final initial = [
@@ -700,6 +826,7 @@ class SpaHistoryDelegate extends RouterDelegate<SpaHistory>
   @override
   void dispose() {
     _disposed = true;
+    _afterStepPop = null;
     _stepValues.clear();
     _locallyPushedSteps.clear();
     _knownLocallyPushedStepSlots.clear();

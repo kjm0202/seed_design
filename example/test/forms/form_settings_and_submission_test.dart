@@ -1,9 +1,10 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 import 'package:seed_design_example/stackflow_spa/stackflow_spa.dart';
+
+import '../support/example_test_fonts.dart';
 
 Future<void> _open(WidgetTester tester, String route) async {
   addTearDown(tester.view.reset);
@@ -22,11 +23,7 @@ final _disabled = find.byKey(const ValueKey('disabled'));
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(() async {
-    final font = FontLoader('WantedSans');
-    font.addFont(rootBundle.load('assets/fonts/WantedSansVariable.ttf'));
-    await font.load();
-  });
+  setUpAll(loadExampleTestFonts);
 
   testWidgets('Checkbox bottom settings row clears the Fold gesture area', (
     tester,
@@ -111,8 +108,32 @@ void main() {
     });
   }
 
+  testWidgets('Basement changes both pinned header and scrolling surface', (
+    tester,
+  ) async {
+    await _open(tester, '/form');
+    final header = find.text('Basement');
+    final top = tester.getTopLeft(header);
+    final colors = tester.element(header).seedColor.bg;
+    Finder surfaces(Color color) => find.byWidgetPredicate(
+      (w) =>
+          w is AnimatedContainer &&
+          w.duration == const Duration(milliseconds: 200) &&
+          w.decoration is BoxDecoration &&
+          (w.decoration as BoxDecoration).color == color,
+    );
+    expect(surfaces(colors.layerDefault), findsNWidgets(2));
+    await tester.tap(header);
+    await tester.pumpAndSettle();
+    expect(surfaces(colors.layerBasement), findsNWidgets(2));
+    await tester.ensureVisible(find.text('약관 동의'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(header), top);
+    expect(header.hitTestable(), findsOneWidget);
+  });
+
   testWidgets(
-    'Form reports each submission inline and leaves shipping usable',
+    'Form reports raw values in field order and leaves shipping usable',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(852, 883);
@@ -126,32 +147,32 @@ void main() {
       await tester.ensureVisible(shipping);
       await tester.pumpAndSettle();
       await tester.tap(shipping);
+      final banana = find.widgetWithText(SeedCheckbox, '바나나');
+      await tester.ensureVisible(banana);
+      await tester.pumpAndSettle();
+      await tester.tap(banana);
       final fruit = find.widgetWithText(SeedCheckbox, '사과');
       await tester.ensureVisible(fruit);
       await tester.pumpAndSettle();
       await tester.tap(fruit);
+      final fruitPosition = tester.getTopLeft(fruit);
       final submitRect = tester.getRect(_submit);
       await tester.tap(_submit);
       await tester.pumpAndSettle();
 
-      expect(find.byType(SeedSnackbar), findsNothing);
-      final result = find.byType(SeedCallout);
-      expect(result.hitTestable(), findsOneWidget);
-      expect(
-        tester.widget<SeedCallout>(result).description,
-        contains('테스트 사용자'),
-      );
-      expect(
-        tester.widget<SeedCallout>(result).description,
-        contains('빠른 배송 (1-2일)'),
-      );
-      expect(
-        tester.widget<SeedCallout>(result).description,
-        contains('좋아하는 과일 · 사과'),
-      );
+      expect(find.byType(SeedCallout), findsNothing);
+      final result = find.byType(SeedSnackbar);
+      final message = tester.widget<SeedSnackbar>(result).message;
+      expect(message, contains('테스트 사용자'));
+      expect(message, contains('"shipping":["express"]'));
+      expect(message, contains('"fruit":["apple","banana"]'));
+      expect(tester.getTopLeft(fruit), fruitPosition);
       expect(tester.getRect(result).bottom, lessThanOrEqualTo(submitRect.top));
       expect(tester.getRect(_submit), submitRect);
 
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      expect(result, findsNothing);
       final standard = find.widgetWithText(SeedSelectBox, '일반 배송 (3-5일)');
       await tester.ensureVisible(standard);
       await tester.pumpAndSettle();
@@ -162,23 +183,44 @@ void main() {
       expect(_name.hitTestable(), findsOneWidget);
       await tester.enterText(_name, '수정한 이름');
       await tester.pumpAndSettle();
-      expect(
-        tester.widget<SeedCallout>(result).description,
-        contains('테스트 사용자'),
-      );
+      expect(result, findsNothing);
       await tester.tap(_submit);
       await tester.pumpAndSettle();
+      expect(tester.widget<SeedSnackbar>(result).message, contains('수정한 이름'));
       expect(
-        tester.widget<SeedCallout>(result).description,
-        contains('수정한 이름'),
-      );
-      expect(
-        tester.widget<SeedCallout>(result).description,
-        contains('일반 배송 (3-5일)'),
+        tester.widget<SeedSnackbar>(result).message,
+        contains('"shipping":["standard"]'),
       );
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('Extra services and agreements submit in field order', (
+    tester,
+  ) async {
+    await _open(tester, '/form');
+    final gift = find.widgetWithText(SeedSelectBox, '선물 포장');
+    final insurance = find.widgetWithText(SeedSelectBox, '보험 가입');
+    expect(tester.getRect(insurance).top - tester.getRect(gift).bottom, 12);
+    for (final item in [
+      insurance,
+      gift,
+      find.widgetWithText(SeedCheckbox, '마케팅 수신 동의 (선택)'),
+      find.widgetWithText(SeedCheckbox, '이용약관 동의 (필수)'),
+    ]) {
+      await tester.ensureVisible(item);
+      await tester.pumpAndSettle();
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(_submit);
+    await tester.pumpAndSettle();
+    final payload = tester
+        .widget<SeedSnackbar>(find.byType(SeedSnackbar))
+        .message;
+    expect(payload, contains('"extra":["gift-wrap","insurance"]'));
+    expect(payload, contains('"agreement":["terms","marketing"]'));
+  });
 
   testWidgets(
     'Form keeps its draft and scrolls to submit in a shorter window',
@@ -211,7 +253,7 @@ void main() {
       await tester.tap(_submit);
       await tester.pumpAndSettle();
       expect(
-        tester.widget<SeedCallout>(find.byType(SeedCallout)).description,
+        tester.widget<SeedSnackbar>(find.byType(SeedSnackbar)).message,
         contains('창 크기 변경'),
       );
       expect(tester.takeException(), isNull);
@@ -273,7 +315,7 @@ void main() {
         await tester.tap(_submit);
         await tester.pumpAndSettle();
         expect(
-          tester.widget<SeedCallout>(find.byType(SeedCallout)).description,
+          tester.widget<SeedSnackbar>(find.byType(SeedSnackbar)).message,
           contains('가로 화면'),
         );
         expect(tester.takeException(), isNull);

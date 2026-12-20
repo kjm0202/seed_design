@@ -1,4 +1,7 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:material_ui/material_ui.dart';
@@ -76,6 +79,87 @@ Future<void> _tapText(WidgetTester tester, String label) async {
 }
 
 void main() {
+  testWidgets(
+    'Home has one level two heading before, during and after pinning',
+    (tester) async {
+      addTearDown(tester.view.reset);
+      final scroll = await _homeAt(tester, width: 390);
+      final headings = find.semantics.byPredicate(
+        (node) =>
+            node.label == 'AppScreen' &&
+            node.getSemanticsData().headingLevel == 2,
+      );
+      for (final offset in [0.0, 30.0, 140.0, 0.0]) {
+        scroll.jumpTo(offset);
+        await tester.pumpAndSettle();
+        expect(headings, findsOne);
+        expect(
+          headings.evaluate().single.getSemanticsData().hasAction(
+            ui.SemanticsAction.tap,
+          ),
+          isFalse,
+        );
+        expect(
+          find.semantics.byPredicate(
+            (node) =>
+                node.label == 'AppScreen' &&
+                node.getSemanticsData().role != ui.SemanticsRole.tab,
+          ),
+          findsOne,
+        );
+      }
+    },
+  );
+
+  for (final label in ['Menu Sheet', 'Swipeable Menu Sheet']) {
+    testWidgets('Home exposes one $label dialog trigger and resets on close', (
+      tester,
+    ) async {
+      await _openHome(tester);
+      await Scrollable.ensureVisible(
+        tester.element(find.text(label)),
+        alignment: 0.5,
+      );
+      await tester.pumpAndSettle();
+      final row = find.widgetWithText(SeedListItem, label);
+      void expectTrigger() {
+        final trigger = find.semantics.byPredicate(
+          (node) =>
+              node.label.split('\n').first == label &&
+              node.flagsCollection.isButton,
+        );
+        expect(trigger, findsOne);
+        final data = trigger.evaluate().single.getSemanticsData();
+        expect(data.flagsCollection.isExpanded, ui.Tristate.isFalse);
+        expect(data.hint, '대화상자 열기');
+        expect(data.flagsCollection.isButton, isTrue);
+        expect(data.hasAction(ui.SemanticsAction.tap), isTrue);
+      }
+
+      expectTrigger();
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.byType(SeedMenuSheet), findsOneWidget);
+      // Semantics behind a modal are hidden. Inspect its underlying state.
+      final semantics = tester.widget<Semantics>(
+        find
+            .ancestor(
+              of: find.text(label, skipOffstage: false),
+              matching: find.byWidgetPredicate(
+                (w) => w is Semantics && w.properties.expanded != null,
+                skipOffstage: false,
+              ),
+            )
+            .first,
+      );
+      expect(semantics.properties.expanded, isTrue);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(SeedMenuSheet), findsNothing);
+      expectTrigger();
+    });
+  }
+
   for (final width in [390.0, 800.0]) {
     testWidgets('Home Side Navigation replaces current Activity at $width', (
       tester,
@@ -317,6 +401,247 @@ void main() {
     }
   });
   group('chips and section links', () {
+    Finder chip(String title) => find.widgetWithText(SeedChip, title);
+
+    final tabs = find.semantics.byPredicate(
+      (node) => node.getSemanticsData().role == ui.SemanticsRole.tab,
+    );
+    void expectActive(WidgetTester tester, String title) {
+      final data = tester.getSemantics(chip(title)).getSemanticsData();
+      expect(data.role, ui.SemanticsRole.tab);
+      expect(data.flagsCollection.isChecked, ui.CheckedState.none);
+      expect(data.flagsCollection.isSelected, ui.Tristate.isTrue);
+      expect(data.flagsCollection.isFocused, ui.Tristate.isTrue);
+      expect(data.hasAction(ui.SemanticsAction.tap), isTrue);
+      expect(
+        tabs
+            .evaluate()
+            .where(
+              (node) => node.flagsCollection.isSelected == ui.Tristate.isTrue,
+            )
+            .single
+            .label,
+        title,
+      );
+      expect(tester.widget<SeedChip>(chip(title)).checked, isTrue);
+      expect(chip(title).hitTestable(), findsOneWidget);
+    }
+
+    testWidgets('a second tab tap interrupts the ongoing section jump', (
+      tester,
+    ) async {
+      addTearDown(tester.view.reset);
+      final scroll = await _homeAt(tester, width: 390);
+      await tester.tap(chip('Drawer'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 110));
+      expect(scroll.position.isScrollingNotifier.value, isTrue);
+      await tester.tap(chip('Dialog'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SeedChip>(chip('Dialog')).checked, isTrue);
+      expect(
+        find.text('Alert Dialog (activity)').hitTestable(),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets(
+      'arrows follow the selected section after a scroll leaves focus behind',
+      (tester) async {
+        addTearDown(tester.view.reset);
+        final scroll = await _homeAt(tester, width: 390);
+        await tester.tap(chip('AppScreen'), kind: ui.PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+        scroll.jumpTo(1230);
+        await tester.pumpAndSettle();
+        expect(tester.widget<SeedChip>(chip('Drawer')).checked, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+        expectActive(tester, 'Dialog');
+      },
+    );
+
+    testWidgets(
+      'the list menu matches its row and dismisses after every action',
+      (tester) async {
+        addTearDown(tester.view.reset);
+        await _homeAt(tester, width: 390);
+        await tester.ensureVisible(chip('Menu & Popover'));
+        await tester.pumpAndSettle();
+        await tester.tap(chip('Menu & Popover'));
+        await tester.pumpAndSettle();
+        final row = find.widgetWithText(
+          SeedListItem,
+          'List Button Item으로 여는 Menu',
+        );
+        for (final label in ['추가', '수정', '삭제']) {
+          await tester.tap(row);
+          await tester.pumpAndSettle();
+          final menu = find.byType(SeedMenu);
+          expect(tester.getSize(menu).width, tester.getSize(row).width);
+          expect(tester.widget<SeedMenu>(menu).groups.length, 2);
+          await tester.tap(find.text(label).hitTestable().first);
+          await tester.pumpAndSettle();
+          expect(menu.hitTestable(), findsNothing);
+        }
+      },
+    );
+
+    for (final width in [390.0, 1080.0, 1280.0, 1440.0]) {
+      testWidgets(
+        'Tab visits the Home grid by section and returns in reverse order at $width',
+        (tester) async {
+          addTearDown(tester.view.reset);
+          final scroll = await _homeAt(tester, width: width);
+          scroll.jumpTo(0);
+          await tester.pumpAndSettle();
+          await tester.tap(chip('AppScreen'), kind: ui.PointerDeviceKind.mouse);
+          await tester.pumpAndSettle();
+          final rows = tester.elementList(find.byType(SeedListItem)).toList();
+          expect(
+            rows.length,
+            spaSections.expand((section) => section.entries).length,
+          );
+          Future<void> checkRow(int index) async {
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pumpAndSettle();
+            final row = rows[index].widget;
+            final focused = FocusManager.instance.primaryFocus!.context!;
+            expect(
+              focused.findAncestorWidgetOfExactType<SeedListItem>(),
+              same(row),
+              reason: 'Home row $index',
+            );
+            expect(
+              find.byWidget(row).hitTestable(),
+              findsOneWidget,
+              reason: 'Home row $index is obscured',
+            );
+          }
+
+          for (var index = 0; index < rows.length; index++) {
+            await checkRow(index);
+          }
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pumpAndSettle();
+          expect(
+            FocusManager.instance.primaryFocus!.context!
+                .findAncestorWidgetOfExactType<SeedListItem>(),
+            isNull,
+          );
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          for (var index = rows.length - 1; index >= 0; index--) {
+            await checkRow(index);
+          }
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        },
+      );
+    }
+    for (final width in [390.0, 920.0]) {
+      testWidgets(
+        'Home tab keys move focus and scroll, then Tab enters the demos at width $width',
+        (tester) async {
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          final scroll = await _homeAt(tester, width: width);
+          await tester.tap(chip('AppScreen'), kind: ui.PointerDeviceKind.mouse);
+          await tester.pumpAndSettle();
+          expectActive(tester, 'AppScreen');
+          expect(
+            find.semantics.byPredicate(
+              (node) => node.getSemanticsData().role == ui.SemanticsRole.tabBar,
+            ),
+            findsOne,
+          );
+
+          Future<void> move(LogicalKeyboardKey key, String title) async {
+            await tester.sendKeyEvent(key);
+            await tester.pumpAndSettle();
+            expectActive(tester, title);
+            if (title == 'Foundation') {
+              expect(
+                tester.getRect(chip(title)).right,
+                closeTo(width - 16, 0.5),
+              );
+            } else if (title == 'AppScreen') {
+              expect(tester.getRect(chip(title)).left, closeTo(16, 0.5));
+            }
+          }
+
+          await move(LogicalKeyboardKey.arrowRight, 'Drawer');
+          final drawerOffset = scroll.offset;
+          expect(drawerOffset, width < 768 ? greaterThan(0) : equals(0));
+          await move(LogicalKeyboardKey.arrowRight, 'Dialog');
+          expect(scroll.offset, greaterThan(drawerOffset));
+          await move(LogicalKeyboardKey.arrowLeft, 'Drawer');
+          expect(scroll.offset, closeTo(drawerOffset, 1));
+          await move(LogicalKeyboardKey.end, 'Foundation');
+          expect(find.text('Box margin prop').hitTestable(), findsOneWidget);
+          // Fully visible chips can still sit inside the 16dp scroll fog.
+          final strip = Scrollable.of(tester.element(chip('Foundation')))
+              .position;
+          strip.jumpTo(strip.maxScrollExtent - 8);
+          await tester.pumpAndSettle();
+          await move(LogicalKeyboardKey.end, 'Foundation');
+          await move(LogicalKeyboardKey.home, 'AppScreen');
+          strip.jumpTo(strip.minScrollExtent + 8);
+          await tester.pumpAndSettle();
+          await move(LogicalKeyboardKey.home, 'AppScreen');
+          await move(LogicalKeyboardKey.arrowLeft, 'Foundation');
+          await move(LogicalKeyboardKey.arrowRight, 'AppScreen');
+          expect(scroll.offset, 0);
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pumpAndSettle();
+          expect(
+            Focus.of(tester.element(find.text('App Bar 슬롯과 긴 제목'))).hasFocus,
+            isTrue,
+          );
+        },
+      );
+    }
+
+    testWidgets(
+      'Home tab focus alone waits for activation and quick jumps keep the latest target',
+      (tester) async {
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final scroll = await _homeAt(tester, width: 1000);
+        void perform(String title, ui.SemanticsAction action) =>
+            tester.semantics.performAction(
+              find.semantics.byPredicate(
+                (node) =>
+                    node.label == title &&
+                    node.getSemanticsData().role == ui.SemanticsRole.tab,
+              ),
+              action,
+            );
+        perform('Drawer', ui.SemanticsAction.focus);
+        await tester.pumpAndSettle();
+        expect(tester.widget<SeedChip>(chip('Drawer')).checked, isFalse);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expectActive(tester, 'Drawer');
+        perform('Dialog', ui.SemanticsAction.focus);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.pumpAndSettle();
+        expectActive(tester, 'Dialog');
+        await tester.sendKeyEvent(LogicalKeyboardKey.end);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 40));
+        await tester.sendKeyEvent(LogicalKeyboardKey.home);
+        await tester.pumpAndSettle();
+        expectActive(tester, 'AppScreen');
+        expect(scroll.offset, 0);
+        perform('Drawer', ui.SemanticsAction.tap);
+        await tester.pumpAndSettle();
+        expectActive(tester, 'Drawer');
+        await tester.drag(find.byType(CustomScrollView), const Offset(0, -60));
+        await tester.pumpAndSettle();
+        expect(tester.widget<SeedChip>(chip('AppScreen')).checked, isTrue);
+      },
+    );
+
     for (final width in [440.0, 1000.0]) {
       testWidgets('Home chips jump to sections at width $width', (
         tester,
@@ -499,6 +824,13 @@ void main() {
           );
           await tester.pumpAndSettle();
         }
+        // Keep both the first and fourth snackbar rows below the pinned tabs.
+        await Scrollable.ensureVisible(
+          tester.element(find.text('queued')),
+          alignment: .65,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('기본').last.hitTestable(), findsOneWidget);
         await tester.tap(find.text('queued'));
         await tester.pump(const Duration(milliseconds: 200));
         expect(find.text('Queued Snackbar'), findsOneWidget);

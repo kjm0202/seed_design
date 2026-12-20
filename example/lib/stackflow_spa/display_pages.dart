@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
+import 'showcase_grid.dart';
 import 'spa_types.dart';
 
 /// Demonstrations corresponding to the display-related Stackflow activities.
@@ -48,6 +49,14 @@ Widget _scroll(
   Widget child, {
   EdgeInsetsGeometry padding = const EdgeInsets.fromLTRB(16, 16, 16, 32),
 }) => ListView(padding: padding, children: [child]);
+
+EdgeInsets _safeListPadding(BuildContext context, {double bottom = 16}) =>
+    EdgeInsets.fromLTRB(
+      16,
+      16,
+      16,
+      bottom + MediaQuery.paddingOf(context).bottom,
+    );
 
 Widget _readingLine(BuildContext context, String text) => Text(
   text,
@@ -125,7 +134,7 @@ Widget _scaleStage(
   child: _ScaleSurface(
     key: key,
     radius: 12,
-    failure: failure,
+    dashedBorder: failure ? context.seedColor.stroke.criticalWeak : null,
     color: context.seedColor.bg.layerDefault,
     child: Padding(
       // ScaleFeedbackPlayground.css.ts: stage uses x4 on every side while
@@ -145,13 +154,13 @@ class _ScaleSurface extends StatelessWidget {
     required this.child,
     required this.color,
     this.radius = 8,
-    this.failure = false,
+    this.dashedBorder,
   });
 
   final Widget child;
   final Color color;
   final double radius;
-  final bool failure;
+  final Color? dashedBorder;
 
   @override
   Widget build(BuildContext context) => AnimatedContainer(
@@ -159,16 +168,15 @@ class _ScaleSurface extends StatelessWidget {
     decoration: BoxDecoration(
       color: color,
       borderRadius: BorderRadius.circular(radius),
-      border: failure
-          ? null
-          : Border.all(color: context.seedColor.stroke.neutralMuted),
+      border: Border.all(
+        color: dashedBorder == null
+            ? context.seedColor.stroke.neutralMuted
+            : Colors.transparent,
+      ),
     ),
-    child: failure
+    child: dashedBorder != null
         ? CustomPaint(
-            foregroundPainter: _DashedBorderPainter(
-              context.seedColor.stroke.criticalSolid,
-              radius,
-            ),
+            foregroundPainter: _DashedBorderPainter(dashedBorder!, radius),
             child: child,
           )
         : child,
@@ -203,90 +211,85 @@ class _DashedBorderPainter extends CustomPainter {
       old.color != color || old.radius != radius;
 }
 
-Widget _scaleLabel(BuildContext context, String label) => _ScaleSurface(
-  color: context.seedColor.bg.layerDefault,
-  child: Container(
-    padding: const EdgeInsets.symmetric(horizontal: 16),
-    constraints: const BoxConstraints(minHeight: 48),
-    alignment: Alignment.center,
-    child: Text(label, style: context.seedTypography.t6Bold),
-  ),
-);
+Widget _scaleLabel(
+  BuildContext context,
+  String label, {
+  bool failure = false,
+  double? width,
+  double? height,
+}) {
+  final pressed = SeedInteractionState.maybeOf(context)!.pressed;
+  return Container(
+    width: width,
+    height: height,
+    constraints: BoxConstraints(minHeight: height ?? 48),
+    child: _ScaleSurface(
+      dashedBorder: failure ? context.seedColor.stroke.criticalSolid : null,
+      color: pressed
+          ? context.seedColor.bg.layerDefaultPressed
+          : context.seedColor.bg.layerDefault,
+      child: Padding(
+        padding: width == null
+            ? const EdgeInsets.symmetric(horizontal: 16)
+            : EdgeInsets.zero,
+        child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Text(
+            label,
+            style: context.seedTypography.t6Bold.copyWith(
+              color: context.seedColor.fg.neutral,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
 
-/// Tests the hand-written scaling equation separately from SeedPressable.
-/// 2 / max(height, width / 4, 24) matches the recipe's distance rule.
-class _ManualScalePressable extends StatefulWidget {
+/// Hand-written CSS equation using the measured border box.
+class _ManualScalePressable extends StatelessWidget {
   const _ManualScalePressable({required this.label});
   final String label;
 
   @override
-  State<_ManualScalePressable> createState() => _ManualScalePressableState();
+  Widget build(BuildContext context) => SeedPressable(
+    enableScale: false,
+    onTap: () {},
+    builder: (context, _) {
+      final interaction = SeedInteractionState.maybeOf(context)!;
+      final size = interaction.surfaceSize ?? Size.zero;
+      final reduced = MediaQuery.disableAnimationsOf(context);
+      final basis = math.max(size.height, math.max(size.width / 4, 24.0));
+      return AnimatedScale(
+        scale: interaction.pressed && !size.isEmpty && !reduced
+            ? 1 - 2 / basis
+            : 1,
+        duration: reduced ? Duration.zero : SeedDuration.pressedScale,
+        curve: SeedCurves.pressedScale,
+        child: _scaleLabel(context, label),
+      );
+    },
+  );
 }
 
-class _ManualScalePressableState extends State<_ManualScalePressable> {
-  bool _pressed = false;
-  void _update(bool next) {
-    if (mounted && _pressed != next) setState(() => _pressed = next);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final width = (widget.label.runes.length * 10 + 28).toDouble();
-    final ratio = 1 - 2 / math.max(38, math.max(width / 4, 24));
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => _update(true),
-      onTapUp: (_) => _update(false),
-      onTapCancel: () => _update(false),
-      child: AnimatedScale(
-        scale: _pressed ? ratio : 1,
-        duration: const Duration(milliseconds: 100),
-        child: _scaleLabel(context, widget.label),
-      ),
-    );
-  }
-}
-
-class _MeasureOnlyPressable extends StatefulWidget {
+class _MeasureOnlyPressable extends StatelessWidget {
   const _MeasureOnlyPressable();
 
   @override
-  State<_MeasureOnlyPressable> createState() => _MeasureOnlyPressableState();
-}
-
-class _MeasureOnlyPressableState extends State<_MeasureOnlyPressable> {
-  final _node = GlobalKey();
-  Size? _lastSize;
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) => Listener(
-    onPointerDown: (_) {
-      final render = _node.currentContext?.findRenderObject();
-      if (render is RenderBox) _lastSize = render.size;
-      setState(() => _pressed = true);
+  Widget build(BuildContext context) => SeedPressable(
+    enableScale: false,
+    onTap: () {},
+    builder: (context, _) {
+      final size = SeedInteractionState.maybeOf(context)!.surfaceSize;
+      return Semantics(
+        excludeSemantics: true,
+        label: size == null || size.isEmpty
+            ? 'ref만, 크기 미측정'
+            : 'ref만, 폭 ${size.width.round()}px 측정됨',
+        child: _scaleLabel(context, 'ref만', failure: true),
+      );
     },
-    onPointerUp: (_) => setState(() => _pressed = false),
-    onPointerCancel: (_) => setState(() => _pressed = false),
-    child: _ScaleSurface(
-      key: _node,
-      failure: true,
-      color: _pressed
-          ? context.seedColor.bg.layerDefaultPressed
-          : context.seedColor.bg.layerDefault,
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 48),
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        alignment: Alignment.center,
-        child: Text(
-          'ref만',
-          style: context.seedTypography.t6Bold,
-          semanticsLabel: _lastSize == null
-              ? 'ref만, 크기 미측정'
-              : 'ref만, 폭 ${_lastSize!.width.round()}px 측정됨',
-        ),
-      ),
-    ),
   );
 }
 
@@ -309,11 +312,23 @@ const _avatarSizes = [
   SeedAvatarSize.size108,
 ];
 
-// ComponentAnalyzer uses one preference provider across React activities.
-// Scope this Flutter preference to the owning Navigator, not to a global
-// process singleton, so a newly created SPA starts with grid disabled.
-final _sharedDisplayGrid = Expando<bool>('stackflow-show-grid');
 const _gridLabel = '그리드 표시';
+
+/// Compensate for the extra whitespace around Material glyphs without
+/// changing the recipe's icon box or the control's hit target.
+class _PreviewIcon extends StatelessWidget {
+  const _PreviewIcon(this.icon, {this.scale = 1.25});
+
+  final IconData icon;
+  final double scale;
+
+  @override
+  Widget build(BuildContext context) => Transform.scale(
+    scale: scale,
+    transformHitTests: false,
+    child: Icon(icon),
+  );
+}
 
 typedef _VariantSpec = ({
   String variant,
@@ -336,8 +351,6 @@ class _VariantPageState extends State<_VariantPage> {
   String layout = 'withText';
   String avatarSize = '64';
   final Map<_VariantSpec, bool> _pressed = {};
-  bool showGrid = false;
-  bool _loadedGrid = false;
   bool enabled = true;
   bool loading = false;
 
@@ -438,20 +451,6 @@ class _VariantPageState extends State<_VariantPage> {
     if (widget.activity.startsWith('ActivityChip')) variant = 'solid';
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!_loadedGrid) {
-      showGrid = _sharedDisplayGrid[Navigator.of(context)] ?? false;
-      _loadedGrid = true;
-    }
-  }
-
-  void _setShowGrid(bool next) {
-    _sharedDisplayGrid[Navigator.of(context)] = next;
-    setState(() => showGrid = next);
-  }
-
   Widget _choose(
     String title,
     String value,
@@ -489,7 +488,7 @@ class _VariantPageState extends State<_VariantPage> {
         final buttonVariant = SeedButtonVariant.values.byName(spec.variant);
         if (spec.layout == 'iconOnly') {
           return SeedButton.iconOnly(
-            icon: const Icon(Icons.add),
+            icon: const _PreviewIcon(Icons.add),
             onPressed: () {},
             size: buttonSize,
             variant: buttonVariant,
@@ -500,8 +499,11 @@ class _VariantPageState extends State<_VariantPage> {
         }
         return SeedButton(
           label: '야옹',
-          prefixIcon: const Icon(Icons.add),
-          suffixIcon: const Icon(Icons.keyboard_arrow_down),
+          prefixIcon: const _PreviewIcon(Icons.add),
+          suffixIcon: const _PreviewIcon(
+            Icons.keyboard_arrow_down,
+            scale: 1.55,
+          ),
           onPressed: () {},
           size: buttonSize,
           variant: buttonVariant,
@@ -523,9 +525,7 @@ class _VariantPageState extends State<_VariantPage> {
         return SeedReactionButton(
           pressed: isPressed,
           onPressedChange: changePressed,
-          prefixIcon: _SolidSmileIcon(
-            dimension: spec.size == 'small' ? 16 : 20,
-          ),
+          prefixIcon: const _SolidSmileIcon(),
           label: '야옹쓰',
           count: 10,
           size: SeedReactionButtonSize.values.byName(spec.size),
@@ -539,7 +539,7 @@ class _VariantPageState extends State<_VariantPage> {
         final isToggle = widget.activity == 'ActivityChipToggle';
         if (spec.layout == 'iconOnly') {
           return SeedChip.iconOnly(
-            icon: const Icon(Icons.add),
+            icon: const _PreviewIcon(Icons.add),
             semanticsLabel: '추가',
             size: chipSize,
             variant: chipVariant,
@@ -596,6 +596,7 @@ class _VariantPageState extends State<_VariantPage> {
   }
 
   Widget _previewTile(_VariantSpec spec) => Semantics(
+    key: ValueKey(spec),
     container: true,
     label: _specLabel(spec),
     child: Align(alignment: Alignment.topLeft, child: _preview(spec)),
@@ -603,36 +604,17 @@ class _VariantPageState extends State<_VariantPage> {
 
   @override
   Widget build(BuildContext context) {
+    final showGrid = ShowcaseGrid.of(context);
     final combinations = _combinations();
     final columns = _reactColumns;
     return _DisplayAnalyzer(
-      showGrid: showGrid,
+      showGrid: showGrid.value,
+      fillColumns: combinations.length > 1,
       preview: combinations.length == 1
           ? _previewTile(combinations.single)
-          : IntrinsicWidth(
-              child: Table(
-                defaultColumnWidth: const IntrinsicColumnWidth(flex: 1),
-                defaultVerticalAlignment: TableCellVerticalAlignment.top,
-                children: [
-                  for (var row = 0; row < combinations.length; row += columns)
-                    TableRow(
-                      children: [
-                        for (var col = 0; col < columns; col++)
-                          Padding(
-                            padding: EdgeInsetsDirectional.only(
-                              end: col == columns - 1 ? 0 : SeedDimension.x4,
-                              bottom: row + columns < combinations.length
-                                  ? SeedDimension.x4
-                                  : 0,
-                            ),
-                            child: row + col < combinations.length
-                                ? _previewTile(combinations[row + col])
-                                : const SizedBox.shrink(),
-                          ),
-                      ],
-                    ),
-                ],
-              ),
+          : ShowcaseRows(
+              columns: columns,
+              children: [for (final spec in combinations) _previewTile(spec)],
             ),
       controls: [
         _analyzerControlRow(
@@ -640,8 +622,8 @@ class _VariantPageState extends State<_VariantPage> {
           _gridLabel,
           SeedSwitch(
             size: SeedSwitchSize.size24,
-            checked: showGrid,
-            onCheckedChange: _setShowGrid,
+            checked: showGrid.value,
+            onCheckedChange: (value) => showGrid.value = value,
             semanticsLabel: _gridLabel,
           ),
         ),
@@ -721,11 +703,13 @@ class _DisplayAnalyzer extends StatelessWidget {
   const _DisplayAnalyzer({
     required this.showGrid,
     required this.preview,
+    this.fillColumns = false,
     required this.controls,
   });
 
   final bool showGrid;
   final Widget preview;
+  final bool fillColumns;
   final List<Widget> controls;
 
   @override
@@ -748,7 +732,7 @@ class _DisplayAnalyzer extends StatelessWidget {
                 children: [
                   if (showGrid)
                     const IgnorePointer(
-                      child: CustomPaint(painter: _ShowcaseGridPainter()),
+                      child: CustomPaint(painter: ShowcaseGridPainter()),
                     ),
                   LayoutBuilder(
                     builder: (context, viewport) {
@@ -769,7 +753,25 @@ class _DisplayAnalyzer extends StatelessWidget {
                                   : AlignmentDirectional.topStart,
                               child: Padding(
                                 padding: const EdgeInsets.all(SeedDimension.x4),
-                                child: preview,
+                                child: fillColumns
+                                    ? ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                          minHeight: wide
+                                              ? 0
+                                              : math.max(
+                                                  0,
+                                                  viewport.maxHeight -
+                                                      2 * SeedDimension.x4,
+                                                ),
+                                          minWidth: math.max(
+                                            0,
+                                            viewport.maxWidth -
+                                                2 * SeedDimension.x4,
+                                          ),
+                                        ),
+                                        child: preview,
+                                      )
+                                    : preview,
                               ),
                             ),
                           ),
@@ -817,48 +819,14 @@ class _DisplayAnalyzer extends StatelessWidget {
   );
 }
 
-class _ShowcaseGridPainter extends CustomPainter {
-  const _ShowcaseGridPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    // ComponentShowcase.css.ts: a 16px phase offset, 64px strong grid,
-    // 16px fine grid; both use fixed gray (130,130,130).
-    for (var x = 16.0; x <= size.width; x += 16) {
-      final major = (x - 16).round() % 64 == 0;
-      canvas.drawLine(
-        Offset(x, 0),
-        Offset(x, size.height),
-        Paint()
-          ..color = Color.fromRGBO(130, 130, 130, major ? 0.5 : 0.25)
-          ..strokeWidth = 1,
-      );
-    }
-    for (var y = 16.0; y <= size.height; y += 16) {
-      final major = (y - 16).round() % 64 == 0;
-      canvas.drawLine(
-        Offset(0, y),
-        Offset(size.width, y),
-        Paint()
-          ..color = Color.fromRGBO(130, 130, 130, major ? 0.5 : 0.25)
-          ..strokeWidth = 1,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_ShowcaseGridPainter oldDelegate) => false;
-}
-
 /// React uses IconFaceSmileCircleFill, whose face is a solid disc with
 /// reversed eyes and smile. Material's outlined face is visually different.
 class _SolidSmileIcon extends StatelessWidget {
-  const _SolidSmileIcon({required this.dimension});
-  final double dimension;
+  const _SolidSmileIcon();
 
   @override
   Widget build(BuildContext context) => SizedBox.square(
-    dimension: dimension,
+    dimension: IconTheme.of(context).size,
     child: CustomPaint(
       painter: _SolidSmilePainter(IconTheme.of(context).color ?? Colors.black),
     ),
@@ -900,16 +868,13 @@ class _BadgePage extends StatelessWidget {
   const _BadgePage();
 
   Widget _badgeSection(BuildContext context, String title, Widget child) =>
-      Padding(
-        padding: const EdgeInsets.only(bottom: 32),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title, style: context.seedTypography.t4Bold),
-            const SizedBox(height: 16),
-            child,
-          ],
-        ),
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: context.seedTypography.t4Bold),
+          const SizedBox(height: 16),
+          child,
+        ],
       );
 
   Widget _badgeSubheading(BuildContext context, String title) => Padding(
@@ -928,19 +893,13 @@ class _BadgePage extends StatelessWidget {
       child: SeedBottomSheet(
         title: title,
         description: '집주인이 직접 등록한 매물에 표시돼요.',
-        content: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Text(detail),
-        ),
+        content: Text(detail),
         footer: Builder(
-          builder: (sheetContext) => Padding(
-            padding: const EdgeInsets.all(16),
-            child: SizedBox(
-              width: double.infinity,
-              child: SeedButton(
-                label: '확인',
-                onPressed: () => Navigator.of(sheetContext).pop(),
-              ),
+          builder: (sheetContext) => SizedBox(
+            width: double.infinity,
+            child: SeedButton(
+              label: '확인',
+              onPressed: () => Navigator.of(sheetContext).pop(),
             ),
           ),
         ),
@@ -952,19 +911,20 @@ class _BadgePage extends StatelessWidget {
       SeedBadgeAction(
         semanticsLabel: '집주인 인증 안내',
         onPressed: () => _showHelp(context, '집주인 인증 매물', description),
-        child: const Icon(Icons.help_outline),
+        child: const Icon(Icons.info_outline),
       );
 
   // Official ActivityBadge uses HelpBubbleTooltipTrigger: a hover/focus
   // tooltip without a close button.
-  Widget _badgeTooltip(String title) => SeedHelpBubbleTooltip(
-    title: title,
-    child: SeedBadgeAction(
-      semanticsLabel: '도움말',
-      onPressed: () {},
-      child: const Icon(Icons.help_outline),
-    ),
-  );
+  Widget _badgeTooltip(String title, {String label = '도움말'}) =>
+      SeedHelpBubbleTooltip(
+        title: title,
+        child: SeedBadgeAction(
+          semanticsLabel: label,
+          onPressed: () {},
+          child: const Icon(Icons.info_outline),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -973,7 +933,8 @@ class _BadgePage extends StatelessWidget {
       Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          for (final size in SeedBadgeSize.values)
+          for (final (index, size) in SeedBadgeSize.values.indexed) ...[
+            if (index > 0) const SizedBox(height: 32),
             _badgeSection(
               context,
               size.name,
@@ -988,7 +949,10 @@ class _BadgePage extends StatelessWidget {
                   ),
                   const SizedBox(height: 16),
                   for (final prefix in [false, true]) ...[
-                    if (prefix) _badgeSubheading(context, 'Prefix'),
+                    if (prefix) ...[
+                      const SizedBox(height: 16),
+                      _badgeSubheading(context, 'Prefix'),
+                    ],
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
@@ -1000,28 +964,26 @@ class _BadgePage extends StatelessWidget {
                         ])
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: 8,
                             children: [
                               for (final tone in SeedBadgeTone.values)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 8),
-                                  child: SeedBadge(
-                                    label: prefix
-                                        ? '관심 등록'
-                                        : '${size == SeedBadgeSize.medium ? 't1' : 't2'} $lorem',
-                                    size: size,
-                                    variant: variant,
-                                    tone: tone,
-                                    prefix: prefix
-                                        ? const Icon(Icons.favorite)
-                                        : null,
-                                  ),
+                                SeedBadge(
+                                  label: prefix
+                                      ? '관심 등록'
+                                      : '${size == SeedBadgeSize.medium ? 't1' : 't2'} $lorem',
+                                  size: size,
+                                  variant: variant,
+                                  tone: tone,
+                                  prefix: prefix
+                                      ? const Icon(Icons.favorite)
+                                      : null,
                                 ),
                             ],
                           ),
                       ],
                     ),
                   ],
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 16),
                   _badgeSubheading(context, 'Action'),
                   Wrap(
                     spacing: 8,
@@ -1048,11 +1010,14 @@ class _BadgePage extends StatelessWidget {
                         variant: SeedBadgeVariant.solid,
                         tone: SeedBadgeTone.brand,
                         prefix: const Icon(Icons.favorite),
-                        action: _badgeTooltip('관심 등록한 이웃이 많은 상품이에요'),
+                        action: _badgeTooltip(
+                          '관심 등록한 이웃이 많은 상품이에요',
+                          label: '관심 등록 안내',
+                        ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 16),
                   _badgeSubheading(context, 'Truncate'),
                   Wrap(
                     spacing: 8,
@@ -1071,8 +1036,10 @@ class _BadgePage extends StatelessWidget {
                 ],
               ),
             ),
+          ],
         ],
       ),
+      padding: _safeListPadding(context),
     );
   }
 }
@@ -1081,9 +1048,12 @@ class _TagGroupPage extends StatelessWidget {
   const _TagGroupPage();
 
   static const _items = [
-    SeedTagItem(label: '광고', suffix: Icon(Icons.campaign)),
+    SeedTagItem(label: '광고', suffix: _PreviewIcon(Icons.campaign, scale: 1.15)),
     SeedTagItem(label: '끌올 3시간 전'),
-    SeedTagItem(label: '서초4동', icon: Icon(Icons.location_pin)),
+    SeedTagItem(
+      label: '서초4동',
+      icon: _PreviewIcon(Icons.location_pin, scale: 1.15),
+    ),
   ];
 
   @override
@@ -1142,7 +1112,7 @@ class _TagGroupPage extends StatelessWidget {
         ],
       ],
     ),
-    padding: const EdgeInsets.all(SeedDimension.x4),
+    padding: _safeListPadding(context),
   );
 }
 
@@ -1155,60 +1125,48 @@ class _MannerTempPage extends StatefulWidget {
 
 class _MannerTempPageState extends State<_MannerTempPage> {
   int? level = 1;
-  bool showGrid = false;
-  bool _loadedGrid = false;
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!_loadedGrid) {
-      showGrid = _sharedDisplayGrid[Navigator.of(context)] ?? false;
-      _loadedGrid = true;
-    }
-  }
-
-  void _setShowGrid(bool next) {
-    _sharedDisplayGrid[Navigator.of(context)] = next;
-    setState(() => showGrid = next);
-  }
-
-  @override
-  Widget build(BuildContext context) => _DisplayAnalyzer(
-    showGrid: showGrid,
-    preview: Row(
-      mainAxisSize: MainAxisSize.min,
-      spacing: SeedDimension.x4,
-      children: [
-        for (final current
-            in level == null ? List.generate(10, (i) => i + 1) : [level!])
-          SeedMannerTempBadge(temperature: 36.5, level: current),
+  Widget build(BuildContext context) {
+    final showGrid = ShowcaseGrid.of(context);
+    return _DisplayAnalyzer(
+      showGrid: showGrid.value,
+      preview: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: SeedDimension.x4,
+        children: [
+          for (final current
+              in level == null ? List.generate(10, (i) => i + 1) : [level!])
+            SeedMannerTempBadge(temperature: 36.5, level: current),
+        ],
+      ),
+      controls: [
+        _analyzerControlRow(
+          context,
+          _gridLabel,
+          SeedSwitch(
+            semanticsLabel: _gridLabel,
+            size: SeedSwitchSize.size24,
+            checked: showGrid.value,
+            onCheckedChange: (value) => showGrid.value = value,
+          ),
+        ),
+        _analyzerControlRow(
+          context,
+          'level',
+          _analyzerSelect(
+            value: level ?? 0,
+            options: {
+              for (var value = 1; value <= 10; value++) value: 'l$value',
+              0: 'All',
+            },
+            onChanged: (value) =>
+                setState(() => level = value == 0 ? null : value),
+          ),
+        ),
       ],
-    ),
-    controls: [
-      _analyzerControlRow(
-        context,
-        '그리드 표시',
-        SeedSwitch(
-          size: SeedSwitchSize.size24,
-          checked: showGrid,
-          onCheckedChange: _setShowGrid,
-        ),
-      ),
-      _analyzerControlRow(
-        context,
-        'level',
-        _analyzerSelect(
-          value: level ?? 0,
-          options: {
-            for (var value = 1; value <= 10; value++) value: 'l$value',
-            0: 'All',
-          },
-          onChanged: (value) =>
-              setState(() => level = value == 0 ? null : value),
-        ),
-      ),
-    ],
-  );
+    );
+  }
 }
 
 const _faq = [
@@ -1242,7 +1200,9 @@ class _AccordionPage extends StatelessWidget {
     required SeedAccordionVariant variant,
     required bool multiple,
   }) => Padding(
-    padding: const EdgeInsets.only(bottom: 20),
+    padding: EdgeInsets.only(
+      bottom: variant == SeedAccordionVariant.inline ? 20 : 0,
+    ),
     child: _stage(
       context,
       Column(
@@ -1255,7 +1215,11 @@ class _AccordionPage extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title, style: context.seedTypography.t5Bold),
+                    Semantics(
+                      header: true,
+                      headingLevel: 2,
+                      child: Text(title, style: context.seedTypography.t5Bold),
+                    ),
                     const SizedBox(height: 4),
                     Text(
                       description,
@@ -1297,7 +1261,7 @@ class _AccordionPage extends StatelessWidget {
                   title: faq.$2,
                   description: faq.$3,
                   content: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+                    padding: const EdgeInsets.all(16),
                     child: Text(
                       faq.$4,
                       style: context.seedTypography.t4Regular.copyWith(
@@ -1334,6 +1298,7 @@ class _AccordionPage extends StatelessWidget {
         ),
       ],
     ),
+    padding: const EdgeInsets.all(16),
   );
 }
 
@@ -1349,7 +1314,7 @@ class _ResultPageState extends State<_ResultPage> {
   SeedResultSectionSize size = SeedResultSectionSize.large;
 
   @override
-  Widget build(BuildContext context) => RefreshIndicator(
+  Widget build(BuildContext context) => SeedPullToRefresh(
     onRefresh: () async {
       await Future<void>.delayed(const Duration(seconds: 1));
     },
@@ -1393,6 +1358,7 @@ class _MulticolorDiamond extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Semantics(
+    container: true,
     label: '다이아몬드',
     image: true,
     child: const SizedBox.square(
@@ -1443,9 +1409,8 @@ class _ScaleFeedbackPage extends StatefulWidget {
 
 class _ScaleFeedbackPageState extends State<_ScaleFeedbackPage> {
   bool check = true;
-  bool checkInList = true;
-  bool nestedCheck = true;
-  String radio = 'first';
+  final nestedChecks = [true, true];
+  String listRadio = 'first';
   int rerenderCount = 0;
   final _focusNode = FocusNode();
 
@@ -1462,12 +1427,19 @@ class _ScaleFeedbackPageState extends State<_ScaleFeedbackPage> {
     children: [
       Row(
         children: [
-          Text(
-            title,
-            style: context.seedTypography.t1Regular.copyWith(
-              color: context.seedColor.fg.neutralMuted,
-              fontFamily: 'monospace',
-              letterSpacing: 0.88,
+          Flexible(
+            flex: 3,
+            child: Semantics(
+              header: true,
+              headingLevel: 2,
+              child: Text(
+                title,
+                style: context.seedTypography.t1Regular.copyWith(
+                  color: context.seedColor.fg.neutralMuted,
+                  fontFamily: 'monospace',
+                  letterSpacing: 0.88,
+                ),
+              ),
             ),
           ),
           const SizedBox(width: 8),
@@ -1499,10 +1471,14 @@ class _ScaleFeedbackPageState extends State<_ScaleFeedbackPage> {
   }) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(
-        title,
-        style: context.seedTypography.t5Bold.copyWith(
-          color: context.seedColor.fg.neutral,
+      Semantics(
+        header: true,
+        headingLevel: 3,
+        child: Text(
+          title,
+          style: context.seedTypography.t5Bold.copyWith(
+            color: context.seedColor.fg.neutral,
+          ),
         ),
       ),
       const SizedBox(height: SeedDimension.x1),
@@ -1538,7 +1514,6 @@ class _ScaleFeedbackPageState extends State<_ScaleFeedbackPage> {
     String text, {
     double? width,
     double? height,
-    bool enableScale = true,
     FocusNode? focusNode,
     VoidCallback? onTap,
     String? semanticsLabel,
@@ -1549,27 +1524,7 @@ class _ScaleFeedbackPageState extends State<_ScaleFeedbackPage> {
       // ScaleFeedbackPressables.tsx:19-59 has no click feedback for the
       // specimens; keep the press gesture active for visual scale alone.
       onTap: onTap ?? () {},
-      enableScale: enableScale,
-      builder: (ctx, pressed) => _ScaleSurface(
-        color: pressed
-            ? ctx.seedColor.bg.layerDefaultPressed
-            : ctx.seedColor.bg.layerDefault,
-        child: Container(
-          width: width,
-          height: height,
-          constraints: BoxConstraints(minHeight: height == null ? 48 : 0),
-          padding: width == null
-              ? const EdgeInsets.symmetric(horizontal: 16)
-              : EdgeInsets.zero,
-          alignment: Alignment.center,
-          child: Text(
-            text,
-            style: ctx.seedTypography.t6Bold.copyWith(
-              color: ctx.seedColor.fg.neutral,
-            ),
-          ),
-        ),
-      ),
+      builder: (ctx, _) => _scaleLabel(ctx, text, width: width, height: height),
     );
   }
 
@@ -1588,6 +1543,7 @@ class _ScaleFeedbackPageState extends State<_ScaleFeedbackPage> {
             'ActionButton — size',
             'size가 달라도 세로로 줄어드는 거리는 같습니다.',
             Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
               spacing: 8,
               runSpacing: 8,
               children: [
@@ -1603,7 +1559,7 @@ class _ScaleFeedbackPageState extends State<_ScaleFeedbackPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SeedButton.iconOnly(
-                  icon: const Icon(Icons.add),
+                  icon: const _PreviewIcon(Icons.add),
                   semanticsLabel: '아이콘 전용 정사각 버튼',
                   onPressed: () {},
                 ),
@@ -1630,14 +1586,14 @@ class _ScaleFeedbackPageState extends State<_ScaleFeedbackPage> {
                   checked: check,
                   onCheckedChange: (value) => setState(() => check = value),
                 ),
-                const SizedBox(height: 8),
-                Text('RadioGroup', style: context.seedTypography.t3Medium),
-                SeedRadio<String>(
-                  value: 'first',
-                  groupValue: radio,
-                  onChanged: (value) =>
-                      setState(() => radio = value ?? 'first'),
-                  label: 'RadioGroupItem',
+                const SizedBox(height: SeedDimension.x3),
+                const SeedRadioGroup<String>(
+                  label: 'RadioGroup',
+                  defaultValue: 'first',
+                  child: SeedRadio<String>(
+                    value: 'first',
+                    label: 'RadioGroupItem',
+                  ),
                 ),
               ],
             ),
@@ -1648,36 +1604,44 @@ class _ScaleFeedbackPageState extends State<_ScaleFeedbackPage> {
             null,
             concentric: true,
             separateStages: [
-              SeedList(
+              const SeedList(
+                itemBorderRadius: SeedRadius.r1_5,
                 children: [
-                  SeedListItem(
-                    titleText: 'prefix Checkmark',
-                    prefix: Icon(
-                      checkInList
-                          ? Icons.check_box
-                          : Icons.check_box_outline_blank,
-                    ),
-                    checked: checkInList,
-                    onTap: () => setState(() => checkInList = !checkInList),
+                  SeedCheckListItem(
+                    title: 'prefix Checkmark',
+                    size: SeedCheckboxSize.large,
+                    defaultChecked: true,
+                    markAtStart: true,
                   ),
                   SeedCheckListItem(
                     title: 'suffix Checkmark',
-                    value: !checkInList,
-                    onChanged: (value) => setState(() => checkInList = !value),
+                    size: SeedCheckboxSize.large,
                   ),
                 ],
               ),
-              SeedList(
-                children: [
-                  for (final value in ['first', 'second'])
-                    SeedRadioListItem<String>(
-                      title: value == 'first' ? 'Radiomark 1' : 'Radiomark 2',
-                      value: value,
-                      groupValue: radio,
-                      onChanged: (next) =>
-                          setState(() => radio = next ?? 'first'),
+              RadioGroup<String>(
+                groupValue: listRadio,
+                onChanged: (next) =>
+                    setState(() => listRadio = next ?? 'first'),
+                child: Semantics(
+                  label: 'ListItem 안의 RadioGroup',
+                  child: Semantics(
+                    container: true,
+                    child: const SeedList(
+                      itemBorderRadius: SeedRadius.r1_5,
+                      children: [
+                        SeedRadioListItem<String>(
+                          title: 'Radiomark 1',
+                          value: 'first',
+                        ),
+                        SeedRadioListItem<String>(
+                          title: 'Radiomark 2',
+                          value: 'second',
+                        ),
+                      ],
                     ),
-                ],
+                  ),
+                ),
               ),
             ],
           ),
@@ -1725,6 +1689,7 @@ class _ScaleFeedbackPageState extends State<_ScaleFeedbackPage> {
             '적용 방법 세 가지',
             '직접 계산, ScaleFeedback 콘텐츠 스케일, SeedPressable 래퍼의 세 구현을 비교합니다.',
             Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
               spacing: 8,
               runSpacing: 8,
               children: [
@@ -1732,8 +1697,7 @@ class _ScaleFeedbackPageState extends State<_ScaleFeedbackPage> {
                 SeedPressable(
                   enableScale: false,
                   onTap: () {},
-                  builder: (ctx, pressed) => SeedContentScale(
-                    pressed: pressed,
+                  builder: (ctx, _) => SeedContentScale(
                     child: _scaleLabel(ctx, 'scale-feedback 상수'),
                   ),
                 ),
@@ -1744,15 +1708,23 @@ class _ScaleFeedbackPageState extends State<_ScaleFeedbackPage> {
               size: SeedButtonSize.xsmall,
               variant: SeedButtonVariant.neutralWeak,
               label: '자식에 단 ref로 포커스 이동',
-              onPressed: () => _focusNode.requestFocus(),
+              onPressed: () {
+                // Finish the activating button's focus update first.
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _focusNode.requestFocus();
+                });
+              },
             ),
           ),
           _demo(
             '불안정한 ref',
             '누르는 대상 자체가 다시 빌드되어도 축소 피드백을 유지합니다.',
-            _pressable(
-              '리렌더 $rerenderCount회',
-              onTap: () => setState(() => rerenderCount++),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: _pressable(
+                '리렌더 $rerenderCount회',
+                onTap: () => setState(() => rerenderCount++),
+              ),
             ),
           ),
           _demo(
@@ -1780,23 +1752,14 @@ class _ScaleFeedbackPageState extends State<_ScaleFeedbackPage> {
             'ref와 클래스 중 하나만',
             '축소만 일어나지 않고 배경색은 바뀝니다.',
             Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
               spacing: 8,
+              runSpacing: 8,
               children: [
                 SeedPressable(
                   enableScale: false,
                   onTap: () {},
-                  builder: (ctx, pressed) => _ScaleSurface(
-                    failure: true,
-                    color: pressed
-                        ? ctx.seedColor.bg.layerDefaultPressed
-                        : ctx.seedColor.bg.layerDefault,
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      alignment: Alignment.center,
-                      child: Text('클래스만', style: ctx.seedTypography.t6Bold),
-                    ),
-                  ),
+                  builder: (ctx, _) => _scaleLabel(ctx, '클래스만', failure: true),
                 ),
                 const _MeasureOnlyPressable(),
               ],
@@ -1808,15 +1771,15 @@ class _ScaleFeedbackPageState extends State<_ScaleFeedbackPage> {
             '래퍼와 마크를 함께 축소하는 경우와 마크의 축소를 끈 경우입니다.',
             null,
             separateStages: [
-              for (final optOut in [false, true])
+              for (final (index, optOut) in [false, true].indexed)
                 _NestedScaleSurface(
                   child: Builder(
                     builder: (context) {
                       final checkbox = SeedCheckbox(
                         label: optOut ? '마크 축소 끔' : '이중 축소',
-                        checked: nestedCheck,
+                        checked: nestedChecks[index],
                         onCheckedChange: (value) =>
-                            setState(() => nestedCheck = value),
+                            setState(() => nestedChecks[index] = value),
                       );
                       // The React opt-out suppresses the inner mark's scale.
                       // Scope reduced motion to this checkbox so the wrapper
@@ -1836,6 +1799,7 @@ class _ScaleFeedbackPageState extends State<_ScaleFeedbackPage> {
         ]),
       ],
     ),
+    padding: _safeListPadding(context, bottom: 32),
   );
 }
 
@@ -1988,14 +1952,21 @@ class _TypographyPageState extends State<_TypographyPage> {
         children: [
           SizedBox(
             width: 60,
-            child: Text(label, style: context.seedTypography.t1Regular),
+            child: Text(
+              label,
+              softWrap: false,
+              style: context.seedTypography.t1Regular.copyWith(
+                color: context.seedColor.fg.neutralMuted,
+              ),
+            ),
           ),
+          const SizedBox(width: 6),
           Container(
             width: 3,
             height: baseline,
             decoration: BoxDecoration(
               color: context.seedColor.fg.neutralMuted,
-              borderRadius: BorderRadius.circular(2),
+              borderRadius: SeedBorderRadius.r1,
             ),
           ),
           const SizedBox(width: 6),
@@ -2160,7 +2131,8 @@ class _PartialDarkPage extends StatelessWidget {
         color: context.seedColor.bg.layerDefault,
         child: Text(
           label,
-          style: context.seedTypography.t4Regular.copyWith(
+          style: context.seedTypography.t5Regular.copyWith(
+            height: 18 / 16,
             color: context.seedColor.fg.neutral,
           ),
         ),

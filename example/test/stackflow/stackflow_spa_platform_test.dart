@@ -112,6 +112,10 @@ void main() {
       await tester.tap(
         find.descendant(of: input, matching: find.byType(SeedPressable)).first,
       );
+      await pumpFileReads(
+        tester,
+        ready: () => find.textContaining('이미지 파일만').evaluate().isNotEmpty,
+      );
       await tester.pumpAndSettle();
       final entry = tester.widget<SeedAttachmentInput>(input).items.single;
       expect(entry.name, 'receipt.png');
@@ -140,6 +144,11 @@ void main() {
       expect(tester.widget<SeedAttachmentInput>(input).items, isEmpty);
       picker.files = [for (var i = 0; i < 5; i++) image('image-$i.png')];
       await tester.tap(trigger);
+      await pumpFileReads(
+        tester,
+        ready: () =>
+            tester.widget<SeedAttachmentInput>(input).items.length == 3,
+      );
       await tester.pumpAndSettle();
       expect(tester.widget<SeedAttachmentInput>(input).items.length, 3);
       expect(
@@ -155,9 +164,19 @@ void main() {
     'dropzone receives real dropped files through the same validation path',
     (tester) async {
       await openShowcaseRoute(tester, '/attachment-field');
-      final target = find.byType(DropTarget).first;
+      final field = find.byWidgetPredicate(
+        (widget) =>
+            widget is SeedAttachmentField &&
+            widget.label == 'AttachmentDropzone (image/*)',
+      );
+      final target = find.descendant(
+        of: field,
+        matching: find.byType(DropTarget),
+      );
       await tester.ensureVisible(target);
       final drop = tester.widget<DropTarget>(target);
+      expect(drop.enable, isTrue);
+      expect(drop.child, isA<SeedAttachmentDropzone>());
       drop.onDragDone!(
         DropDoneDetails(
           files: [
@@ -172,14 +191,39 @@ void main() {
           globalPosition: Offset.zero,
         ),
       );
-      await tester.pumpAndSettle();
       final input = find.descendant(
-        of: target,
+        of: field,
         matching: find.byType(SeedAttachmentInput),
       );
+      await pumpFileReads(
+        tester,
+        ready: () => tester.widget<SeedAttachmentInput>(input).items.isNotEmpty,
+      );
+      await tester.pumpAndSettle();
       expect(
         tester.widget<SeedAttachmentInput>(input).items.single.name,
         'dropped.png',
+      );
+      final previous = FileSelectorPlatform.instance;
+      final picker = Picker()..files = [image('chosen.png')];
+      FileSelectorPlatform.instance = picker;
+      addTearDown(() => FileSelectorPlatform.instance = previous);
+      final button = find.descendant(
+        of: target,
+        matching: find.byType(SeedButton),
+      );
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await pumpFileReads(
+        tester,
+        ready: () =>
+            tester.widget<SeedAttachmentInput>(input).items.length == 2,
+      );
+      await tester.pumpAndSettle();
+      expect(picker.accepted!.single.mimeTypes, ['image/*']);
+      expect(
+        tester.widget<SeedAttachmentInput>(input).items.map((e) => e.name),
+        ['dropped.png', 'chosen.png'],
       );
       await tester.pumpWidget(const SizedBox());
     },

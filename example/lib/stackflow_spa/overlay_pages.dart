@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
@@ -15,6 +19,7 @@ Widget? buildOverlayPage(
   Object? arguments,
 }) {
   switch (activity) {
+    case 'ActivityTabsInBottomSheet':
     case 'ActivityBottomSheet':
     case 'ActivityBottomSheetInputFocus':
     case 'ActivityBottomSheetTextField':
@@ -31,6 +36,10 @@ Widget? buildOverlayPage(
       return SpaOwnScaffold(
         child: Scaffold(
           backgroundColor: Colors.transparent,
+          resizeToAvoidBottomInset:
+              activity != 'ActivityBottomSheet' &&
+              activity != 'ActivityBottomSheetKeyboardPlayground' &&
+              activity != 'ActivityAlertDialog',
           body: _ModalActivityPage(
             key: ValueKey(activity),
             activity: activity,
@@ -80,6 +89,43 @@ Widget? buildOverlayPage(
     default:
       return null;
   }
+}
+
+class _SheetTabsSample extends StatelessWidget {
+  const _SheetTabsSample({this.tone = SeedTabsTone.layer});
+  final SeedTabsTone tone;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Text(
+        tone == SeedTabsTone.layer
+            ? 'tone="layer" (기본값)'
+            : 'tone="transparent"',
+        style: context.seedTypography.t4Bold,
+      ),
+      const SizedBox(height: SeedDimension.x2),
+      SeedTabsView(
+        tone: tone,
+        defaultValue: '1',
+        items: [
+          for (var i = 1; i <= 3; i++) SeedTabItem(label: '라벨 $i', value: '$i'),
+        ],
+        children: [
+          for (var i = 1; i <= 3; i++)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: SeedDimension.x6),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text('탭 $i 콘텐츠'),
+              ),
+            ),
+        ],
+      ),
+    ],
+  );
 }
 
 SeedButton _button(
@@ -151,7 +197,7 @@ Widget _column(List<Widget> children, {double gap = 12}) => Column(
   crossAxisAlignment: CrossAxisAlignment.stretch,
   children: [
     for (var i = 0; i < children.length; i++) ...[
-      if (i > 0) SizedBox(height: gap),
+      if (i > 0 && gap > 0) SizedBox(height: gap),
       children[i],
     ],
   ],
@@ -162,8 +208,8 @@ Widget _choices(
   String selected,
   ValueChanged<String> onChange,
 ) => Wrap(
-  spacing: 8,
-  runSpacing: 8,
+  spacing: 6,
+  runSpacing: 6,
   children: [
     for (final value in values)
       _button(
@@ -184,6 +230,7 @@ Widget _section(
   String title,
   Widget child, {
   String? hint,
+  TextStyle? titleStyle,
   double verticalPadding = 12,
   double gap = 8,
 }) => Padding(
@@ -191,7 +238,9 @@ Widget _section(
   child: _column([
     Text(
       title,
-      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+      style:
+          titleStyle ??
+          const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
     ),
     if (hint != null) Text(hint, style: const TextStyle(fontSize: 12)),
     child,
@@ -201,13 +250,15 @@ Widget _section(
 Widget _demoScroll(
   List<Widget> children, {
   EdgeInsetsGeometry padding = const EdgeInsets.fromLTRB(20, 24, 20, 240),
-}) => ListView(padding: padding, children: children);
+}) => SingleChildScrollView(padding: padding, child: _column(children, gap: 0));
 
-Widget _launchContent(Widget child) => Align(
-  alignment: Alignment.topCenter,
-  child: ConstrainedBox(
-    constraints: const BoxConstraints(maxWidth: 600),
-    child: child,
+Widget _launchContent(List<Widget> children) => SafeArea(
+  top: false,
+  left: false,
+  right: false,
+  child: SingleChildScrollView(
+    padding: const EdgeInsets.all(20),
+    child: _column(children, gap: 16),
   ),
 );
 
@@ -241,6 +292,13 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
   bool _shown = false;
   Object? _result;
 
+  // The Navigator barrier still owns outside taps. Paint the dim layer on the
+  // transparent Activity so it can fade independently of a retained route.
+  double _dim = 0;
+  void _setDim(double value) {
+    if (mounted && _dim != value) setState(() => _dim = value);
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -254,6 +312,29 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
   Future<void> _openActivity() async {
     final activityRoute = ModalRoute.of(context);
     switch (widget.activity) {
+      case 'ActivityTabsInBottomSheet':
+        final canPop = _canPopActivity;
+        await showSeedBottomSheet<void>(
+          context: context,
+          isDismissible: canPop,
+          enableDrag: canPop,
+          child: PopScope<void>(
+            canPop: canPop,
+            child: SeedBottomSheet(
+              title: 'Tabs in Bottom Sheet',
+              onClosePressed: canPop ? null : () {},
+              content: const Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _SheetTabsSample(),
+                  SizedBox(height: SeedDimension.x6),
+                  _SheetTabsSample(tone: SeedTabsTone.transparent),
+                ],
+              ),
+            ),
+          ),
+        );
       case 'ActivityBottomSheet':
         await _openFormSheet();
       case 'ActivityBottomSheetTextField':
@@ -297,7 +378,7 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
                         'Activity 패턴: BottomSheet가 자체 Activity로 떠 있고, 그 위에 AlertDialog Activity가 push되어 얹힙니다. '
                         '위에 떠 있는 AlertDialog의 Backdrop이나 Content 빈 영역을 클릭해 동작을 관찰해보세요.',
                   ),
-                  footer: _column([
+                  footer: _column(gap: 8, [
                     _button('Open AlertDialog', () {
                       widget.navigate('ActivityAlertDialog');
                     }),
@@ -321,9 +402,6 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
         await _openMenuSheet();
       case 'ActivityMenuSheetSimple':
         await _openSimpleMenuSheet();
-      case 'ActivitySidePanel':
-      case 'ActivityResponsiveSidePanel':
-        await _openSidePanel();
       case 'ActivityAlertDialog':
         // The source React pop() decision is tied to this Activity's root
         // identity. Navigator/history transitions can temporarily expose a
@@ -342,14 +420,19 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
           // The dialog route's shortcut dismisses directly, bypassing PopScope.
           // Root Stackflow Activities have no predecessor for pop() to remove.
           closeOnEscape: canPopAlertActivity,
+          barrierColor: Colors.transparent,
           child: _ActivityAlertDialog(
             navigate: widget.navigate,
             canPopActivity: canPopAlertActivity,
+            onDim: _setDim,
           ),
         );
         _result ??= {'message': 'hello'};
+      case 'ActivitySidePanel':
+      case 'ActivityResponsiveSidePanel':
       case 'ActivityResponsiveDialog':
-        await _openResponsiveDialog();
+        // The trigger in build owns its route across resizes.
+        return;
       case 'ActivityBottomSheetModalTest':
         await _openModalTest();
     }
@@ -374,135 +457,173 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
   bool get _canPopActivity =>
       SpaHistoryDelegate.of(context).currentConfiguration.activities.length > 1;
 
+  // Drawer focuses the surface on open. Tab should still enter the form.
+  Widget _formSurface(Widget child) =>
+      Focus(autofocus: true, skipTraversal: true, child: child);
+
   Future<void> _openFormSheet() async {
     final nameController = TextEditingController();
+    final nameFocus = FocusNode();
+    ModalRoute<dynamic>? sheetRoute;
     bool subscribe = false;
     bool keepMounted = false;
     String transition = 'slideFromRightIOS';
     String? error;
     try {
-      await showSeedBottomSheet<void>(
-        context: context,
-        isDismissible: _canPopActivity,
-        enableDrag: _canPopActivity,
+      final canPop = _canPopActivity;
+      final sheet = PopScope<void>(
+        canPop: canPop,
         child: StatefulBuilder(
-          builder: (sheetContext, refresh) => _RoutePresence(
-            keepMounted: keepMounted,
-            onUnmount: () {
-              nameController.clear();
-              refresh(() => subscribe = false);
-            },
-            child: SeedBottomSheet(
-              title: '정보 입력',
-              showHandle: true,
-              showCloseButton: false,
-              content: _column([
-                SeedTextField(
-                  controller: nameController,
-                  label: '이름',
-                  description: '본명이 아니어도 괜찮아요.',
-                  required: true,
-                  placeholder: '이름을 입력하세요',
-                  errorMessage: error,
-                  onChanged: (_) {
-                    if (error != null) refresh(() => error = null);
-                  },
-                ),
-                SeedCheckbox(
-                  label: '뉴스레터 구독하기',
-                  checked: subscribe,
-                  onCheckedChange: (value) => refresh(() => subscribe = value),
-                ),
-              ]),
-              footer: _column([
-                Row(
-                  children: [
-                    // React lets only the submit action take the free width.
-                    _button('닫기', () {
-                      if (_canPopActivity) Navigator.pop(sheetContext);
-                    }, variant: SeedButtonVariant.neutralWeak),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _button('제출', () {
-                        if (nameController.text.trim().isEmpty) {
-                          refresh(() => error = '이름을 입력해주세요.');
-                          return;
-                        }
-                        _notify(
-                          context,
-                          '{"name":"${nameController.text}","subscribe":$subscribe}',
-                        );
-                        if (_canPopActivity) Navigator.pop(sheetContext);
-                      }),
-                    ),
-                  ],
-                ),
-                const SeedDivider(),
-                // Official VStack gap x2 groups the switch, chips and actions.
-                _column(gap: 8, [
-                  Center(
-                    child: SeedSwitch(
-                      size: SeedSwitchSize.size16,
-                      label: 'Push 이후에도 BottomSheet 마운트 유지',
-                      checked: keepMounted,
-                      onCheckedChange: (value) =>
-                          refresh(() => keepMounted = value),
+          builder: (sheetContext, refresh) {
+            sheetRoute = ModalRoute.of(sheetContext);
+
+            void submit() {
+              final name = nameController.text;
+              if (name.isEmpty) {
+                refresh(() => error = '이름을 입력해주세요.');
+                return;
+              }
+              if (error != null) refresh(() => error = null);
+              _notify(
+                context,
+                jsonEncode({
+                  'name': name,
+                  'subscribe': subscribe ? 'on' : null,
+                }),
+              );
+              if (_canPopActivity) Navigator.pop(sheetContext);
+            }
+
+            return _RoutePresence(
+              keepMounted: keepMounted,
+              onDim: _setDim,
+              onUnmount: () {
+                nameController.clear();
+                refresh(() => subscribe = false);
+              },
+              child: SeedBottomSheet(
+                title: '정보 입력',
+                showHandle: true,
+                showCloseButton: false,
+                content: _column([
+                  _sheetInput(
+                    SeedTextField(
+                      controller: nameController,
+                      focusNode: nameFocus,
+                      label: '이름',
+                      description: '본명이 아니어도 괜찮아요.',
+                      required: true,
+                      placeholder: '이름을 입력하세요',
+                      errorMessage: error,
+                      textInputAction: TextInputAction.done,
+                      onFieldSubmitted: (_) => submit(),
                     ),
                   ),
-                  // Official ActivityBottomSheet uses Chip.RadioRoot.
-                  SeedChipRadioGroup<String>(
-                    semanticsLabel: 'Transition style',
-                    value: transition,
-                    onValueChange: (value) => refresh(() => transition = value),
-                    options: [
-                      for (final style in [
-                        'slideFromRightIOS',
-                        'fadeFromBottomAndroid',
-                        'fadeIn',
-                      ])
-                        SeedChipOption<String>(value: style, label: style),
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _button('ActivityDetail', () {
-                          widget.navigate(
-                            'ActivityDetail',
-                            arguments: {
-                              'title': 'ActivityDetail',
-                              'body': keepMounted
-                                  ? 'BottomSheet가 언마운트되지 않았으므로, 현재 Activity를 pop하는 경우 uncontrolled 상태의 TextField와 Checkbox 값이 유지되며 BottomSheet가 열린 상태로 표시됩니다.'
-                                  : 'BottomSheet가 언마운트되었으므로, 현재 Activity를 pop하는 경우 uncontrolled 상태의 TextField와 Checkbox 값이 초기화되며 BottomSheet가 다시 enter 트랜지션을 재생하며 마운트됩니다.',
-                              'transitionStyle': transition,
-                            },
-                          );
-                        }),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: _button('ActivityHome', () {
-                          widget.navigate(
-                            'ActivityHome',
-                            arguments: {'transitionStyle': transition},
-                          );
-                        }),
-                      ),
-                    ],
+                  SeedCheckbox(
+                    label: '뉴스레터 구독하기',
+                    tone: SeedControlTone.neutral,
+                    checked: subscribe,
+                    onCheckedChange: (value) =>
+                        refresh(() => subscribe = value),
                   ),
                 ]),
-              ], gap: 16),
-            ),
-          ),
+                footer: _column([
+                  Row(
+                    children: [
+                      // React lets only the submit action take the free width.
+                      _button('닫기', () {
+                        if (_canPopActivity) Navigator.pop(sheetContext);
+                      }, variant: SeedButtonVariant.neutralWeak),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _button('제출', () {
+                          if (!canPop) nameFocus.unfocus();
+                          submit();
+                        }),
+                      ),
+                    ],
+                  ),
+                  const SeedDivider(),
+                  // Official VStack gap x2 groups the switch, chips and actions.
+                  _column(gap: 8, [
+                    Center(
+                      child: SeedSwitch(
+                        size: SeedSwitchSize.size16,
+                        tone: SeedControlTone.neutral,
+                        label: 'Push 이후에도 BottomSheet 마운트 유지',
+                        checked: keepMounted,
+                        onCheckedChange: (value) =>
+                            refresh(() => keepMounted = value),
+                      ),
+                    ),
+                    // Official ActivityBottomSheet uses Chip.RadioRoot.
+                    SeedChipRadioGroup<String>(
+                      semanticsLabel: 'Transition style',
+                      value: transition,
+                      onValueChange: (value) =>
+                          refresh(() => transition = value),
+                      options: [
+                        for (final style in [
+                          'slideFromRightIOS',
+                          'fadeFromBottomAndroid',
+                          'fadeIn',
+                        ])
+                          SeedChipOption<String>(value: style, label: style),
+                      ],
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _button('ActivityDetail', () {
+                            widget.navigate(
+                              'ActivityDetail',
+                              arguments: {
+                                'title': 'ActivityDetail',
+                                'body': keepMounted
+                                    ? 'BottomSheet가 언마운트되지 않았으므로, 현재 Activity를 pop하는 경우 uncontrolled 상태의 TextField와 Checkbox 값이 유지되며 BottomSheet가 열린 상태로 표시됩니다.'
+                                    : 'BottomSheet가 언마운트되었으므로, 현재 Activity를 pop하는 경우 uncontrolled 상태의 TextField와 Checkbox 값이 초기화되며 BottomSheet가 다시 enter 트랜지션을 재생하며 마운트됩니다.',
+                                'transitionStyle': transition,
+                              },
+                            );
+                          }),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _button('ActivityHome', () {
+                            widget.navigate(
+                              'ActivityHome',
+                              arguments: {'transitionStyle': transition},
+                            );
+                          }),
+                        ),
+                      ],
+                    ),
+                  ]),
+                ], gap: 16),
+              ),
+            );
+          },
         ),
       );
+      await showSeedBottomSheet<void>(
+        context: context,
+        isDismissible: canPop,
+        enableDrag: canPop,
+        barrierColor: Colors.transparent,
+        onDrag: (pull) => _setDim(1 - pull),
+        onRelease: (open) => _setDim(open ? 1 : 0),
+        child: _formSurface(sheet),
+      );
     } finally {
+      await sheetRoute?.completed;
       nameController.dispose();
+      nameFocus.dispose();
     }
   }
 
   Future<void> _openNameSheet() async {
     final nameController = TextEditingController();
+    final nameFocus = FocusNode();
     ModalRoute<dynamic>? sheetRoute;
     // React drives this sheet with the activity's controlled isActive state.
     // When opened as the root URL, Stackflow pop() has no predecessor and
@@ -517,29 +638,41 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
         enableDrag: canPopActivity,
         builder: (sheetContext) {
           sheetRoute = ModalRoute.of(sheetContext);
-          return SeedOverlayScope(
-            side: SeedOverlaySide.bottom,
-            close: (_) {
-              if (canPopActivity &&
-                  ModalRoute.of(sheetContext)?.isCurrent == true) {
-                Navigator.of(sheetContext).maybePop();
-              }
-            },
-            child: PopScope<void>(
-              canPop: canPopActivity,
-              child: SeedBottomSheet(
-                title: '이름 입력',
-                showHandle: true,
-                showCloseButton: false,
-                content: SeedTextField(
-                  controller: nameController,
-                  label: '이름',
-                  placeholder: '이름을 입력하세요',
+          void submit() {
+            if (sheetRoute?.isCurrent != true) return;
+            _notify(context, '입력한 이름: ${nameController.text}');
+            if (canPopActivity) Navigator.pop(sheetContext);
+          }
+
+          return _formSurface(
+            SeedOverlayScope(
+              side: SeedOverlaySide.bottom,
+              close: (_) {
+                if (canPopActivity &&
+                    ModalRoute.of(sheetContext)?.isCurrent == true) {
+                  Navigator.of(sheetContext).maybePop();
+                }
+              },
+              child: PopScope<void>(
+                canPop: canPopActivity,
+                child: SeedBottomSheet(
+                  title: '이름 입력',
+                  showHandle: true,
+                  showCloseButton: false,
+                  content: _sheetInput(
+                    SeedTextField(
+                      controller: nameController,
+                      focusNode: nameFocus,
+                      label: '이름',
+                      placeholder: '이름을 입력하세요',
+                      onFieldSubmitted: (_) => submit(),
+                    ),
+                  ),
+                  footer: _button('제출', () {
+                    if (!canPopActivity) nameFocus.unfocus();
+                    submit();
+                  }),
                 ),
-                footer: _button('제출', () {
-                  _notify(context, '입력한 이름: ${nameController.text}');
-                  if (canPopActivity) Navigator.pop(sheetContext);
-                }),
               ),
             ),
           );
@@ -549,6 +682,7 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
       // The show result resolves at pop. The editor still rebuilds during exit.
       await sheetRoute?.completed;
       nameController.dispose();
+      nameFocus.dispose();
     }
   }
 
@@ -559,14 +693,18 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
       ('Rfwfwfwfaf', '1명', 'R'),
       ('실거주 인증 채팅방', '9명', '채'),
     ];
+    final canPop = _canPopActivity;
     String? selected;
     final controller = SeedSheetController();
     final messageFocus = FocusNode();
+    final roomFocus = [for (final _ in rooms) FocusNode()];
+    (Size, EdgeInsets)? previousClosedViewport;
+    var submittedWithKeyboard = false;
     ModalRoute<dynamic>? sheetRoute;
     try {
       await showSeedBottomSheet<void>(
         context: context,
-        isDismissible: _canPopActivity,
+        isDismissible: canPop,
         snapPoints: const [
           SeedSheetSnapPoint.fraction(.5),
           SeedSheetSnapPoint.fraction(.85),
@@ -578,13 +716,55 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
           sheetRoute = ModalRoute.of(routeContext);
           return SeedBottomSheet(
             title: '같이해요 공유',
+            onClosePressed: canPop ? null : () {},
             showHandle: true,
             expand: true,
             content: StatefulBuilder(
               builder: (sheetContext, refresh) {
+                final keyboardOpen =
+                    MediaQuery.viewInsetsOf(sheetContext).bottom > 0;
+                final closedViewport = keyboardOpen
+                    ? null
+                    : (
+                        MediaQuery.sizeOf(sheetContext),
+                        MediaQuery.paddingOf(sheetContext),
+                      );
+                // Done releases focus before iOS finishes closing the keyboard.
+                // Consume that submission only on the first closed frame.
+                final revealSubmission = !keyboardOpen && submittedWithKeyboard;
+                if (!keyboardOpen) submittedWithKeyboard = false;
+                if (closedViewport != null &&
+                    closedViewport != previousClosedViewport &&
+                    (messageFocus.hasFocus || revealSubmission)) {
+                  // The draft ends the body. After the IME releases the lifted
+                  // sheet, reveal its border only if the new viewport clips it.
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!sheetContext.mounted ||
+                        sheetRoute?.isCurrent != true) {
+                      return;
+                    }
+                    final focusCleared =
+                        revealSubmission &&
+                        FocusScope.of(
+                          sheetContext,
+                          createDependency: false,
+                        ).hasPrimaryFocus;
+                    if (!messageFocus.hasFocus && !focusCleared) return;
+                    final body = Scrollable.of(sheetContext).position;
+                    if (body.extentAfter > 0 &&
+                        !body.isScrollingNotifier.value) {
+                      body.jumpTo(body.maxScrollExtent);
+                    }
+                  });
+                }
+                previousClosedViewport = closedViewport;
+
                 void selectRoom(String name) {
+                  final firstSelection = selected == null;
                   refresh(() => selected = name);
                   controller.snapTo(1);
+                  // Refocusing a desktop text field selects the whole draft.
+                  if (!firstSelection) return;
                   WidgetsBinding.instance.addPostFrameCallback((_) {
                     if (sheetContext.mounted) {
                       messageFocus.requestFocus();
@@ -592,116 +772,135 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
                   });
                 }
 
-                return _column([
-                  // React HStack gap=x3 with four flexGrow, flexShrink=0
-                  // buttons. Intrinsic horizontal scrolling packed each room
-                  // to the left and distorted room centers at 320/390px.
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (var index = 0; index < rooms.length; index++) ...[
-                        if (index > 0) const SizedBox(width: 12),
-                        Expanded(
-                          child: Builder(
-                            builder: (context) {
-                              final room = rooms[index];
-                              return Semantics(
-                                // Flutter Web maps `toggled` to role=switch even with
-                                // button=true. Keep React's button role and expose
-                                // current-room selection via its supported state.
-                                // Flutter Web currently lacks aria-pressed for buttons.
-                                button: true,
-                                selected: selected == room.$1,
-                                label: '${room.$1}, ${room.$2}',
-                                onTap: () => selectRoom(room.$1),
-                                child: ExcludeSemantics(
-                                  child: InkWell(
-                                    onTap: () => selectRoom(room.$1),
-                                    child: Column(
-                                      children: [
-                                        SizedBox.square(
-                                          dimension: 64,
-                                          child: Center(
-                                            child: CircleAvatar(
-                                              radius: 28,
-                                              backgroundColor: switch ((
-                                                room.$1 == '잠실엘스',
-                                                context.seedColor.isDark,
-                                              )) {
-                                                (true, false) =>
-                                                  SeedPalette.blue100Light,
-                                                (true, true) =>
-                                                  SeedPalette.blue100Dark,
-                                                (false, false) =>
-                                                  SeedPalette.purple100Light,
-                                                (false, true) =>
-                                                  SeedPalette.purple100Dark,
-                                              },
-                                              child: Text(
-                                                room.$3,
-                                                style: context
-                                                    .seedTypography
-                                                    .t5Bold
-                                                    .copyWith(
-                                                      color: context
-                                                          .seedColor
-                                                          .fg
-                                                          .neutral,
-                                                    ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 8),
-                                        Text(
-                                          room.$1,
-                                          textAlign: TextAlign.center,
-                                          style: context.seedTypography.t2Medium
-                                              .copyWith(
-                                                color: context
-                                                    .seedColor
-                                                    .fg
-                                                    .neutral,
-                                              ),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          room.$2,
-                                          textAlign: TextAlign.center,
-                                          style: context
-                                              .seedTypography
-                                              .t2Regular
-                                              .copyWith(
-                                                color: context
-                                                    .seedColor
-                                                    .fg
-                                                    .neutralMuted,
-                                              ),
-                                        ),
-                                        // Selection is conveyed through the input panel, as in React.
-                                      ],
-                                    ),
-                                  ),
+                Widget roomButton(int index) {
+                  final room = rooms[index];
+                  final isSelected = selected == room.$1;
+                  // Web buttons lack aria-pressed, and toggled would make this
+                  // a switch. Native readers already announce selected.
+                  final suffix = kIsWeb && isSelected ? ', 선택됨' : '';
+                  final focus = roomFocus[index];
+                  return ListenableBuilder(
+                    listenable: focus,
+                    builder: (context, child) => Semantics(
+                      button: true,
+                      selected: isSelected,
+                      focusable: true,
+                      focused: focus.hasPrimaryFocus,
+                      onFocus: focus.requestFocus,
+                      label: '${room.$1}, ${room.$2}$suffix',
+                      onTap: () => selectRoom(room.$1),
+                      excludeSemantics: true,
+                      child: child,
+                    ),
+                    child: InkWell(
+                      focusNode: focus,
+                      onTap: () => selectRoom(room.$1),
+                      child: Column(
+                        children: [
+                          SizedBox.square(
+                            dimension: 64,
+                            child: Center(
+                              child: CircleAvatar(
+                                radius: 28,
+                                backgroundColor: switch ((
+                                  room.$1 == '잠실엘스',
+                                  sheetContext.seedColor.isDark,
+                                )) {
+                                  (true, false) => SeedPalette.blue100Light,
+                                  (true, true) => SeedPalette.blue100Dark,
+                                  (false, false) => SeedPalette.purple100Light,
+                                  (false, true) => SeedPalette.purple100Dark,
+                                },
+                                child: Text(
+                                  room.$3,
+                                  style: sheetContext.seedTypography.t5Bold
+                                      .copyWith(
+                                        color:
+                                            sheetContext.seedColor.fg.neutral,
+                                      ),
                                 ),
-                              );
-                            },
+                              ),
+                            ),
                           ),
+                          const SizedBox(height: 8),
+                          Text(
+                            room.$1,
+                            textAlign: TextAlign.center,
+                            style: sheetContext.seedTypography.t2Medium
+                                .copyWith(
+                                  color: sheetContext.seedColor.fg.neutral,
+                                ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            room.$2,
+                            textAlign: TextAlign.center,
+                            style: sheetContext.seedTypography.t2Regular
+                                .copyWith(
+                                  color: sheetContext.seedColor.fg.neutralMuted,
+                                ),
+                          ),
+                          // Selection is conveyed through the input panel, as in React.
+                        ],
+                      ),
+                    ),
+                  );
+                }
+
+                return _column([
+                  // Non-flex intrinsic columns share spare width equally.
+                  // Keep the gaps inside cells so only the buttons grow.
+                  LayoutBuilder(
+                    builder: (context, constraints) => SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minWidth: constraints.maxWidth,
                         ),
-                      ],
-                    ],
+                        child: Table(
+                          defaultColumnWidth: const IntrinsicColumnWidth(),
+                          children: [
+                            TableRow(
+                              children: [
+                                for (var i = 0; i < rooms.length; i++)
+                                  Padding(
+                                    padding: EdgeInsetsDirectional.only(
+                                      end: i == rooms.length - 1 ? 0 : 12,
+                                    ),
+                                    child: roomButton(i),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                   if (selected != null)
-                    SeedTextField(
-                      focusNode: messageFocus,
-                      label: '$selected에 보낼 메시지',
-                      placeholder: '메시지를 입력해 주세요. (선택)',
+                    _sheetInput(
+                      SeedTextField(
+                        focusNode: messageFocus,
+                        onFieldSubmitted: (_) {
+                          submittedWithKeyboard = keyboardOpen;
+                        },
+                        label: '$selected에 보낼 메시지',
+                        placeholder: '메시지를 입력해 주세요. (선택)',
+                      ),
                     ),
                 ], gap: 24);
               },
             ),
-            footer: const Text(
-              '채팅방을 선택하면 더 큰 snap point로 확장됩니다.',
-              textAlign: TextAlign.center,
+            // Keep SeedBottomSheet at the snap builder root. A descendant
+            // PopScope guards the same modal route against system Back.
+            footer: PopScope<void>(
+              canPop: canPop,
+              child: Text(
+                '채팅방을 선택하면 더 큰 snap point로 확장됩니다.',
+                style: routeContext.seedTypography.t2Regular.copyWith(
+                  color: routeContext.seedColor.fg.neutralMuted,
+                ),
+                textAlign: TextAlign.center,
+              ),
             ),
           );
         },
@@ -710,27 +909,58 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
       await sheetRoute?.completed;
       controller.dispose();
       messageFocus.dispose();
+      for (final focus in roomFocus) {
+        focus.dispose();
+      }
     }
   }
 
   Future<void> _openKeyboardPlayground() async {
+    final canPop = _canPopActivity;
     String contentMode = 'short';
     String fieldMode = 'single';
     bool fixed = false;
     bool snap = false;
+    var snapIndex = 0;
     bool reposition = true;
-    final sheetKey = GlobalKey();
+    var sheetKey = GlobalKey();
+    var footerKey = GlobalKey();
+    var metricsKey = GlobalKey<_SheetMetricsState>();
+    double? naturalHeight;
+    double minimumHeight = 0;
+    double pull = 0;
+    _setDim(1);
     await showGeneralDialog<void>(
       context: context,
-      barrierDismissible: _canPopActivity,
+      barrierDismissible: canPop,
       barrierLabel: '닫기',
-      barrierColor: context.seedColor.bg.overlay,
+      barrierColor: Colors.transparent,
       pageBuilder: (_, animation, secondaryAnimation) => StatefulBuilder(
         builder: (sheetContext, refresh) {
-          Widget fields = switch (fieldMode) {
+          // Match the SPA instanceKey. A fresh key also prevents the global
+          // measurement key from reparenting the old form into a new drawer.
+          void change(VoidCallback update) => refresh(() {
+            update();
+            _setDim(snap ? 0 : 1);
+            sheetKey = GlobalKey();
+            footerKey = GlobalKey();
+            metricsKey = GlobalKey<_SheetMetricsState>();
+            naturalHeight = null;
+            snapIndex = 0;
+            pull = 0;
+          });
+
+          final caption = sheetContext.seedTypography.t2Regular.copyWith(
+            color: sheetContext.seedColor.fg.neutralMuted,
+          );
+          Widget row(String label, Widget controls) =>
+              _column([Text(label, style: caption), controls], gap: 4);
+
+          final fields = switch (fieldMode) {
             'multiple' => _column(const [
               SeedTextField(
                 label: 'First',
+                textInputAction: TextInputAction.next,
                 placeholder: 'Tap here, then jump to the next',
               ),
               SeedTextField(
@@ -744,7 +974,7 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
             ),
             'editable' => const SeedTextField.textarea(
               label: 'contentEditable',
-              placeholder: 'Tap to focus',
+              defaultValue: 'contentEditable — tap to focus',
             ),
             'no-keyboard' => _column([
               const SeedCheckbox(label: 'checkbox (no keyboard)'),
@@ -755,31 +985,84 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
               placeholder: 'Tap to raise the keyboard',
             ),
           };
+          final contentHint = switch (contentMode) {
+            'tall' => '키보드 위 공간에 맞춰 시트 높이가 제한되는지 확인하세요.',
+            'scroll' => '시트 높이는 그대로 두고 본문만 스크롤하세요.',
+            _ => '공간이 충분하면 시트 높이가 유지됩니다.',
+          };
+          final fieldHint = switch (fieldMode) {
+            'multiple' => '입력란을 옮겨도 키보드와 시트가 내려가지 않아야 합니다.',
+            'textarea' => '여러 줄 입력 시 처음 측정한 높이와 비교하세요.',
+            'editable' => 'contentEditable에 해당하는 초기 문구를 편집하세요.',
+            'no-keyboard' => '체크박스와 버튼은 키보드를 열거나 시트를 이동하지 않습니다.',
+            _ => '기본 입력란입니다.',
+          };
           final media = MediaQuery.of(sheetContext);
+          final lift = reposition ? media.viewInsets.bottom : 0.0;
           final sheet = SeedBottomSheet(
             key: sheetKey,
             // fixed controls keyboard anchoring, not the sheet's expanded size.
             // React uses the same intrinsic content in both keyboard modes.
-            expand: false,
+            maxHeightFraction: 1,
             title: 'Keyboard playground',
             showHandle: true,
             showCloseButton: false,
-            content: _column([
-              Text(
-                'screen ${media.size.height.toStringAsFixed(0)}px · '
-                'keyboard ${media.viewInsets.bottom.toStringAsFixed(0)}px · '
-                'visible ${(media.size.height - media.viewInsets.bottom).toStringAsFixed(0)}px',
-              ),
-              _SheetMetrics(sheetKey: sheetKey),
-              _section(
-                'content',
-                _choices(
-                  const ['short', 'tall', 'scroll'],
-                  contentMode,
-                  (value) => refresh(() => contentMode = value),
+            content: _column(gap: 16, [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color.fromRGBO(127, 127, 127, .14),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: DefaultTextStyle.merge(
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 11,
+                    height: 1.7,
+                  ),
+                  child: _column([
+                    Text(
+                      'screen ${media.size.height.toStringAsFixed(0)}px · '
+                      'keyboard ${media.viewInsets.bottom.toStringAsFixed(0)}px · '
+                      'visible ${(media.size.height - media.viewInsets.bottom).toStringAsFixed(0)}px',
+                    ),
+                    _SheetMetrics(
+                      key: metricsKey,
+                      keyboardInset: media.viewInsets.bottom,
+                      footerKey: snap ? footerKey : null,
+                      sheetKey: sheetKey,
+                      onMeasure: (height, bodyHeight) {
+                        if (snap &&
+                            (lift == 0 || naturalHeight == null) &&
+                            ((naturalHeight ?? 0) - height).abs() > .01) {
+                          refresh(() => naturalHeight = height);
+                        }
+                        if (lift == 0) {
+                          if (!snap) naturalHeight = height;
+                          // Reserve the header, footer and one touch target even
+                          // when a large IME covers most of the closed drawer.
+                          minimumHeight =
+                              (sheetKey.currentContext?.size?.height ??
+                                  height) -
+                              bodyHeight +
+                              kMinInteractiveDimension;
+                        } else {
+                          _revealPlaygroundInput(sheetKey);
+                        }
+                      },
+                    ),
+                  ], gap: 0),
                 ),
               ),
-              _section(
+              row(
+                'content',
+                _choices(const ['short', 'tall', 'scroll'], contentMode, (
+                  value,
+                ) {
+                  if (value != contentMode) change(() => contentMode = value);
+                }),
+              ),
+              row(
                 'field',
                 _choices(
                   const [
@@ -790,39 +1073,39 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
                     'no-keyboard',
                   ],
                   fieldMode,
-                  (value) => refresh(() => fieldMode = value),
+                  (value) {
+                    if (value != fieldMode) change(() => fieldMode = value);
+                  },
                 ),
               ),
-              _section(
+              row(
                 'drawer props',
                 Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                  spacing: 6,
+                  runSpacing: 6,
                   children: [
                     _button(
                       'fixed: ${fixed ? "on" : "off"}',
-                      () => refresh(() => fixed = !fixed),
+                      () => change(() => fixed = !fixed),
+                      size: SeedButtonSize.xsmall,
                       variant: _toggleVariant(fixed),
                     ),
                     _button(
                       'snapPoints: ${snap ? "on" : "off"}',
-                      () => refresh(() => snap = !snap),
+                      () => change(() => snap = !snap),
+                      size: SeedButtonSize.xsmall,
                       variant: _toggleVariant(snap),
                     ),
                     _button(
                       'repositionInputs: ${reposition ? "on" : "off"}',
-                      () => refresh(() => reposition = !reposition),
+                      () => change(() => reposition = !reposition),
+                      size: SeedButtonSize.xsmall,
                       variant: _toggleVariant(reposition),
                     ),
                   ],
                 ),
               ),
-              Text(
-                'Keyboard Insets는 Flutter MediaQuery로 측정합니다. '
-                '${fixed ? "Fixed" : "Natural"} / '
-                '${snap ? "Snap enabled" : "Snap disabled"} / '
-                '${reposition ? "Auto reposition" : "Manual"}',
-              ),
+              Text('$contentHint $fieldHint', style: caption),
               if (contentMode == 'scroll')
                 SizedBox(
                   height: 160,
@@ -833,46 +1116,132 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
               else
                 _playgroundFields(fields, contentMode == 'tall' ? 8 : 0),
             ]),
-            footer: _button('Close', () {
-              if (_canPopActivity) Navigator.pop(sheetContext);
-            }),
+            footer: KeyedSubtree(
+              key: footerKey,
+              child: _button('Close', () {
+                if (canPop) Navigator.pop(sheetContext);
+              }),
+            ),
           );
-          final keyboard = media.viewInsets.bottom;
           Widget surface = snap
               ? SeedSnappingBottomSheet(
                   sheet: sheet,
-                  snapPoints: const [
-                    SeedSheetSnapPoint.pixels(360),
-                    SeedSheetSnapPoint.fraction(1),
+                  // Compensate for the active stop's translation while the IME
+                  // is visible. Keep both indices so closing it restores the
+                  // selected stop without remounting the editor.
+                  snapPoints: [
+                    if (lift > 0 && !fixed)
+                      const SeedSheetSnapPoint.fraction(1)
+                    else
+                      const SeedSheetSnapPoint.pixels(360),
+                    const SeedSheetSnapPoint.fraction(1),
                   ],
                   initialSnapIndex: 0,
-                  dismissible: true,
+                  fadeFromIndex: 1,
+                  onSnapChanged: (index) {
+                    snapIndex = index;
+                    if (lift > 0 && !fixed) _setDim(index.toDouble());
+                  },
+                  onFadeChanged: (opacity) {
+                    _setDim(lift > 0 && !fixed && snapIndex == 0 ? 0 : opacity);
+                  },
+                  onPositionChange: (_) =>
+                      metricsKey.currentState?.refreshPosition(),
+                  dismissible: canPop,
                 )
               : sheet;
-          surface = Padding(
-            padding: EdgeInsets.only(
-              // With fixed=true the bottom edge remains at the viewport edge;
-              // shrinking the top constraint makes the body scrollable.
-              top: fixed ? keyboard : 0,
-              bottom: !fixed && reposition ? keyboard : 0,
-            ),
-            child: surface,
-          );
+          // useDrawer captures the closed height once per keyboard session.
+          // Resolve the fractional stop within the same natural surface.
+          final height = naturalHeight;
+          final targetHeight = lift > 0 && height != null
+              ? (height - (fixed ? lift : 0)).clamp(
+                  minimumHeight,
+                  double.infinity,
+                )
+              : null;
+          surface = snap
+              ? ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: targetHeight ?? height ?? double.infinity,
+                  ),
+                  child: surface,
+                )
+              : SizedBox(height: targetHeight, child: surface);
+          if (!snap && canPop) {
+            // This playground owns its dialog route so the snap switch can
+            // remount the drawer without dismissing the Activity.
+            surface = GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              dragStartBehavior: DragStartBehavior.down,
+              onVerticalDragUpdate: (details) {
+                refresh(
+                  () => pull = (pull + details.delta.dy).clamp(
+                    0.0,
+                    media.size.height,
+                  ),
+                );
+              },
+              onVerticalDragCancel: () => refresh(() => pull = 0),
+              onVerticalDragEnd: (details) {
+                final height =
+                    sheetKey.currentContext?.size?.height ?? media.size.height;
+                if (pull > 0 &&
+                    (pull >= height * .25 ||
+                        details.velocity.pixelsPerSecond.dy > 400)) {
+                  Navigator.maybePop(sheetContext);
+                } else {
+                  refresh(() => pull = 0);
+                }
+              },
+              child: Listener(
+                // A canceled pointer on an accepted drag also fires dragEnd.
+                onPointerCancel: (_) => refresh(() => pull = 0),
+                child: Transform.translate(
+                  offset: Offset(0, pull),
+                  child: surface,
+                ),
+              ),
+            );
+          }
           return MediaQuery(
-            data: media.copyWith(
-              viewInsets: reposition || fixed
-                  ? media.viewInsets
-                  : EdgeInsets.zero,
+            data: reposition
+                ? media
+                : media.copyWith(viewInsets: EdgeInsets.zero),
+            child: SafeArea(
+              bottom: false,
+              // useDrawer reserves the larger of WINDOW_TOP_OFFSET and the
+              // safe inset while lifting a non-fixed drawer above the IME.
+              minimum: EdgeInsets.only(top: lift > 0 && !fixed ? 26 : 0),
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: Padding(
+                  key: ObjectKey(sheetKey),
+                  padding: EdgeInsets.only(bottom: lift),
+                  child: PopScope<void>(
+                    canPop: canPop,
+                    child: NotificationListener<SizeChangedLayoutNotification>(
+                      onNotification: (_) {
+                        if (!snap) metricsKey.currentState?.measure();
+                        return false;
+                      },
+                      child: SizeChangedLayoutNotifier(child: surface),
+                    ),
+                  ),
+                ),
+              ),
             ),
-            child: Align(alignment: Alignment.bottomCenter, child: surface),
           );
         },
       ),
     );
+    _setDim(0);
   }
 
   Widget _playgroundFields(Widget fields, int count) => _column([
-    fields,
+    // This dialog owns its scroll view. A touch outside the editor can start
+    // a scroll, and the user must be able to keep typing without another tap.
+    _sheetInput(fields, includeWeb: true),
     for (var i = 0; i < count; i++)
       Container(
         padding: const EdgeInsets.all(12),
@@ -884,33 +1253,52 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
       ),
   ]);
 
+  Future<Map<String, String>?> _showActivityMenuSheet({
+    required bool swipeable,
+    required List<SeedMenuGroupData> groups,
+    List<TextAlign>? groupLabelAlignments,
+  }) {
+    final canPop = _canPopActivity;
+    final enableDrag = swipeable && canPop;
+    final sheet = SeedMenuSheet(
+      title: 'Actions',
+      groups: groups,
+      groupLabelAlignments: groupLabelAlignments,
+      closeOnSelect: false,
+      showHandle: swipeable,
+      showCancelButton: !swipeable,
+      swipeable: swipeable,
+      handleDragDismissible: canPop,
+    );
+    return showSeedBottomSheet<Map<String, String>>(
+      context: context,
+      isDismissible: canPop,
+      enableDrag: enableDrag,
+      // Stackflow ignores root pop(). Block both Navigator Back and the
+      // sheet's own close action before either starts the exit animation.
+      child: canPop
+          ? sheet
+          : PopScope<Map<String, String>>(
+              canPop: false,
+              child: SeedOverlayScope(
+                side: SeedOverlaySide.bottom,
+                close: (_) {},
+                child: sheet,
+              ),
+            ),
+    );
+  }
+
   Future<void> _openMenuSheet() async {
     final swipeable = widget.activity == 'ActivitySwipeableMenuSheet';
     void selectAction(String action) {
       if (swipeable) _notify(context, '선택한 액션: $action');
-      // Official MenuSheet/SwipeableMenuSheet invoke callbackPop(). A directly
-      // entered Activity has no predecessor, and Stackflow leaves its sheet
-      // open while still delivering the swipeable selection Snackbar.
-      final hasPredecessor =
-          SpaHistoryDelegate.of(context)
-              .currentConfiguration
-              .activities
-              .length >
-          1;
-      if (hasPredecessor) {
-        Navigator.of(context).pop({'action': action});
-      }
+      if (_canPopActivity) Navigator.of(context).pop({'action': action});
     }
 
-    _result = await showSeedMenuSheet<Map<String, String>>(
-      context: context,
-      isDismissible: _canPopActivity,
-      enableDrag: swipeable && _canPopActivity,
-      closeOnSelect: false,
-      showHandle: swipeable,
-      showCancelButton: !swipeable,
+    _result = await _showActivityMenuSheet(
+      swipeable: swipeable,
       groupLabelAlignments: const [TextAlign.start, TextAlign.center],
-      title: 'Actions',
       groups: [
         SeedMenuGroupData(
           items: [
@@ -922,7 +1310,7 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
             SeedMenuItemData(
               label: 'Edit Proident pariatur do cillum labore nisi ex velit fugiat laboris pariatur consequat mollit ex culpa cillum.',
               description: 'Aliqua reprehenderit nostrud ea laborum. Aliquip qui sint amet nulla aliqua mollit consequat sint nostrud cupidatat nisi.',
-              prefixIcon: const Icon(Icons.edit),
+              prefixIcon: const Icon(Icons.edit_outlined),
               onTap: () => selectAction('edit'),
             ),
           ],
@@ -949,63 +1337,31 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
   }
 
   Future<void> _openSimpleMenuSheet() async {
-    _result = await showSeedMenuSheet<Map<String, String>>(
-      context: context,
-      closeOnSelect: false,
-      isDismissible: _canPopActivity,
-      enableDrag: _canPopActivity,
-      showCancelButton: false,
-      title: 'Actions',
+    void selectAction(String action) {
+      _notify(context, '선택한 액션: $action');
+      if (_canPopActivity) Navigator.of(context).pop({'action': action});
+    }
+
+    _result = await _showActivityMenuSheet(
+      swipeable: true,
       groups: [
         SeedMenuGroupData(
           items: [
             SeedMenuItemData(
               label: '추가',
               prefixIcon: const Icon(Icons.add),
-              onTap: () {
-                _notify(context, '선택한 액션: add');
-                Navigator.of(context).pop({'action': 'add'});
-              },
+              onTap: () => selectAction('add'),
             ),
             SeedMenuItemData(
               label: '수정',
-              prefixIcon: const Icon(Icons.edit),
-              onTap: () {
-                // React historySyncPlugin refuses to pop a direct root
-                // Activity. Keep that root's menu mounted after Edit, but
-                // preserve normal pop behavior for a pushed child Activity.
-                final canPopActivity =
-                    SpaHistoryDelegate.of(context)
-                        .currentConfiguration
-                        .activities
-                        .length >
-                    1;
-                _notify(context, '선택한 액션: edit');
-                if (canPopActivity) {
-                  Navigator.of(context).pop({'action': 'edit'});
-                }
-              },
+              prefixIcon: const Icon(Icons.edit_outlined),
+              onTap: () => selectAction('edit'),
             ),
             SeedMenuItemData(
               label: '삭제',
-              prefixIcon: const Icon(Icons.delete),
+              prefixIcon: const Icon(Icons.delete_outline),
               isDestructive: true,
-              onTap: () {
-                // React historySyncPlugin.onBeforePop does not pop a root
-                // Activity (popCount=0). A direct /menu-sheet-activity/simple
-                // visit is its own root; popping the Flutter modal here would
-                // also complete _openActivity and pop that root to '/'.
-                final canPopActivity =
-                    SpaHistoryDelegate.of(context)
-                        .currentConfiguration
-                        .activities
-                        .length >
-                    1;
-                _notify(context, '선택한 액션: delete');
-                if (canPopActivity) {
-                  Navigator.of(context).pop({'action': 'delete'});
-                }
-              },
+              onTap: () => selectAction('delete'),
             ),
           ],
         ),
@@ -1013,303 +1369,257 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
     );
   }
 
-  Future<void> _openSidePanel() async {
-    final responsive = widget.activity == 'ActivityResponsiveSidePanel';
-    String direction = 'right';
-    String size = 'medium';
-    bool showTitle = true,
-        showDescription = true,
-        showCloseButton = true,
-        showFooter = true;
-    await showGeneralDialog<void>(
-      context: context,
-      barrierDismissible: _canPopActivity,
-      barrierLabel: '닫기',
-      barrierColor: context.seedColor.bg.overlay,
-      transitionDuration: const Duration(milliseconds: 250),
-      pageBuilder: (dialogContext, animation, secondaryAnimation) =>
-          StatefulBuilder(
-            builder: (ctx, refresh) {
-              final compact = responsive && MediaQuery.sizeOf(ctx).width < 768;
-              final title = responsive ? 'Responsive Side Panel' : 'Side Panel';
-              final description = responsive
-                  ? 'md 이상에서는 Side Panel, sm 이하에서는 Bottom Sheet로 표시됩니다. 뷰포트를 줄여서 자동 전환을 확인해보세요.'
-                  : 'Side Panel 컴포넌트 데모입니다.';
-              final sizeControl = SeedSegmentedControl<String>(
-                semanticsLabel: '패널 크기',
-                segments: const [
-                  SeedSegment(value: 'small', label: 'Small'),
-                  SeedSegment(value: 'medium', label: 'Medium'),
-                  SeedSegment(value: 'large', label: 'Large'),
-                ],
-                value: size,
-                onValueChange: (next) => refresh(() => size = next),
-              );
-              final controls = _column([
-                if (!responsive)
-                  SeedSegmentedControl<String>(
-                    semanticsLabel: '패널 방향',
-                    value: direction,
-                    onValueChange: (next) => refresh(() => direction = next),
-                    segments: const [
-                      SeedSegment(value: 'left', label: 'Left'),
-                      SeedSegment(value: 'right', label: 'Right'),
-                    ],
-                  ),
-                sizeControl,
-                if (!responsive)
-                  _column([
-                    for (final (label, value, change)
-                        in <(String, bool, ValueChanged<bool>)>[
-                          ('제목 표시', showTitle, (v) => showTitle = v),
-                          (
-                            '설명 표시',
-                            showDescription,
-                            (v) => showDescription = v,
-                          ),
-                          (
-                            '닫기 버튼 표시',
-                            showCloseButton,
-                            (v) => showCloseButton = v,
-                          ),
-                          ('푸터 표시', showFooter, (v) => showFooter = v),
-                        ])
-                      SeedSwitch(
-                        tone: SeedControlTone.neutral,
-                        size: SeedSwitchSize.size16,
-                        label: label,
-                        checked: value,
-                        onCheckedChange: (v) => refresh(() => change(v)),
-                      ),
-                  ], gap: 12),
-              ], gap: 16);
-              // React SidePanelBody has no gap between its Article and the
-              // following VStack; that VStack supplies its own 16px gaps.
-              final body = _column([
-                if (!responsive)
-                  Text(
-                    // Official Article line-height is 18px at 16px font size;
-                    // its 4690-char JSX has 185/141/60 lines at 320/390/800.
-                    // Keep the canonical text and wrapping unchanged.
-                    style: const TextStyle(fontSize: 16, height: 18 / 16),
-                    _sidePanelArticleText,
-                  ),
-                controls,
-              ], gap: 0);
-              void closePanel() {
-                // A directly loaded React Activity has no predecessor;
-                // useFlow().pop() leaves that root panel open.
-                if (SpaHistoryDelegate.of(ctx)
-                        .currentConfiguration
-                        .activities
-                        .length <=
-                    1) {
-                  return;
-                }
-                Navigator.pop(ctx);
-              }
+  // These options belong to the Activity even if its root route reopens.
+  String direction = 'right';
+  String size = 'medium';
+  bool showTitle = true,
+      showDescription = true,
+      showCloseButton = true,
+      showFooter = true;
 
-              final footer = showFooter || responsive
-                  ? responsive
-                        ? Row(
-                            children: [
-                              Expanded(
-                                child: _button(
-                                  '닫기',
-                                  closePanel,
-                                  variant: SeedButtonVariant.neutralWeak,
-                                ),
+  Widget _buildSidePanel() {
+    final responsive = widget.activity == 'ActivityResponsiveSidePanel';
+    final activity = ModalRoute.of(context);
+    final canPop = !(activity?.isFirst ?? true);
+    return SeedSidePanelTrigger(
+      responsive: responsive,
+      fromRight: direction == 'right',
+      // A direct Stackflow entry has no predecessor. Keep the panel open
+      // even if the Navigator removes just its popup route.
+      open: canPop ? null : true,
+      defaultOpen: true,
+      dismissible: canPop,
+      canClose: (_) => canPop,
+      triggerBuilder: (_, _, _) => const SizedBox.expand(),
+      onOpenChange: (open, _) {
+        if (open || !canPop) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && activity?.isCurrent == true && _canPopActivity) {
+            Navigator.of(context).pop();
+          }
+        });
+      },
+      builder: (_) {
+        final title = responsive ? 'Responsive Side Panel' : 'Side Panel';
+        final description = responsive
+            ? 'md 이상에서는 Side Panel, sm 이하에서는 Bottom Sheet로 표시됩니다. 뷰포트를 줄여서 자동 전환을 확인해보세요.'
+            : 'Side Panel 컴포넌트 데모입니다.';
+        final sizeControl = SeedSegmentedControl<String>(
+          semanticsLabel: '패널 크기',
+          segments: const [
+            SeedSegment(value: 'small', label: 'Small'),
+            SeedSegment(value: 'medium', label: 'Medium'),
+            SeedSegment(value: 'large', label: 'Large'),
+          ],
+          value: size,
+          onValueChange: (next) => setState(() => size = next),
+        );
+        final controls = _column([
+          if (!responsive)
+            SeedSegmentedControl<String>(
+              semanticsLabel: '패널 방향',
+              value: direction,
+              onValueChange: (next) => setState(() => direction = next),
+              segments: const [
+                SeedSegment(value: 'left', label: 'Left'),
+                SeedSegment(value: 'right', label: 'Right'),
+              ],
+            ),
+          sizeControl,
+          if (!responsive)
+            _column([
+              for (final (label, value, change)
+                  in <(String, bool, ValueChanged<bool>)>[
+                    ('제목 표시', showTitle, (v) => showTitle = v),
+                    ('설명 표시', showDescription, (v) => showDescription = v),
+                    ('닫기 버튼 표시', showCloseButton, (v) => showCloseButton = v),
+                    ('푸터 표시', showFooter, (v) => showFooter = v),
+                  ])
+                SeedSwitch(
+                  tone: SeedControlTone.neutral,
+                  size: SeedSwitchSize.size16,
+                  label: label,
+                  checked: value,
+                  onCheckedChange: (v) => setState(() => change(v)),
+                ),
+            ], gap: 12),
+        ], gap: 16);
+        // React SidePanelBody has no gap between its Article and the
+        // following VStack; that VStack supplies its own 16px gaps.
+        final body = _column([
+          if (!responsive)
+            const SeedArticle(
+              child: Text(
+                _sidePanelArticleText,
+                style: TextStyle(fontSize: 16, height: 18 / 16),
+              ),
+            ),
+          controls,
+        ], gap: 0);
+
+        final footer = showFooter || responsive
+            ? Builder(
+                builder: (context) {
+                  void closePanel() =>
+                      SeedOverlayScope.maybeOf(context)!
+                          .close(SeedOverlayDismissReason.action);
+                  return responsive
+                      ? Row(
+                          children: [
+                            Expanded(
+                              child: _button(
+                                '닫기',
+                                closePanel,
+                                variant: SeedButtonVariant.neutralWeak,
                               ),
-                              const SizedBox(width: 8),
-                              Expanded(child: _button('확인', () {})),
-                            ],
-                          )
-                        : _column([
-                            _button(
-                              '닫기',
-                              closePanel,
-                              variant: SeedButtonVariant.neutralWeak,
                             ),
-                            // React ActivitySidePanel's confirm has no onClick.
-                            _button('확인', () {}),
-                          ], gap: 8)
-                  : null;
-              if (compact) {
-                return Align(
-                  alignment: Alignment.bottomCenter,
-                  child: SeedBottomSheet(
-                    title: title,
-                    description: description,
-                    // ResponsiveSidePanelContent does not compose a handle.
-                    showHandle: false,
-                    content: body,
-                    footer: footer,
-                  ),
-                );
-              }
-              return Align(
-                alignment: direction == 'right'
-                    ? Alignment.centerRight
-                    : Alignment.centerLeft,
-                child: SeedSidePanel(
-                  title: showTitle || responsive ? title : '',
-                  semanticsLabel: title,
-                  description: showDescription || responsive
-                      ? description
-                      : null,
-                  fromRight: direction == 'right',
-                  size: switch (size) {
-                    'small' => SeedSidePanelSize.small,
-                    'large' => SeedSidePanelSize.large,
-                    _ => SeedSidePanelSize.medium,
-                  },
-                  showCloseButton: showCloseButton,
-                  onClose: closePanel,
-                  body: body,
-                  footer: footer,
-                ),
-              );
-            },
-          ),
-      transitionBuilder: (ctx, animation, secondaryAnimation, child) =>
-          SlideTransition(
-            position:
-                Tween<Offset>(
-                  begin: Offset(direction == 'right' ? 1 : -1, 0),
-                  end: Offset.zero,
-                ).animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          ),
+                            const SizedBox(width: 8),
+                            Expanded(child: _button('확인', () {})),
+                          ],
+                        )
+                      : _column([
+                          _button(
+                            '닫기',
+                            closePanel,
+                            variant: SeedButtonVariant.neutralWeak,
+                          ),
+                          // React ActivitySidePanel's confirm has no onClick.
+                          _button('확인', () {}),
+                        ], gap: 8);
+                },
+              )
+            : null;
+        return SeedSidePanel(
+          title: showTitle || responsive ? title : '',
+          semanticsLabel: title,
+          description: showDescription || responsive ? description : null,
+          fromRight: direction == 'right',
+          size: switch (size) {
+            'small' => SeedSidePanelSize.small,
+            'large' => SeedSidePanelSize.large,
+            _ => SeedSidePanelSize.medium,
+          },
+          showCloseButton: showCloseButton,
+          body: body,
+          footer: footer,
+        );
+      },
     );
   }
 
-  Future<void> _openResponsiveDialog() async {
-    String size = 'medium';
-    // React's `onOpenChange(false) => pop()` cannot remove an Activity loaded
-    // directly as the root. Match that behavior for Escape/back and backdrop
-    // dismissals; a pushed Activity still dismisses in the ordinary way.
-    final canPopActivity = !(ModalRoute.of(context)?.isFirst ?? true);
-    await showGeneralDialog<void>(
-      context: context,
-      barrierDismissible: canPopActivity,
-      barrierLabel: '닫기',
-      barrierColor: context.seedColor.bg.overlay,
-      pageBuilder: (dialogContext, animation, secondaryAnimation) =>
-          PopScope<void>(
-            canPop: canPopActivity,
-            child: StatefulBuilder(
-              builder: (ctx, refresh) {
-                final compact = MediaQuery.sizeOf(ctx).width < 768;
-                final content = SeedSegmentedControl<String>(
-                  semanticsLabel: '다이얼로그 크기',
-                  segments: const [
-                    SeedSegment(value: 'medium', label: 'Medium'),
-                    SeedSegment(value: 'large', label: 'Large'),
-                  ],
-                  value: size,
-                  onValueChange: (next) => refresh(() => size = next),
-                );
-                final footer = Row(
-                  children: [
-                    Expanded(
-                      child: _button('취소', () {
-                        if (canPopActivity) Navigator.pop(ctx);
-                      }, variant: SeedButtonVariant.neutralWeak),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _button('확인', () {
-                        if (canPopActivity) Navigator.pop(ctx);
-                      }),
-                    ),
-                  ],
-                );
-                if (compact) {
-                  return SeedOverlayScope(
-                    side: SeedOverlaySide.bottom,
-                    close: (_) {
-                      if (canPopActivity) Navigator.pop(ctx);
-                    },
-                    child: Align(
-                      alignment: Alignment.bottomCenter,
-                      child: SeedBottomSheet(
-                        title: 'Responsive Dialog',
-                        description: 'md 이상에서는 Dialog, sm 이하에서는 Bottom Sheet로 표시됩니다. 뷰포트를 줄여서 자동 전환을 확인해보세요.',
-                        // React ResponsiveDialogContent renders no
-                        // ResponsiveDialogHandle unless explicitly composed.
-                        showHandle: false,
-                        content: content,
-                        footer: footer,
-                      ),
-                    ),
-                  );
-                }
-                return SeedOverlayScope(
-                  side: SeedOverlaySide.bottom,
-                  close: (_) {
-                    if (canPopActivity) Navigator.pop(ctx);
-                  },
-                  child: SeedDialog(
-                    title: 'Responsive Dialog',
-                    description: 'md 이상에서는 Dialog, sm 이하에서는 Bottom Sheet로 표시됩니다. 뷰포트를 줄여서 자동 전환을 확인해보세요.',
-                    size: size == 'large'
-                        ? SeedDialogSize.large
-                        : SeedDialogSize.medium,
-                    content: content,
-                    footer: footer,
+  SeedDialogSize _dialogSize = SeedDialogSize.medium;
+
+  Widget _buildResponsiveDialog() {
+    final activity = ModalRoute.of(context);
+    final canPop = !(activity?.isFirst ?? true);
+    return SeedDialogTrigger(
+      defaultOpen: true,
+      dismissible: canPop,
+      canClose: (_) => canPop,
+      // The SPA registry disables outside interaction only for Dialog.Root.
+      closeOnInteractOutside: canPop && MediaQuery.sizeOf(context).width < 768,
+      triggerBuilder: (_, _, _) => const SizedBox.expand(),
+      onOpenChange: (open, _) {
+        if (open || !canPop) return;
+        // The trigger closes its popup after this callback. Only pop the
+        // activity if browser navigation hasn't already removed it.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && activity?.isCurrent == true && _canPopActivity) {
+            Navigator.of(context).pop();
+          }
+        });
+      },
+      builder: (ctx) => SeedDialog(
+        title: 'Responsive Dialog',
+        description: 'md 이상에서는 Dialog, sm 이하에서는 Bottom Sheet로 표시됩니다. 뷰포트를 줄여서 자동 전환을 확인해보세요.',
+        size: _dialogSize,
+        content: SeedSegmentedControl<String>(
+          semanticsLabel: '다이얼로그 크기',
+          segments: const [
+            SeedSegment(value: 'medium', label: 'Medium'),
+            SeedSegment(value: 'large', label: 'Large'),
+          ],
+          value: _dialogSize.name,
+          onValueChange: (next) =>
+              setState(() => _dialogSize = SeedDialogSize.values.byName(next)),
+        ),
+        footer: Builder(
+          builder: (context) {
+            void close() =>
+                SeedOverlayScope.maybeOf(context)!
+                    .close(SeedOverlayDismissReason.action);
+            return Row(
+              children: [
+                Expanded(
+                  child: _button(
+                    '취소',
+                    close,
+                    variant: SeedButtonVariant.neutralWeak,
                   ),
-                );
-              },
-            ),
-          ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: _button('확인', close)),
+              ],
+            );
+          },
+        ),
+      ),
     );
   }
 
   Future<void> _openModalTest() async {
+    const description =
+        '이 화면은 BottomSheet의 modal prop을 동적으로 변경할 때 애니메이션이 재실행되지 않는지 테스트하기 위한 화면입니다.';
+    final canPop = _canPopActivity;
     final modal = ValueNotifier(true);
     try {
       await showSeedBottomSheet<void>(
         context: context,
-        isDismissible: _canPopActivity,
-        enableDrag: _canPopActivity,
+        isDismissible: canPop,
+        enableDrag: canPop,
         modalListenable: modal,
         child: StatefulBuilder(
-          builder: (ctx, refresh) => SeedBottomSheet(
-            title: 'BottomSheet Modal Prop 테스트',
-            description: '이 화면은 BottomSheet의 modal prop을 동적으로 변경할 때 애니메이션이 재실행되지 않는지 테스트하기 위한 화면입니다.',
-            showHandle: true,
-            showCloseButton: false,
-            content: _column([
-              const Text(
-                '이 화면은 BottomSheet의 modal prop을 동적으로 변경할 때 애니메이션이 재실행되지 않는지 테스트하기 위한 화면입니다.',
-              ),
-              Text.rich(
-                TextSpan(
-                  text: '현재 modal: ',
-                  children: [
+          builder: (ctx, refresh) {
+            final bodyStyle = ctx.seedTypography.t4Regular.copyWith(
+              color: ctx.seedColor.fg.neutral,
+            );
+            return SeedBottomSheet(
+              title: 'BottomSheet Modal Prop 테스트',
+              description: description,
+              headerAlign: SeedBottomSheetHeaderAlign.center,
+              showHandle: true,
+              showCloseButton: false,
+              content: _column([
+                Text(description, style: bodyStyle),
+                _column(gap: 8, [
+                  Text.rich(
                     TextSpan(
-                      text: '${modal.value}',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
+                      text: '현재 modal: ',
+                      children: [
+                        TextSpan(
+                          text: '${modal.value}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                      ],
                     ),
-                  ],
+                    style: bodyStyle,
+                  ),
+                  SeedSwitch(
+                    size: SeedSwitchSize.size16,
+                    tone: SeedControlTone.neutral,
+                    label: 'modal prop 토글',
+                    checked: modal.value,
+                    onCheckedChange: (value) =>
+                        refresh(() => modal.value = value),
+                  ),
+                ]),
+                PopScope<void>(
+                  canPop: canPop,
+                  child: _button('닫기', () => Navigator.maybePop(ctx)),
                 ),
-                style: ctx.seedTypography.t4Regular,
-              ),
-              SeedSwitch(
-                size: SeedSwitchSize.size16,
-                tone: SeedControlTone.neutral,
-                label: 'modal prop 토글',
-                checked: modal.value,
-                onCheckedChange: (value) => refresh(() => modal.value = value),
-              ),
-              _button('닫기', () => Navigator.pop(ctx)),
-            ]),
-          ),
+              ]),
+            );
+          },
         ),
       );
     } finally {
@@ -1318,14 +1628,47 @@ class _ModalActivityPageState extends State<_ModalActivityPage> {
   }
 
   @override
-  Widget build(BuildContext context) => const SizedBox.expand();
+  Widget build(BuildContext context) {
+    if (widget.activity == 'ActivitySidePanel' ||
+        widget.activity == 'ActivityResponsiveSidePanel') {
+      return _buildSidePanel();
+    }
+    if (widget.activity == 'ActivityResponsiveDialog') {
+      return _buildResponsiveDialog();
+    }
+    if (widget.activity != 'ActivityBottomSheet' &&
+        widget.activity != 'ActivityBottomSheetKeyboardPlayground' &&
+        widget.activity != 'ActivityAlertDialog') {
+      return const SizedBox.expand();
+    }
+    return SizedBox.expand(
+      child: AnimatedOpacity(
+        key: const ValueKey('activity-backdrop'),
+        opacity: _dim,
+        duration:
+            MediaQuery.disableAnimationsOf(context) || (_dim > 0 && _dim < 1)
+            ? Duration.zero
+            : widget.activity == 'ActivityAlertDialog'
+            ? SeedDuration.d2
+            : _dim == 0
+            ? SeedDuration.d4
+            : SeedDuration.d6,
+        curve: _dim == 0 ? SeedCurves.exit : SeedCurves.enter,
+        child: IgnorePointer(
+          child: ColoredBox(color: context.seedColor.bg.overlay),
+        ),
+      ),
+    );
+  }
 }
 
 class _ActivityAlertDialog extends StatefulWidget {
   const _ActivityAlertDialog({
     required this.navigate,
     required this.canPopActivity,
+    required this.onDim,
   });
+  final ValueChanged<double> onDim;
   final SpaNavigate navigate;
   final bool canPopActivity;
   @override
@@ -1342,10 +1685,12 @@ class _ActivityAlertDialogState extends State<_ActivityAlertDialog> {
     canPop: widget.canPopActivity,
     child: _RoutePresence(
       keepMounted: keepMounted,
+      onDim: widget.onDim,
+      dialog: true,
       child: SeedAlertDialog(
         title: '제목',
         description: '다람쥐 헌 쳇바퀴에 타고파',
-        footer: _column([
+        footer: _column(gap: 16, [
           SeedResponsivePair(
             gap: 8,
             children: [
@@ -1363,19 +1708,21 @@ class _ActivityAlertDialogState extends State<_ActivityAlertDialog> {
                   arguments: {
                     'title': 'AlertDialog에서 Push됨',
                     'body': keepMounted
-                        ? 'AlertDialog가 유지되므로 현재 Activity를 pop하면 다시 표시됩니다.'
-                        : 'AlertDialog를 재진입하면 enter 애니메이션이 다시 실행됩니다.',
+                        ? 'AlertDialog가 언마운트되지 않았으므로, 현재 Activity를 pop하는 경우 AlertDialog가 열린 상태로 표시됩니다.'
+                        : 'AlertDialog가 언마운트되었으므로, 현재 Activity를 pop하는 경우 AlertDialog가 다시 enter 트랜지션을 재생하며 마운트됩니다.',
                   },
                 );
               }),
             ],
           ),
-          SeedSwitch(
-            label: 'Push 이후에도 AlertDialog 마운트 유지',
-            tone: SeedControlTone.neutral,
-            size: SeedSwitchSize.size16,
-            checked: keepMounted,
-            onCheckedChange: (value) => setState(() => keepMounted = value),
+          Center(
+            child: SeedSwitch(
+              label: 'Push 이후에도 AlertDialog 마운트 유지',
+              tone: SeedControlTone.neutral,
+              size: SeedSwitchSize.size16,
+              checked: keepMounted,
+              onCheckedChange: (value) => setState(() => keepMounted = value),
+            ),
           ),
         ]),
       ),
@@ -1403,12 +1750,9 @@ class _SheetDialogStepPageState extends State<_SheetDialogStepPage> {
     }
   }
 
-  void _closeLocally(
-    SpaHistoryDelegate history,
-    String key,
-    Route<dynamic>? route,
-  ) {
-    history.setStepClosedLocally(key, true);
+  // Footer taps and interactive dismissals share one popStep in
+  // _onModalDismissed, after the route completes.
+  void _closeModal(Route<dynamic>? route) {
     if (route?.isCurrent == true) route!.navigator!.pop();
   }
 
@@ -1447,10 +1791,7 @@ class _SheetDialogStepPageState extends State<_SheetDialogStepPage> {
               title: '제목',
               description:
                   'AlertDialog Backdrop 또는 Content 빈 영역을 클릭해 동작을 관찰해보세요.',
-              footer: _button(
-                '닫기',
-                () => _closeLocally(history, 'alert-dialog', _alertRoute),
-              ),
+              footer: _button('닫기', () => _closeModal(_alertRoute)),
             );
           },
         ),
@@ -1487,7 +1828,7 @@ class _SheetDialogStepPageState extends State<_SheetDialogStepPage> {
               ),
               footer: _button(
                 '닫기',
-                () => _closeLocally(history, 'bottom-sheet', _sheetRoute),
+                () => _closeModal(_sheetRoute),
                 variant: SeedButtonVariant.neutralWeak,
               ),
             );
@@ -1528,28 +1869,18 @@ class _SheetDialogStepPageState extends State<_SheetDialogStepPage> {
   Widget build(BuildContext context) {
     final history = SpaHistoryDelegate.of(context);
     WidgetsBinding.instance.addPostFrameCallback((_) => _reconcile(history));
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        _launchContent(
-          _column([
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16),
-              child: SeedCallout(
-                title: 'Step 패턴',
-                description:
-                    'useStepOverlay로 BottomSheet step과 AlertDialog step을 한 Activity 안에서 동시에 사용합니다. '
-                    'BottomSheet 위에 AlertDialog를 얹은 상태에서 AlertDialog의 Backdrop이나 Content 빈 영역을 클릭해 동작을 관찰해보세요.',
-              ),
-            ),
-            _button(
-              'Open BottomSheet',
-              () => _requestOpen(history, 'bottom-sheet'),
-            ),
-          ], gap: 16),
+    return _launchContent([
+      const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 16),
+        child: SeedCallout(
+          title: 'Step 패턴',
+          description:
+              'useStepOverlay로 BottomSheet step과 AlertDialog step을 한 Activity 안에서 동시에 사용합니다. '
+              'BottomSheet 위에 AlertDialog를 얹은 상태에서 AlertDialog의 Backdrop이나 Content 빈 영역을 클릭해 동작을 관찰해보세요.',
         ),
-      ],
-    );
+      ),
+      _button('Open BottomSheet', () => _requestOpen(history, 'bottom-sheet')),
+    ]);
   }
 }
 
@@ -1666,12 +1997,10 @@ class _StepHistoryPageState extends State<_StepHistoryPage> {
                   content: const SizedBox.shrink(),
                   footer: Row(
                     children: [
-                      Expanded(
-                        child: _button(
-                          '닫기',
-                          _close,
-                          variant: SeedButtonVariant.neutralWeak,
-                        ),
+                      _button(
+                        '닫기',
+                        _close,
+                        variant: SeedButtonVariant.neutralWeak,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
@@ -1718,8 +2047,8 @@ class _StepHistoryPageState extends State<_StepHistoryPage> {
                             },
                             prefixIcon: Icon(switch (action) {
                               'add' => Icons.add,
-                              'edit' => Icons.edit,
-                              _ => Icons.delete,
+                              'edit' => Icons.edit_outlined,
+                              _ => Icons.delete_outline,
                             }),
                             isDestructive: action == 'delete',
                             onTap: () {
@@ -1792,9 +2121,18 @@ class _StepHistoryPageState extends State<_StepHistoryPage> {
     // Registers the _SpaStepScope dependency for browser Back/Forward updates.
     final history = SpaHistoryDelegate.of(context);
     WidgetsBinding.instance.addPostFrameCallback((_) => _reconcile(history));
+    void open() => _openStep(history);
     return _demoScroll([
-      _launchContent(_button(_launchLabel, () => _openStep(history))),
-    ]);
+      GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTap: open,
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: _button(_launchLabel, open),
+        ),
+      ),
+    ], padding: EdgeInsets.zero);
   }
 }
 
@@ -1812,25 +2150,53 @@ class _ActivityLaunchPage extends StatelessWidget {
   final SpaNavigate navigate;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(20),
-    // React Activity{AlertDialog,BottomSheet,SidePanel}Activity uses a
-    // top-aligned VStack with two actions; the AppBar owns the Home action.
-    child: _launchContent(
-      _column([
-        _button(
-          '$overlayActivity${overlayActivity == 'ActivityAlertDialog' ? '를' : '을'} Push',
-          () => navigate(overlayActivity),
-        ),
-        _button(
-          '지금 열린 이 Activity를 Push',
-          () => navigate(activity),
-          variant: SeedButtonVariant.neutralWeak,
-        ),
-      ], gap: 16),
+  Widget build(BuildContext context) => _launchContent([
+    _button(
+      '$overlayActivity${overlayActivity == 'ActivityAlertDialog' ? '를' : '을'} Push',
+      () => navigate(overlayActivity),
     ),
-  );
+    _button(
+      '지금 열린 이 Activity를 Push',
+      () => navigate(activity),
+      variant: SeedButtonVariant.neutralWeak,
+    ),
+  ]);
 }
+
+// A blank tap in AppScreenContent sets the starting point for traversal.
+// Child controls win their own taps, and Tab skips the body itself.
+Widget _overlayDemoRegion(Widget child) => Focus(
+  skipTraversal: true,
+  includeSemantics: false,
+  child: Builder(
+    builder: (context) => GestureDetector(
+      excludeFromSemantics: true,
+      onTap: () {
+        // Let outside dismissal settle first. A pinned overlay or another
+        // control may still own focus instead of the route scope.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (context.mounted && FocusScope.of(context).hasPrimaryFocus) {
+            Focus.of(context).requestFocus();
+          }
+        });
+      },
+      child: child,
+    ),
+  ),
+);
+
+Widget _overlayDemoScaffold({
+  required Color backgroundColor,
+  required SeedTopNavigation appBar,
+  required Widget body,
+}) => spaActivityScaffold(
+  backgroundColor: backgroundColor,
+  appBar: PreferredSize(
+    preferredSize: appBar.preferredSize,
+    child: _overlayDemoRegion(appBar),
+  ),
+  body: _overlayDemoRegion(spaSideSafeArea(body)),
+);
 
 class _MenuDemoPage extends StatefulWidget {
   const _MenuDemoPage({required this.navigate});
@@ -1863,7 +2229,7 @@ class _MenuDemoPageState extends State<_MenuDemoPage> {
         const SeedMenuItemData(
           label: '수정',
           description: '현재 항목을 수정합니다',
-          prefixIcon: Icon(Icons.edit),
+          prefixIcon: Icon(Icons.edit_outlined),
         ),
         const SeedMenuItemData(
           label: '공유',
@@ -1882,7 +2248,7 @@ class _MenuDemoPageState extends State<_MenuDemoPage> {
         SeedMenuItemData(
           label: '삭제',
           description: '이 작업은 되돌릴 수 없습니다',
-          prefixIcon: Icon(Icons.delete),
+          prefixIcon: Icon(Icons.delete_outline),
           isDestructive: true,
         ),
       ],
@@ -1942,7 +2308,7 @@ class _MenuDemoPageState extends State<_MenuDemoPage> {
                         ),
                         SeedMenuItemData(
                           label: '수정',
-                          prefixIcon: Icon(Icons.edit),
+                          prefixIcon: Icon(Icons.edit_outlined),
                         ),
                         SeedMenuItemData(
                           label: '공유',
@@ -1984,7 +2350,10 @@ class _MenuDemoPageState extends State<_MenuDemoPage> {
                 const SeedMenuGroupData(
                   items: [
                     SeedMenuItemData(label: '추가', prefixIcon: Icon(Icons.add)),
-                    SeedMenuItemData(label: '수정', prefixIcon: Icon(Icons.edit)),
+                    SeedMenuItemData(
+                      label: '수정',
+                      prefixIcon: Icon(Icons.edit_outlined),
+                    ),
                   ],
                 ),
               ], variant: SeedButtonVariant.neutralWeak),
@@ -1996,8 +2365,15 @@ class _MenuDemoPageState extends State<_MenuDemoPage> {
     );
   }
 
+  Widget _menuSection(String title, Widget child) => _section(
+    title,
+    child,
+    titleStyle: context.seedTypography.t5Bold,
+    gap: 12,
+  );
+
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => _overlayDemoScaffold(
     backgroundColor: context.seedColor.bg.layerDefault,
     appBar: SeedTopNavigation(
       // React keeps an empty AppBarLeft at the root, reserving its 14px
@@ -2014,6 +2390,7 @@ class _MenuDemoPageState extends State<_MenuDemoPage> {
             onPressed: toggle,
           ),
           builder: (ctx) => SeedMenu(
+            semanticsLabel: '알림',
             groups: const [
               SeedMenuGroupData(
                 label: '알림',
@@ -2033,6 +2410,7 @@ class _MenuDemoPageState extends State<_MenuDemoPage> {
             onPressed: toggle,
           ),
           builder: (ctx) => SeedMenu(
+            semanticsLabel: '더보기',
             groups: [
               SeedMenuGroupData(
                 items: [
@@ -2070,133 +2448,142 @@ class _MenuDemoPageState extends State<_MenuDemoPage> {
         ),
       ],
     ),
-    body: spaSideSafeArea(
-      ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-        children: [
-          _section(
-            gap: 12,
-            'Basic Trigger',
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                _menuButton('Medium', _basicGroups()),
-                _menuButton('Small', const [
+    body: _demoScroll([
+      _menuSection(
+        'Basic Trigger',
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _menuButton('Medium', _basicGroups()),
+            _menuButton('Small', const [
+              SeedMenuGroupData(
+                items: [
+                  SeedMenuItemData(label: '추가', prefixIcon: Icon(Icons.add)),
+                  SeedMenuItemData(
+                    label: '수정',
+                    prefixIcon: Icon(Icons.edit_outlined),
+                  ),
+                  SeedMenuItemData(
+                    label: '삭제',
+                    prefixIcon: Icon(Icons.delete_outline),
+                    isDestructive: true,
+                  ),
+                ],
+              ),
+            ], size: SeedMenuSize.small),
+          ],
+        ),
+      ),
+      _menuSection(
+        'Placement',
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _menuButton(
+              align: SeedOverlayAlign.start,
+              'bottom-start',
+              _placementGroups(),
+              variant: SeedButtonVariant.neutralWeak,
+            ),
+            _menuButton(
+              'bottom-end',
+              _placementGroups(),
+              align: SeedOverlayAlign.end,
+              variant: SeedButtonVariant.neutralWeak,
+            ),
+            _menuButton(
+              'top',
+              _placementGroups(),
+              side: SeedOverlaySide.top,
+              align: SeedOverlayAlign.center,
+              variant: SeedButtonVariant.neutralWeak,
+            ),
+          ],
+        ),
+      ),
+      _menuSection(
+        'Anchor (Controlled)',
+        // React: <HStack align="center" gap="x4" justify="space-between">.
+        // The Switch keeps its intrinsic width (inline-flex root).
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          spacing: 16,
+          children: [
+            Flexible(
+              child: SeedSwitch(
+                label: '메뉴',
+                tone: SeedControlTone.neutral,
+                checked: _anchorOpen,
+                onCheckedChange: (v) => setState(() => _anchorOpen = v),
+              ),
+            ),
+            SeedMenuTrigger(
+              open: _anchorOpen,
+              onOpenChange: (next, reason) {
+                if (!next && reason == SeedOverlayDismissReason.outside) {
+                  return;
+                }
+                setState(() => _anchorOpen = next);
+              },
+              triggerBuilder: (ctx, open, toggle) => ClipOval(
+                child: Image.network(
+                  'https://avatars.githubusercontent.com/u/54893898?v=4',
+                  width: 80,
+                  height: 80,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => const CircleAvatar(
+                    radius: 40,
+                    child: Icon(Icons.person, size: 40),
+                  ),
+                ),
+              ),
+              builder: (ctx) => const SeedMenu(
+                groups: [
+                  SeedMenuGroupData(
+                    items: [
+                      SeedMenuItemData(label: '프로필 보기'),
+                      SeedMenuItemData(label: '메시지 보내기'),
+                    ],
+                  ),
                   SeedMenuGroupData(
                     items: [
                       SeedMenuItemData(
-                        label: '추가',
-                        prefixIcon: Icon(Icons.add),
-                      ),
-                      SeedMenuItemData(
-                        label: '수정',
-                        prefixIcon: Icon(Icons.edit),
-                      ),
-                      SeedMenuItemData(
-                        label: '삭제',
-                        prefixIcon: Icon(Icons.delete),
-                        isDestructive: true,
+                        label: '숨기기',
+                        prefixIcon: Icon(Icons.visibility_off),
                       ),
                     ],
                   ),
-                ], size: SeedMenuSize.small),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      _menuSection(
+        'Many Items (Scroll)',
+        _menuButton(
+          '30개 항목',
+          [
+            SeedMenuGroupData(
+              label: 'Recently Played',
+              items: [
+                for (var i = 1; i <= 30; i++)
+                  SeedMenuItemData(label: 'Track $i'),
               ],
             ),
-          ),
-          _section(
-            gap: 12,
-            'Placement',
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                _menuButton(
-                  align: SeedOverlayAlign.start,
-                  'bottom-start',
-                  _placementGroups(),
-                  variant: SeedButtonVariant.neutralWeak,
-                ),
-                _menuButton(
-                  'bottom-end',
-                  _placementGroups(),
-                  align: SeedOverlayAlign.end,
-                  variant: SeedButtonVariant.neutralWeak,
-                ),
-                _menuButton(
-                  'top',
-                  _placementGroups(),
-                  side: SeedOverlaySide.top,
-                  align: SeedOverlayAlign.center,
-                  variant: SeedButtonVariant.neutralWeak,
-                ),
-              ],
-            ),
-          ),
-          _section(
-            gap: 12,
-            'Anchor (Controlled)',
-            // React: <HStack align="center" gap="x4" justify="space-between">.
-            // The Switch keeps its intrinsic width (inline-flex root).
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              spacing: 16,
-              children: [
-                Flexible(
-                  child: SeedSwitch(
-                    label: '메뉴',
-                    tone: SeedControlTone.neutral,
-                    checked: _anchorOpen,
-                    onCheckedChange: (v) => setState(() => _anchorOpen = v),
-                  ),
-                ),
-                SeedMenuTrigger(
-                  open: _anchorOpen,
-                  onOpenChange: (next, reason) {
-                    if (!next && reason == SeedOverlayDismissReason.outside) {
-                      return;
-                    }
-                    setState(() => _anchorOpen = next);
-                  },
-                  triggerBuilder: (ctx, open, toggle) => ClipOval(
-                    child: Image.network(
-                      'https://avatars.githubusercontent.com/u/54893898?v=4',
-                      width: 80,
-                      height: 80,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => const CircleAvatar(
-                        radius: 40,
-                        child: Icon(Icons.person, size: 40),
-                      ),
-                    ),
-                  ),
-                  builder: (ctx) => const SeedMenu(
-                    groups: [
-                      SeedMenuGroupData(
-                        items: [
-                          SeedMenuItemData(label: '프로필 보기'),
-                          SeedMenuItemData(label: '메시지 보내기'),
-                        ],
-                      ),
-                      SeedMenuGroupData(
-                        items: [
-                          SeedMenuItemData(
-                            label: '숨기기',
-                            prefixIcon: Icon(Icons.visibility_off),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          _section(
-            gap: 12,
-            'Many Items (Scroll)',
+          ],
+          variant: SeedButtonVariant.neutralWeak,
+          fullWidth: true,
+        ),
+      ),
+      _menuSection(
+        'Max Height',
+        Row(
+          children: [
             _menuButton(
-              '30개 항목',
+              '30개 항목 (높이 제한)',
               [
                 SeedMenuGroupData(
                   label: 'Recently Played',
@@ -2206,119 +2593,90 @@ class _MenuDemoPageState extends State<_MenuDemoPage> {
                   ],
                 ),
               ],
+              maxHeight: 160,
               variant: SeedButtonVariant.neutralWeak,
-              fullWidth: true,
             ),
-          ),
-          _section(
-            gap: 12,
-            'Max Height',
-            Row(
-              children: [
-                _menuButton(
-                  '30개 항목 (높이 제한)',
-                  [
-                    SeedMenuGroupData(
-                      label: 'Recently Played',
-                      items: [
-                        for (var i = 1; i <= 30; i++)
-                          SeedMenuItemData(label: 'Track $i'),
-                      ],
-                    ),
-                  ],
-                  maxHeight: 160,
-                  variant: SeedButtonVariant.neutralWeak,
+            const SizedBox(width: 16),
+            Expanded(
+              child: Text(
+                '--seed-menu-max-height로 기본 480px 대신 160px까지만 열립니다 · 화면에 남은 공간이 더 좁으면 그쪽을 따릅니다',
+                style: context.seedTypography.t3Regular.copyWith(
+                  color: context.seedColor.fg.neutralMuted,
                 ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Text(
-                    '--seed-menu-max-height로 기본 480px 대신 160px까지만 열립니다 · 화면에 남은 공간이 더 좁으면 그쪽을 따릅니다',
-                    style: context.seedTypography.t3Regular.copyWith(
-                      color: context.seedColor.fg.neutralMuted,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          _section(
-            gap: 12,
-            'onOpenChange Reason',
-            Row(
-              children: [
-                _menuButton(
-                  'Reason 추적',
-                  const [
-                    SeedMenuGroupData(items: [SeedMenuItemData(label: '항목')]),
-                  ],
-                  variant: SeedButtonVariant.neutralWeak,
-                  onOpenChange: (open, reason) {
-                    // The React example prints the originating DOM reason, not
-                    // the Flutter port's equivalent enum identifier.
-                    setState(
-                      () => _lastReason = switch (reason) {
-                        SeedOverlayDismissReason.outside => 'interactOutside',
-                        SeedOverlayDismissReason.escapeKey => 'escapeKeyDown',
-                        _ => reason.name,
-                      },
-                    );
-                  },
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Text(
-                    '마지막: $_lastReason',
-                    style: context.seedTypography.t3Regular.copyWith(
-                      color: context.seedColor.fg.neutralMuted,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          _section(
-            gap: 12,
-            'Menu → BottomSheet',
-            _menuButton('메뉴에서 시트 열기', [
-              SeedMenuGroupData(
-                items: [
-                  const SeedMenuItemData(
-                    label: '추가',
-                    prefixIcon: Icon(Icons.add),
-                  ),
-                  SeedMenuItemData(
-                    label: 'BottomSheet 열기',
-                    prefixIcon: const Icon(Icons.ios_share),
-                    onTap: () =>
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (mounted) _openSheet(context);
-                        }),
-                  ),
-                ],
               ),
-            ], fullWidth: true),
-          ),
-          _section(
-            gap: 12,
-            'Menu in BottomSheet',
-            _button(
-              'BottomSheet 열기',
-              () => _openSheet(context, showMenu: true),
-              variant: SeedButtonVariant.brandSolid,
             ),
-          ),
-          _section(
-            gap: 12,
-            'Menu in AlertDialog',
-            _button(
-              'AlertDialog 열기',
-              _openDialogWithMenu,
-              variant: SeedButtonVariant.brandSolid,
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ),
+      _menuSection(
+        'onOpenChange Reason',
+        Row(
+          children: [
+            _menuButton(
+              'Reason 추적',
+              const [
+                SeedMenuGroupData(items: [SeedMenuItemData(label: '항목')]),
+              ],
+              variant: SeedButtonVariant.neutralWeak,
+              onOpenChange: (open, reason) {
+                // React omits details on focus-out, so the last explicit
+                // reason stays visible after Tab leaves the menu.
+                if (reason == SeedOverlayDismissReason.focusOut) return;
+                setState(
+                  () => _lastReason = switch (reason) {
+                    SeedOverlayDismissReason.outside => 'interactOutside',
+                    SeedOverlayDismissReason.escapeKey => 'escapeKeyDown',
+                    _ => reason.name,
+                  },
+                );
+              },
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Text(
+                '마지막: $_lastReason',
+                style: context.seedTypography.t3Regular.copyWith(
+                  color: context.seedColor.fg.neutralMuted,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      _menuSection(
+        'Menu → BottomSheet',
+        _menuButton('메뉴에서 시트 열기', [
+          SeedMenuGroupData(
+            items: [
+              const SeedMenuItemData(label: '추가', prefixIcon: Icon(Icons.add)),
+              SeedMenuItemData(
+                label: 'BottomSheet 열기',
+                prefixIcon: const Icon(Icons.ios_share),
+                onTap: () => WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _openSheet(context);
+                }),
+              ),
+            ],
+          ),
+        ], fullWidth: true),
+      ),
+      _menuSection(
+        'Menu in BottomSheet',
+        _button(
+          'BottomSheet 열기',
+          () => _openSheet(context, showMenu: true),
+          variant: SeedButtonVariant.brandSolid,
+        ),
+      ),
+      _menuSection(
+        'Menu in AlertDialog',
+        _button(
+          'AlertDialog 열기',
+          _openDialogWithMenu,
+          variant: SeedButtonVariant.brandSolid,
+        ),
+      ),
+    ], padding: const EdgeInsets.fromLTRB(16, 4, 16, 16)),
   );
 }
 
@@ -2368,37 +2726,54 @@ class _HelpBubbleDemoPageState extends State<_HelpBubbleDemoPage> {
   );
 
   void _showSheet() {
+    final sheet = Builder(
+      builder: (ctx) => SeedBottomSheet(
+        title: 'BottomSheet',
+        showHandle: true,
+        content: const Text(
+          '왼쪽 말풍선은 Escape나 바깥 탭 한 번에 말풍선만 닫히고 시트는 남아 있어야 해요. '
+          '오른쪽 말풍선은 바깥 탭으로 닫히지 않으니, 열어둔 채 시트 닫기를 누르면 시트와 함께 닫혀야 해요.',
+        ),
+        // React BottomSheetHelpBubble uses an HStack with space-between.
+        // Its three actions share one row and distribute the free width.
+        footer: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            _helpButton(
+              '기본',
+              title: 'sheet 위의 help bubble',
+              description: '시트 스크림 위로 올라와야 해요.',
+              align: SeedOverlayAlign.start,
+              variant: SeedButtonVariant.neutralWeak,
+            ),
+            _helpButton(
+              '바깥 탭 무시',
+              title: 'closeOnInteractOutside=false',
+              description: '시트를 닫으면 함께 닫혀야 해요.',
+              dismissOutside: false,
+              variant: SeedButtonVariant.neutralWeak,
+            ),
+            _button('시트 닫기', () => Navigator.pop(ctx)),
+          ],
+        ),
+      ),
+    );
+    // Drawer focuses its surface on open and on blank clicks. The registry
+    // renders footer actions before the header's close button in Tab order.
     showSeedBottomSheet<void>(
       context: context,
-      child: Builder(
-        builder: (ctx) => SeedBottomSheet(
-          title: 'BottomSheet',
-          showHandle: true,
-          content: const Text(
-            '왼쪽 말풍선은 Escape나 바깥 탭 한 번에 말풍선만 닫히고 시트는 남아 있어야 해요. '
-            '오른쪽은 바깥 탭으로 닫히지 않으니 시트를 닫으면 함께 닫혀야 합니다.',
-          ),
-          // React BottomSheetHelpBubble uses an HStack with space-between.
-          // Its three actions share one row and distribute the free width.
-          footer: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              _helpButton(
-                '기본',
-                title: 'sheet 위의 help bubble',
-                description: '시트 스크림 위로 올라와야 해요.',
-                align: SeedOverlayAlign.start,
-                variant: SeedButtonVariant.neutralWeak,
-              ),
-              _helpButton(
-                '바깥 탭 무시',
-                title: 'closeOnInteractOutside=false',
-                description: '시트를 닫으면 함께 닫혀야 해요.',
-                dismissOutside: false,
-                variant: SeedButtonVariant.neutralWeak,
-              ),
-              _button('시트 닫기', () => Navigator.pop(ctx)),
-            ],
+      child: FocusTraversalGroup(
+        policy: WidgetOrderTraversalPolicy(),
+        child: Focus(
+          autofocus: true,
+          skipTraversal: true,
+          includeSemantics: false,
+          child: Builder(
+            builder: (context) => GestureDetector(
+              excludeFromSemantics: true,
+              onTap: Focus.of(context).requestFocus,
+              child: sheet,
+            ),
           ),
         ),
       ),
@@ -2527,12 +2902,15 @@ class _HelpBubbleDemoPageState extends State<_HelpBubbleDemoPage> {
           children: [
             _section(
               'Trigger 너비: ${triggerWidth.round()}%',
-              Slider(
+              SeedSlider(
+                semanticsLabel: 'Trigger 너비',
+                semanticsValueFormatter: (value, _) => '${value.round()}%',
                 min: 20,
                 max: 100,
-                divisions: 80,
-                value: triggerWidth,
-                onChanged: (next) => setState(() => triggerWidth = next),
+                step: 1,
+                values: [triggerWidth],
+                onValuesChange: (next) =>
+                    setState(() => triggerWidth = next.single),
               ),
             ),
             FractionallySizedBox(
@@ -2633,16 +3011,16 @@ class _PopoverDemoPage extends StatefulWidget {
   State<_PopoverDemoPage> createState() => _PopoverDemoPageState();
 }
 
-/// `GroupHeading`, `Section` and the page padding of the official ActivityPopover.
-Widget _popoverScroll(BuildContext context, List<Widget> children) => ListView(
-  padding: EdgeInsets.fromLTRB(
-    20,
-    0,
-    20,
-    MediaQuery.sizeOf(context).height * 0.4,
-  ),
-  children: children,
-);
+Widget _popoverScroll(BuildContext context, List<Widget> sections) =>
+    SpaDemoScrollView(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        0,
+        20,
+        MediaQuery.sizeOf(context).height * 0.4,
+      ),
+      sections: sections,
+    );
 
 Widget _popoverGroup(BuildContext context, String title) => Container(
   margin: const EdgeInsets.only(top: 40),
@@ -2652,12 +3030,15 @@ Widget _popoverGroup(BuildContext context, String title) => Container(
       top: BorderSide(color: context.seedColor.stroke.neutralMuted),
     ),
   ),
-  child: Text(
-    title,
-    style: TextStyle(
-      fontSize: 15,
-      fontWeight: FontWeight.bold,
-      color: context.seedColor.fg.brand,
+  child: Semantics(
+    headingLevel: 2,
+    child: Text(
+      title,
+      style: TextStyle(
+        fontSize: 15,
+        fontWeight: FontWeight.bold,
+        color: context.seedColor.fg.brand,
+      ),
     ),
   ),
 );
@@ -2712,6 +3093,15 @@ class _PopoverDemoPageState extends State<_PopoverDemoPage> {
   bool outerOpen = false;
   final List<String> eventLog = [];
 
+  // The ListView can dispose the trigger while the activity is still mounted.
+  final _keepMemo = TextEditingController();
+
+  @override
+  void dispose() {
+    _keepMemo.dispose();
+    super.dispose();
+  }
+
   SeedOverlaySide _side(String value) => switch (value.split('-').first) {
     'top' => SeedOverlaySide.top,
     'left' => SeedOverlaySide.left,
@@ -2748,6 +3138,77 @@ class _PopoverDemoPageState extends State<_PopoverDemoPage> {
     });
   }
 
+  Widget _placementDemo(BuildContext context, BoxConstraints constraints) {
+    final typography = context.seedTypography;
+    double labelWidth(String text, TextStyle style) => TextPainter.computeWidth(
+      text: TextSpan(
+        text: text,
+        style: DefaultTextStyle.of(context).style.merge(style),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    );
+
+    const gap = SeedDimension.x2;
+    final choiceWidth =
+        labelWidth('bottom-start', typography.t3Bold) +
+        SeedButtonSize.xsmall.padding.horizontal;
+    final columns = ((constraints.maxWidth + gap) / (choiceWidth + gap))
+        .floor()
+        .clamp(1, 3);
+    final label = 'placement=$placement';
+    final side = _side(placement);
+    final horizontal =
+        side == SeedOverlaySide.left || side == SeedOverlaySide.right;
+    // The centered trigger leaves the same space on both sides. If neither
+    // can fit the confirmation button, let the card flip above/below instead.
+    double buttonWidth(String text) =>
+        labelWidth(text, typography.t4Bold) +
+        SeedButtonSize.medium.padding.horizontal;
+    final screenWidth =
+        MediaQuery.sizeOf(context).width -
+        MediaQuery.paddingOf(context).horizontal;
+    final sideRoom = (screenWidth - buttonWidth(label)) / 2 - 16 - 8;
+    final useVertical = horizontal && sideRoom < buttonWidth('확인') + gap;
+    return _column([
+      // A top placement can overlap the choices. Keep Tab in row order
+      // instead of sorting them together with the floating card's action.
+      FocusTraversalGroup(
+        policy: WidgetOrderTraversalPolicy(),
+        child: _column([
+          for (var row = 0; row < placements.length; row += columns)
+            Row(
+              spacing: gap,
+              children: [
+                for (final value in placements.skip(row).take(columns))
+                  Expanded(
+                    child: _button(
+                      value,
+                      () => setState(() => placement = value),
+                      size: SeedButtonSize.xsmall,
+                      variant: placement == value
+                          ? SeedButtonVariant.neutralSolid
+                          : SeedButtonVariant.neutralWeak,
+                    ),
+                  ),
+              ],
+            ),
+        ], gap: gap),
+      ),
+      Center(
+        child: _popoverButton(
+          label,
+          triggerKey: const ValueKey('popover-placement-demo'),
+          title: placement,
+          placement: useVertical ? 'bottom' : placement,
+          showCloseButton: false,
+          closeOnInteractOutside: false,
+          bodyText: '요청 placement: $placement',
+        ),
+      ),
+    ], gap: gap);
+  }
+
   Widget _popoverButton(
     String label, {
     Key? triggerKey,
@@ -2757,18 +3218,19 @@ class _PopoverDemoPageState extends State<_PopoverDemoPage> {
     String placement = 'bottom',
     bool flip = true,
     bool slide = true,
-    bool lazyMount = false,
+    bool lazyMount = true,
     bool unmountOnExit = false,
     bool closeOnInteractOutside = true,
     bool showCloseButton = true,
-    bool closeOnFocusOut = true,
     bool? open,
     SeedOverlayOpenChanged? onOpenChange,
     String footerLabel = '확인',
+    VoidCallback? onFooterPressed,
     String? semanticsLabel,
     double maxWidth = 480,
     double? fixedWidth,
     double maxHeight = 600,
+    double? bodyMaxHeight,
     WidgetBuilder? customBody,
     bool fullWidth = false,
   }) => SeedPopoverTrigger(
@@ -2782,7 +3244,6 @@ class _PopoverDemoPageState extends State<_PopoverDemoPage> {
     lazyMount: lazyMount,
     unmountOnExit: unmountOnExit,
     closeOnInteractOutside: closeOnInteractOutside,
-    closeOnFocusOut: closeOnFocusOut,
     maxWidth: maxWidth,
     maxHeight: maxHeight,
     triggerBuilder: (ctx, isOpen, toggle) => SizedBox(
@@ -2796,6 +3257,7 @@ class _PopoverDemoPageState extends State<_PopoverDemoPage> {
       semanticsLabel: semanticsLabel,
       descriptionText: description,
       showCloseButton: showCloseButton,
+      bodyMaxHeight: bodyMaxHeight,
       maxWidth: fixedWidth ?? maxWidth,
       maxHeight: maxHeight,
       // In the width=400px example React specifies the content width, not
@@ -2804,13 +3266,19 @@ class _PopoverDemoPageState extends State<_PopoverDemoPage> {
       body:
           customBody?.call(overlayContext) ??
           Text(bodyText ?? 'Header / Body / Footer 구조를 가진 기본 Popover입니다.'),
-      footer: Align(
-        alignment: Alignment.centerRight,
-        child: _button(
-          footerLabel,
-          () =>
-              SeedOverlayScope.maybeOf(overlayContext)
-                  ?.close(SeedOverlayDismissReason.action),
+      // The short actions fit the minimum card width. Give auto sizing
+      // a finite footer width while letting wider bodies stretch the slot.
+      footer: SizedBox(
+        width: 320 - 2 * SeedDimension.x6,
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: _button(
+            footerLabel,
+            onFooterPressed ??
+                () =>
+                    SeedOverlayScope.maybeOf(overlayContext)
+                        ?.close(SeedOverlayDismissReason.action),
+          ),
         ),
       ),
     ),
@@ -2856,6 +3324,7 @@ class _PopoverDemoPageState extends State<_PopoverDemoPage> {
   }
 
   Widget _nestedPopovers() => SeedPopoverTrigger(
+    lazyMount: true,
     open: outerOpen,
     onOpenChange: (next, reason) {
       setState(() => outerOpen = next);
@@ -2867,26 +3336,27 @@ class _PopoverDemoPageState extends State<_PopoverDemoPage> {
       descriptionText: '여기서 안쪽 popover를 열 수 있어요',
       showCloseButton: true,
       body: const Text('Escape / 바깥 클릭 / 닫기 버튼으로 각각 닫아보세요.'),
-      footer: _popoverButton(
-        '안쪽 popover',
-        title: '안쪽 레이어',
-        placement: 'bottom-end',
-        onOpenChange: (next, reason) => _record('nested', next, reason),
-        customBody: (innerCtx) => _column([
-          const Text(
-            '아래 버튼으로 부모 레이어를 먼저 닫으면, 남아 있던 이 popover가 cascadeDismiss로 닫힙니다.',
-          ),
-          _button('바깥 popover 닫기', () {
+      footer: Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: _popoverButton(
+          '안쪽 popover',
+          title: '안쪽 레이어',
+          placement: 'bottom-end',
+          onOpenChange: (next, reason) => _record('nested', next, reason),
+          bodyText:
+              '아래 버튼으로 부모 레이어를 먼저 닫으면, 남아 있던 이 popover가 cascadeDismiss로 닫힙니다.',
+          footerLabel: '바깥 popover 닫기',
+          onFooterPressed: () {
             setState(() => outerOpen = false);
             _record('outer', false, null);
-          }),
-        ]),
+          },
+        ),
       ),
     ),
   );
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => _overlayDemoScaffold(
     backgroundColor: context.seedColor.bg.layerDefault,
     appBar: SeedTopNavigation(
       title: spaHasEmptyAppBarLeft(context)
@@ -2895,6 +3365,7 @@ class _PopoverDemoPageState extends State<_PopoverDemoPage> {
       titleText: spaHasEmptyAppBarLeft(context) ? null : 'Popover',
       actions: [
         SeedPopoverTrigger(
+          lazyMount: true,
           align: SeedOverlayAlign.end,
           triggerBuilder: (ctx, open, toggle) => SeedTopNavigationIconButton(
             semanticsLabel: '도움말',
@@ -2903,14 +3374,18 @@ class _PopoverDemoPageState extends State<_PopoverDemoPage> {
           ),
           builder: (ctx) => SeedPopover(
             titleText: 'AppBar 트리거',
+            showCloseButton: true,
             body: const Text(
               '상단 safe-area 바로 아래에서 열립니다. 노치가 있는 기기에서 잘리지 않는지 확인하세요.',
             ),
-            footer: _button(
-              '확인',
-              () =>
-                  SeedOverlayScope.maybeOf(ctx)
-                      ?.close(SeedOverlayDismissReason.action),
+            footer: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: _button(
+                '확인',
+                () =>
+                    SeedOverlayScope.maybeOf(ctx)
+                        ?.close(SeedOverlayDismissReason.action),
+              ),
             ),
           ),
         ),
@@ -2921,8 +3396,8 @@ class _PopoverDemoPageState extends State<_PopoverDemoPage> {
         ),
       ],
     ),
-    body: spaSideSafeArea(
-      _popoverScroll(context, [
+    body: _popoverScroll(context, [
+      _column([
         _popoverGroup(context, '기본'),
         _popoverSection(
           hint: 'title, description, 닫기 버튼이 모두 있는 기본 구성입니다.',
@@ -2935,285 +3410,317 @@ class _PopoverDemoPageState extends State<_PopoverDemoPage> {
             ),
           ),
         ),
-        _popoverSection(
-          hint: 'title이 없으면 aria-labelledby를 붙이지 않고 aria-label을 이름으로 씁니다. description만 있으면 aria-describedby만 연결됩니다.',
-          '헤더 구성과 접근 가능한 이름',
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              _popoverButton(
-                '닫기 버튼 없음',
-                title: 'showCloseButton=false',
-                showCloseButton: false,
-                bodyText: 'Escape 키, 바깥 클릭, 확인 버튼으로 닫을 수 있습니다.',
-              ),
-              _popoverButton(
-                '설명만',
-                title: '',
-                description: '이 popover는 title이 없습니다.',
-                bodyText: 'aria-describedby만 Description을 가리켜야 합니다.',
-              ),
-              _popoverButton(
-                '헤더 없음',
-                title: '',
-                semanticsLabel: '필터',
-                showCloseButton: false,
-                bodyText: 'Header 슬롯 자체가 렌더되지 않습니다.',
-                footerLabel: '적용',
-              ),
-            ],
+      ], gap: 0),
+      _popoverSection(
+        hint: 'title이 없으면 aria-labelledby를 붙이지 않고 aria-label을 이름으로 씁니다. description만 있으면 aria-describedby만 연결됩니다.',
+        '헤더 구성과 접근 가능한 이름',
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _popoverButton(
+              '닫기 버튼 없음',
+              title: 'showCloseButton=false',
+              showCloseButton: false,
+              bodyText: 'Escape 키, 바깥 클릭, 확인 버튼으로 닫을 수 있습니다.',
+            ),
+            _popoverButton(
+              '설명만',
+              title: '',
+              semanticsLabel: '설명 전용',
+              description: '이 popover는 title이 없습니다.',
+              bodyText: 'aria-describedby만 Description을 가리켜야 합니다.',
+            ),
+            _popoverButton(
+              '헤더 없음',
+              title: '',
+              semanticsLabel: '필터',
+              showCloseButton: false,
+              bodyText: 'Header 슬롯 자체가 렌더되지 않습니다.',
+              footerLabel: '적용',
+            ),
+          ],
+        ),
+      ),
+      _popoverGroup(context, '배치'),
+      _popoverSection(
+        hint: '열어둔 채로 placement를 바꿔보세요. 공간이 좁으면 요청한 방향과 다르게 열릴 수 있어요.',
+        'placement 12종',
+        LayoutBuilder(builder: _placementDemo),
+      ),
+      _popoverSection(
+        hint: 'popover를 열어둔 채 값을 바꾸면 재배치가 실시간으로 보입니다.',
+        'positioning 옵션',
+        _column([
+          SeedSwitch(
+            label: 'flip',
+            checked: flip,
+            onCheckedChange: (v) => setState(() => flip = v),
           ),
-        ),
-        _popoverGroup(context, '배치'),
-        _popoverSection(
-          hint: '열어둔 채로 placement를 바꿔보세요. 요청한 배치와 실제 배치는 다를 수 있고, 적용된 값은 content의 data-side / data-alignment에 찍힙니다.',
-          'placement 12종',
-          _column([
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (var row = 0; row < placements.length; row += 3)
-                  SizedBox(
-                    width: MediaQuery.sizeOf(context).width - 40,
-                    child: Row(
-                      children: [
-                        for (var i = row; i < row + 3; i++) ...[
-                          if (i > row) const SizedBox(width: 8),
-                          Expanded(
-                            child: _button(
-                              placements[i],
-                              () => setState(() => placement = placements[i]),
-                              size: SeedButtonSize.xsmall,
-                              variant: placement == placements[i]
-                                  ? SeedButtonVariant.neutralSolid
-                                  : SeedButtonVariant.neutralWeak,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-            Center(
-              child: _popoverButton(
-                'placement=$placement',
-                triggerKey: const ValueKey('popover-placement-demo'),
-                title: placement,
-                placement: placement,
-                showCloseButton: false,
-                closeOnInteractOutside: false,
-                closeOnFocusOut: false,
-                bodyText: '요청 placement: $placement',
-              ),
-            ),
-          ]),
-        ),
-        _popoverSection(
-          hint: 'popover를 열어둔 채 값을 바꾸면 재배치가 실시간으로 보입니다.',
-          'positioning 옵션',
-          _column([
-            SeedSwitch(
-              label: 'flip',
-              checked: flip,
-              onCheckedChange: (v) => setState(() => flip = v),
-            ),
-            SeedSwitch(
-              label: 'slide',
-              checked: slide,
-              onCheckedChange: (v) => setState(() => slide = v),
-            ),
-            // React wraps the trigger in a centered flex Row.
-            Center(
-              child: _popoverButton(
-                '옵션 적용 popover',
-                title: 'positioning',
-                placement: 'top',
-                flip: flip,
-                slide: slide,
-                closeOnInteractOutside: false,
-                bodyText: 'flip $flip / slide $slide',
-              ),
-            ),
-          ]),
-        ),
-        _popoverGroup(context, '콘텐츠'),
-        _popoverSection(
-          hint: 'Body가 max-height를 넘으면 스크롤되고, 스크롤 시 상단 divider와 하단 scroll fog가 나타납니다.',
-          '긴 콘텐츠 스크롤',
-          _popoverButton(
-            '약관 동의',
-            title: '약관 동의',
-            description: '아래 내용을 확인해주세요',
-            customBody: (ctx) => _column([
-              for (var i = 1; i <= 24; i++)
-                Text('$i. 본문이 길어지면 Body만 스크롤되고 Header / Footer는 고정됩니다.'),
-            ], gap: 7),
+          SeedSwitch(
+            label: 'slide',
+            checked: slide,
+            onCheckedChange: (v) => setState(() => slide = v),
           ),
-        ),
-        _popoverSection(
-          hint: 'Content는 width / maxWidth를, Body는 maxHeight / paddingX를 받습니다.',
-          '크기 style props',
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              _popoverButton(
-                'width 고정',
-                title: 'width=400px',
-                fixedWidth: 400,
-                bodyText: '콘텐츠 길이와 무관하게 너비가 고정됩니다.',
-              ),
-              _popoverButton(
-                'Body 높이 제한',
-                title: 'maxHeight=120px',
-                maxWidth: 360,
-                // React's maxHeight belongs to PopoverBody; the header and
-                // footer remain outside that cap.
-                customBody: (ctx) => ConstrainedBox(
-                  key: const ValueKey('popover-body-max-height-120'),
-                  constraints: const BoxConstraints(maxHeight: 120),
-                  child: SingleChildScrollView(
-                    child: _column([
-                      for (var i = 1; i <= 12; i++)
-                        Text('$i. 좌우 padding과 최대 높이를 직접 지정한 Body입니다.'),
-                    ]),
-                  ),
-                ),
-              ),
-            ],
+          // React wraps the trigger in a centered flex Row.
+          Center(
+            child: _popoverButton(
+              '옵션 적용 popover',
+              title: 'positioning',
+              placement: 'top',
+              flip: flip,
+              slide: slide,
+              closeOnInteractOutside: false,
+              bodyText: 'flip $flip / slide $slide',
+            ),
           ),
+        ]),
+      ),
+      _popoverGroup(context, '콘텐츠'),
+      _popoverSection(
+        hint: 'Body가 max-height를 넘으면 스크롤되고, 스크롤 시 상단 divider와 하단 scroll fog가 나타납니다.',
+        '긴 콘텐츠 스크롤',
+        _popoverButton(
+          '약관 동의',
+          title: '약관 동의',
+          footerLabel: '동의',
+          description: '아래 내용을 확인해주세요',
+          customBody: (ctx) => _column([
+            for (var i = 1; i <= 24; i++)
+              Text('$i. 본문이 길어지면 Body만 스크롤되고 Header / Footer는 고정됩니다.'),
+          ], gap: 0),
         ),
-        _popoverGroup(context, '상태'),
-        _popoverSection(
-          hint: 'trigger / closeButton / escapeKeyDown / interactOutside / focusOut을 확인해보세요. Tab으로 바깥으로 이동하면 focusOut이 기록됩니다. cascadeDismiss는 안쪽 popover를 열어둔 채 아래 버튼으로 바깥을 직접 닫아야 나옵니다.',
-          'onOpenChange reason + 중첩 dismiss',
-          _column([
-            // React wraps the trigger in a centered flex Row.
-            Center(child: _nestedPopovers()),
-            // React log box: bg.neutralWeak, 12px monospace entries and a
-            // 13px fg.neutralSubtle placeholder (hintStyle).
-            Container(
-              constraints: const BoxConstraints(minHeight: 120),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: context.seedColor.bg.neutralWeak,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: _column(
-                eventLog.isEmpty
-                    ? [
+      ),
+      _popoverSection(
+        hint: 'Content는 width / maxWidth를, Body는 maxHeight / paddingX를 받습니다.',
+        '크기 style props',
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _popoverButton(
+              'width 고정',
+              title: 'width=400px',
+              fixedWidth: 400,
+              bodyText: '콘텐츠 길이와 무관하게 너비가 고정됩니다.',
+            ),
+            _popoverButton(
+              'Body 높이 제한',
+              title: 'maxHeight=120px',
+              maxWidth: 360,
+              // React's maxHeight belongs to PopoverBody; the header and
+              // footer remain outside that cap.
+              bodyMaxHeight: 120,
+              customBody: (ctx) => _column([
+                for (var i = 1; i <= 12; i++)
+                  Text('$i. 좌우 padding과 최대 높이를 직접 지정한 Body입니다.'),
+              ], gap: 0),
+            ),
+          ],
+        ),
+      ),
+      _popoverGroup(context, '상태'),
+      _popoverSection(
+        hint: 'trigger / closeButton / escapeKeyDown / interactOutside / focusOut을 확인해보세요. Tab으로 바깥으로 이동하면 focusOut이 기록됩니다. cascadeDismiss는 안쪽 popover를 열어둔 채 아래 버튼으로 바깥을 직접 닫아야 나옵니다.',
+        'onOpenChange reason + 중첩 dismiss',
+        _column([
+          // React wraps the trigger in a centered flex Row.
+          Center(child: _nestedPopovers()),
+          // React log box: bg.neutralWeak, 12px monospace entries and a
+          // 13px fg.neutralSubtle placeholder (hintStyle).
+          Container(
+            constraints: const BoxConstraints(minHeight: 120),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: context.seedColor.bg.neutralWeak,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: _column(
+              eventLog.isEmpty
+                  ? [
+                      Text(
+                        '아직 이벤트가 없습니다.',
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.5,
+                          color: context.seedColor.fg.neutralSubtle,
+                        ),
+                      ),
+                    ]
+                  : [
+                      for (final entry in eventLog)
                         Text(
-                          '아직 이벤트가 없습니다.',
-                          style: TextStyle(
-                            fontSize: 13,
-                            height: 1.5,
-                            color: context.seedColor.fg.neutralSubtle,
+                          entry,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontFamily: 'monospace',
                           ),
                         ),
-                      ]
-                    : [
-                        for (final entry in eventLog)
-                          Text(
-                            entry,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontFamily: 'monospace',
-                            ),
-                          ),
-                      ],
-                gap: 4,
+                    ],
+              gap: 4,
+            ),
+          ),
+        ]),
+      ),
+      _popoverSection(
+        hint: '바깥을 눌러도 닫히지 않습니다. Escape와 닫기 버튼은 그대로 동작합니다.',
+        'closeOnInteractOutside=false',
+        _popoverButton(
+          '바깥 클릭 무시',
+          title: 'closeOnInteractOutside=false',
+          closeOnInteractOutside: false,
+          bodyText: '바깥 아무 데나 눌러보세요.',
+        ),
+      ),
+      _popoverSection(
+        hint: '입력값을 적고 닫았다 다시 열어보세요. 기본값은 content를 남겨 입력과 스크롤 위치를 유지하고, unmountOnExit은 닫을 때 버립니다.',
+        'lazyMount / unmountOnExit',
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _popoverButton(
+              '기본 (유지)',
+              title: '상태 유지',
+              maxWidth: 320,
+              customBody: (ctx) => SeedTextField(
+                controller: _keepMemo,
+                label: '메모',
+                placeholder: '적고 닫아보세요',
               ),
             ),
-          ]),
+            _popoverButton(
+              'unmountOnExit',
+              unmountOnExit: true,
+              title: '상태 초기화',
+              maxWidth: 320,
+              customBody: (ctx) =>
+                  const SeedTextField(label: '메모', placeholder: '닫으면 사라집니다'),
+            ),
+            _popoverButton(
+              'lazyMount=false',
+              lazyMount: false,
+              title: '선마운트',
+              bodyText: '열기 전에도 content가 DOM에 있습니다.',
+            ),
+          ],
         ),
-        _popoverSection(
-          hint: '바깥을 눌러도 닫히지 않습니다. Escape와 닫기 버튼은 그대로 동작합니다.',
-          'closeOnInteractOutside=false',
-          _popoverButton(
-            '바깥 클릭 무시',
-            title: 'closeOnInteractOutside=false',
-            closeOnInteractOutside: false,
-            bodyText: '바깥 아무 데나 눌러보세요.',
-          ),
+      ),
+      _popoverGroup(context, '레이어'),
+      _popoverSection(
+        hint: 'BottomSheet / Dialog 안에서 열고, 스크림 위로 올라오는지와 닫을 때 focus가 어디로 돌아가는지 확인하세요.',
+        '다른 레이어 위의 popover',
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _button('BottomSheet 안에서', _openLayerSheet),
+            _button('Dialog 안에서', _openLayerDialog),
+          ],
         ),
-        _popoverSection(
-          hint: '입력값을 적고 닫았다 다시 열어보세요. 기본값은 content를 남겨 입력과 스크롤 위치를 유지하고, unmountOnExit은 닫을 때 버립니다.',
-          'lazyMount / unmountOnExit',
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              _popoverButton(
-                '기본 (유지)',
-                lazyMount: true,
-                title: '상태 유지',
-                customBody: (ctx) =>
-                    const SeedTextField(label: '메모', placeholder: '적고 닫아보세요'),
-              ),
-              _popoverButton(
-                'unmountOnExit',
-                unmountOnExit: true,
-                title: '상태 초기화',
-                customBody: (ctx) =>
-                    const SeedTextField(label: '메모', placeholder: '닫으면 사라집니다'),
-              ),
-              _popoverButton(
-                'lazyMount=false',
-                lazyMount: false,
-                title: '선마운트',
-                bodyText: '열기 전에도 content가 DOM에 있습니다.',
-              ),
-            ],
-          ),
+      ),
+      _popoverGroup(context, '포커스'),
+      _popoverSection(
+        hint: 'trigger 앞뒤에 focusable을 둬서 Tab / Shift+Tab 순회와 닫은 뒤 focus 복귀를 관찰합니다.',
+        'focus 경계',
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _button('이전 버튼', () {}),
+            _popoverButton(
+              '가운데 trigger',
+              title: '경계 테스트',
+              bodyText: 'Tab / Shift+Tab이 dialog 안에서 어떻게 도는지 봅니다.',
+            ),
+            _button('다음 버튼', () {}),
+          ],
         ),
-        _popoverGroup(context, '레이어'),
-        _popoverSection(
-          hint: 'BottomSheet / Dialog 안에서 열고, 스크림 위로 올라오는지와 닫을 때 focus가 어디로 돌아가는지 확인하세요.',
-          '다른 레이어 위의 popover',
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              _button('BottomSheet 안에서', _openLayerSheet),
-              _button('Dialog 안에서', _openLayerDialog),
-            ],
-          ),
-        ),
-        _popoverGroup(context, '포커스'),
-        _popoverSection(
-          hint: 'trigger 앞뒤에 focusable을 둬서 Tab / Shift+Tab 순회와 닫은 뒤 focus 복귀를 관찰합니다.',
-          'focus 경계',
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              _button('이전 버튼', () {}),
-              _popoverButton(
-                '가운데 trigger',
-                title: '경계 테스트',
-                bodyText: 'Tab / Shift+Tab이 dialog 안에서 어떻게 도는지 봅니다.',
-              ),
-              _button('다음 버튼', () {}),
-            ],
-          ),
-        ),
-      ]),
-    ),
+      ),
+    ]),
   );
+}
+
+bool get _nativeMobile =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS);
+
+Widget _sheetInput(Widget child, {bool includeWeb = false}) {
+  if (!_nativeMobile && !(kIsWeb && includeWeb)) return child;
+  return Actions(
+    actions: {EditableTextTapOutsideIntent: _SheetTapOutsideAction()},
+    child: child,
+  );
+}
+
+// Observe the focused editor's outside touch without competing with controls
+// or scrolling. EditableText supplies the node even for uncontrolled fields.
+class _SheetTapOutsideAction extends Action<EditableTextTapOutsideIntent> {
+  @override
+  Object? invoke(EditableTextTapOutsideIntent intent) {
+    final down = intent.pointerDownEvent;
+    if (down.kind != PointerDeviceKind.touch) {
+      return callingAction?.invoke(intent);
+    }
+    final focus = intent.focusNode;
+    if (!focus.hasPrimaryFocus) return null;
+    // A semantics tap supplies only a synthetic down with no pointer ID.
+    // It is already a completed action and will never send an up event.
+    if (down.pointer == 0) {
+      focus.unfocus();
+      return null;
+    }
+    final slop = computeHitSlop(
+      down.kind,
+      MediaQuery.gestureSettingsOf(focus.context!),
+    );
+    final router = GestureBinding.instance.pointerRouter;
+
+    // Stop tracking at the first excursion, even if a drag returns to start.
+    void track(PointerEvent event) {
+      final moved = (event.position - down.position).distance > slop;
+      if (!moved && event is! PointerCancelEvent && event is! PointerUpEvent) {
+        return;
+      }
+      router.removeRoute(down.pointer, track);
+      if (!moved && event is PointerUpEvent && focus.hasPrimaryFocus) {
+        focus.unfocus();
+      }
+    }
+
+    router.addRoute(down.pointer, track);
+    return null;
+  }
+}
+
+void _revealPlaygroundInput(GlobalKey sheetKey) {
+  final focused = FocusManager.instance.primaryFocus?.context;
+  if (focused == null || !focused.mounted) return;
+  final sheet = focused.findAncestorWidgetOfExactType<SeedBottomSheet>();
+  if (sheet?.key == sheetKey) {
+    Scrollable.ensureVisible(focused, alignment: .5);
+  }
 }
 
 /// Measures the live sheet after layout, including changes caused by the IME.
 class _SheetMetrics extends StatefulWidget {
-  const _SheetMetrics({required this.sheetKey});
+  const _SheetMetrics({
+    super.key,
+    required this.sheetKey,
+    required this.footerKey,
+    required this.keyboardInset,
+    required this.onMeasure,
+  });
+  final void Function(double height, double bodyHeight) onMeasure;
   final GlobalKey sheetKey;
+  final GlobalKey? footerKey;
+  final double keyboardInset;
   @override
   State<_SheetMetrics> createState() => _SheetMetricsState();
 }
@@ -3236,11 +3743,47 @@ class _SheetMetricsState extends State<_SheetMetrics>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       pending = false;
       if (!mounted) return;
-      final box = widget.sheetKey.currentContext?.findRenderObject();
-      if (box is! RenderBox || !box.hasSize) return;
-      final rect = box.localToGlobal(Offset.zero) & box.size;
-      if (rect != bounds) setState(() => bounds = rect);
+      _readBounds(notifyLayout: true);
     });
+  }
+
+  @override
+  void didUpdateWidget(_SheetMetrics oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    measure();
+  }
+
+  // Snap positions arrive after layout. Only refresh the readout here so
+  // dragging never triggers the keyboard's focused-input reveal.
+  void refreshPosition() {
+    if (!pending) _readBounds(notifyLayout: false);
+  }
+
+  void _readBounds({required bool notifyLayout}) {
+    final box = widget.sheetKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    if (notifyLayout) {
+      final body = Scrollable.of(context).position;
+      var fittedHeight = rect.height;
+      final footer = widget.footerKey?.currentContext;
+      if (footer != null) {
+        // The footer viewport includes its padding. Its bottom excludes any
+        // blank space in an expanded sheet after the content reflows.
+        final viewport =
+            Scrollable.of(footer).context.findRenderObject() as RenderBox;
+        fittedHeight =
+            viewport.localToGlobal(Offset.zero, ancestor: box).dy +
+            viewport.size.height +
+            body.maxScrollExtent +
+            MediaQuery.paddingOf(context).bottom;
+      }
+      widget.onMeasure(fittedHeight, body.viewportDimension);
+    }
+    if (rect == bounds) return;
+    // The new readout can wrap and change the body extent.
+    if (notifyLayout) measure();
+    setState(() => bounds = rect);
   }
 
   @override
@@ -3251,12 +3794,24 @@ class _SheetMetricsState extends State<_SheetMetrics>
 
   @override
   Widget build(BuildContext context) {
-    measure();
-    return Text(
-      bounds == null
-          ? 'sheet metrics: measuring'
-          : 'sheet top ${bounds!.top.round()}px · bottom ${bounds!.bottom.round()}px · height ${bounds!.height.round()}px',
-    );
+    final rect = bounds;
+    if (rect == null) {
+      measure();
+      return const Text('sheet metrics: measuring');
+    }
+    final visibleBottom =
+        MediaQuery.sizeOf(context).height - widget.keyboardInset;
+    final contact = widget.keyboardInset == 0
+        ? '(keyboard down)'
+        : (rect.bottom - visibleBottom).abs() <= 1
+        ? 'ok'
+        : '⚠ NOT ON KEYBOARD';
+    return _column(gap: 0, [
+      Text(
+        'sheet top ${rect.top.round()}px · bottom ${rect.bottom.round()}px · height ${rect.height.round()}px',
+      ),
+      Text('top ${rect.top < 0 ? "⚠ CLIPPED" : "ok"} · bottom $contact'),
+    ]);
   }
 }
 
@@ -3264,10 +3819,14 @@ class _SheetMetricsState extends State<_SheetMetrics>
 class _RoutePresence extends StatefulWidget {
   const _RoutePresence({
     required this.keepMounted,
+    required this.onDim,
+    this.dialog = false,
     required this.child,
     this.onUnmount,
   });
   final bool keepMounted;
+  final ValueChanged<double> onDim;
+  final bool dialog;
   final Widget child;
   final VoidCallback? onUnmount;
   @override
@@ -3275,30 +3834,52 @@ class _RoutePresence extends StatefulWidget {
 }
 
 class _RoutePresenceState extends State<_RoutePresence> {
-  bool wasActive = true;
+  bool? wasActive;
+
   @override
   Widget build(BuildContext context) {
-    final active = ModalRoute.isCurrentOf(context) ?? true;
-    if (wasActive && !active && !widget.keepMounted) {
-      final route = ModalRoute.of(context);
+    final route = ModalRoute.of(context);
+    // A closing route already has its own exit transition.
+    final active = route == null || route.isCurrent || !route.isActive;
+    final returning = wasActive == false && active && !widget.keepMounted;
+    if (wasActive != active) {
+      wasActive = active;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        // Reset a covered Activity, not a popped modal. Its completed Future
-        // may already have disposed the draft controller during the exit.
-        if (mounted && !wasActive && (route?.isActive ?? false)) {
+        if (!mounted || wasActive != active) return;
+        widget.onDim(active ? 1 : 0);
+        if (!active && !widget.keepMounted && route.isActive) {
           widget.onUnmount?.call();
         }
       });
     }
-    wasActive = active;
-    if (widget.keepMounted) {
-      return Offstage(offstage: !active, child: widget.child);
-    }
-    if (!active) return const SizedBox.shrink();
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 250),
-      builder: (_, opacity, child) => Opacity(opacity: opacity, child: child),
-      child: widget.child,
+    if (!active && !widget.keepMounted) return const SizedBox.shrink();
+    // Keep a stable subtree when the switch changes on the active screen.
+    return IgnorePointer(
+      ignoring: !active,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: returning ? 0 : 1, end: 1),
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : widget.dialog
+            ? SeedDuration.d4
+            : SeedDuration.d6,
+        builder: (_, progress, child) {
+          final remaining = 1 - SeedCurves.enterExpressive.transform(progress);
+          return widget.dialog
+              ? Opacity(
+                  opacity: progress,
+                  child: Transform.scale(
+                    scale: 1 + .3 * remaining,
+                    child: child,
+                  ),
+                )
+              : FractionalTranslation(
+                  translation: Offset(0, remaining),
+                  child: child,
+                );
+        },
+        child: widget.child,
+      ),
     );
   }
 }

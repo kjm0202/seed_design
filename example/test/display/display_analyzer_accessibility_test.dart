@@ -1,3 +1,5 @@
+import 'dart:ui' show CheckedState, SemanticsRole;
+
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,6 +31,321 @@ Future<void> _open(
 }
 
 void main() {
+  testWidgets('owner badge uses the sheet body and footer insets once', (
+    tester,
+  ) async {
+    await _open(tester, '/badge', size: const Size(390, 844));
+    final trigger = find
+        .byWidgetPredicate(
+          (w) => w is SeedBadgeAction && w.semanticsLabel == '집주인 인증 안내',
+        )
+        .first;
+    expect(
+      find.descendant(of: trigger, matching: find.byIcon(Icons.info_outline)),
+      findsOneWidget,
+    );
+    await tester.ensureVisible(trigger);
+    await tester.pumpAndSettle();
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    final confirm = find.widgetWithText(SeedButton, '확인');
+    expect(tester.getRect(confirm).left, 16);
+    expect(tester.getRect(confirm).right, 374);
+    expect(
+      tester.widget<SeedBottomSheet>(find.byType(SeedBottomSheet)).content,
+      isA<Text>(),
+    );
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(find.text('집주인 인증 매물'), findsNothing);
+  });
+
+  testWidgets(
+    'result image is named separately and refresh moves the content',
+    (tester) async {
+      await _open(tester, '/result-section', size: const Size(390, 844));
+      expect(find.semantics.byLabel('다이아몬드'), findsOne);
+      final title = find.text('완료되었어요');
+      final top = tester.getTopLeft(title).dy;
+      final pull = await tester.startGesture(
+        tester.getCenter(find.byType(SeedPullToRefresh)),
+      );
+      await pull.moveBy(const Offset(0, 24));
+      await tester.pump();
+      await pull.moveBy(const Offset(0, 200));
+      await tester.pump();
+      await pull.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(tester.getTopLeft(title).dy, closeTo(top + 88, 1));
+      expect(
+        tester
+            .widget<SeedProgressCircle>(find.byType(SeedProgressCircle))
+            .value,
+        isNull,
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(title).dy, top);
+    },
+    semanticsEnabled: true,
+  );
+
+  testWidgets(
+    'overflowing avatar columns keep their own diameters and gutters',
+    (tester) async {
+      await _open(tester, '/avatar', size: const Size(390, 844));
+      await tester.tap(find.byType(DropdownButton<String>));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('All').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('All').last);
+      await tester.pumpAndSettle();
+      final avatars = find.byType(SeedAvatar);
+      expect(avatars, findsNWidgets(10));
+      for (var i = 1; i < 10; i++) {
+        expect(
+          tester.getTopLeft(avatars.at(i)).dx -
+              tester.getTopRight(avatars.at(i - 1)).dx,
+          16,
+        );
+      }
+    },
+  );
+
+  testWidgets('All rows share spare height and scroll with a minimum gap', (
+    tester,
+  ) async {
+    await _open(tester, '/toggle-button', size: const Size(390, 844));
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.byType(DropdownButton<String>).at(i));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('All').last);
+      await tester.pumpAndSettle();
+    }
+    final buttons = find.byType(SeedToggleButton);
+    expect(buttons, findsNWidgets(4));
+    double rowStep() =>
+        tester.getTopLeft(buttons.at(2)).dy -
+        tester.getTopLeft(buttons.first).dy;
+    expect(
+      rowStep(),
+      closeTo((tester.getSize(find.byKey(_preview)).height - 16) / 2, 0.1),
+    );
+    await tester.tap(buttons.at(2));
+    await tester.pumpAndSettle();
+    expect(tester.widget<SeedToggleButton>(buttons.at(2)).pressed, isTrue);
+    tester.view.physicalSize = const Size(390, 250);
+    await tester.pumpAndSettle();
+    expect(rowStep(), tester.getSize(buttons.at(1)).height + 16);
+    await tester.drag(find.byKey(_preview), const Offset(0, -90));
+    await tester.pumpAndSettle();
+    expect(buttons.at(2).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets(
+    'scale groups and specimens use nested headings and aligned buttons',
+    (tester) async {
+      await _open(tester, '/scale-feedback');
+      for (final (label, level) in [
+        ('SEED 컴포넌트', 2),
+        ('ActionButton — size', 3),
+      ]) {
+        expect(
+          tester.getSemantics(find.text(label)).getSemanticsData().headingLevel,
+          level,
+        );
+      }
+      final panel = find.byKey(
+        const ValueKey('scale-feedback-panel:ActionButton — size:0'),
+      );
+      final buttons = find.descendant(
+        of: panel,
+        matching: find.byType(SeedButton),
+      );
+      expect(buttons, findsNWidgets(SeedButtonSize.values.length));
+      expect(
+        tester.getCenter(buttons.first).dy,
+        tester.getCenter(buttons.last).dy,
+      );
+    },
+    semanticsEnabled: true,
+  );
+
+  testWidgets('list radio navigation leaves the standalone selection intact', (
+    tester,
+  ) async {
+    await _open(tester, '/scale-feedback', size: const Size(540, 1500));
+    await tester.ensureVisible(find.text('RadioGroupItem'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('ListItem 안의 RadioGroup')).role,
+      SemanticsRole.radioGroup,
+    );
+    await tester.tap(find.text('Radiomark 2'));
+    await tester.pumpAndSettle();
+    for (final label in ['RadioGroupItem', 'Radiomark 2', 'Radiomark 1']) {
+      expect(
+        tester
+            .getSemantics(find.widgetWithText(SeedPressable, label))
+            .flagsCollection
+            .isChecked,
+        label == 'Radiomark 1' ? CheckedState.isFalse : CheckedState.isTrue,
+      );
+    }
+  }, semanticsEnabled: true);
+
+  testWidgets('FAQ sections are level two headings', (tester) async {
+    await _open(tester, '/accordion');
+    for (final label in ['Inline', 'Separated']) {
+      await tester.ensureVisible(find.text(label));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSemantics(find.text(label)).getSemanticsData().headingLevel,
+        2,
+      );
+    }
+  }, semanticsEnabled: true);
+
+  testWidgets('interest help has a specific accessible name', (tester) async {
+    await _open(tester, '/badge');
+    final badges = find.byWidgetPredicate(
+      (widget) => widget is SeedBadge && widget.label.startsWith('t1 '),
+    );
+    expect(
+      tester.getTopLeft(badges.at(1)).dy -
+          tester.getBottomLeft(badges.first).dy,
+      8,
+    );
+    expect(
+      tester.getTopLeft(find.text('Prefix').first).dy -
+          tester.getBottomLeft(badges.last).dy,
+      16,
+    );
+    final action = find.byWidgetPredicate(
+      (w) => w is SeedBadgeAction && w.semanticsLabel == '관심 등록 안내',
+    );
+    expect(action, findsNWidgets(2));
+    expect(
+      find.descendant(of: action, matching: find.byIcon(Icons.info_outline)),
+      findsNWidgets(2),
+    );
+    await tester.ensureVisible(action.first);
+    await tester.pumpAndSettle();
+    final named = find.semantics.byLabel('관심 등록 안내');
+    expect(named, findsAtLeast(1));
+    expect(named.evaluate().first.flagsCollection.isButton, isTrue);
+  }, semanticsEnabled: true);
+
+  for (final (route, bottom) in [
+    ('/scale-feedback', 56),
+    ('/badge', 40),
+    ('/tag-group', 40),
+    ('/accordion', 16),
+  ]) {
+    testWidgets('$route reserves the correct end inset', (tester) async {
+      await _open(tester, route, bottomPadding: 24);
+      expect(
+        tester
+            .widget<ListView>(find.byType(ListView).first)
+            .padding!
+            .resolve(TextDirection.ltr)
+            .bottom,
+        bottom,
+      );
+    });
+  }
+
+  for (final reduced in [true, false]) {
+    testWidgets(
+      'manual feedback follows measured size and reduced motion ($reduced)',
+      (tester) async {
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            FakeAccessibilityFeatures(disableAnimations: reduced);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+        await _open(tester, '/scale-feedback');
+        for (final label in ['순수 CSS', 'scale-feedback 상수']) {
+          final text = find.text(label);
+          await tester.ensureVisible(text);
+          await tester.pumpAndSettle();
+          final button = find.widgetWithText(SeedPressable, label);
+          final size = tester.getSize(button);
+          final surface = find.descendant(
+            of: button,
+            matching: find.byType(AnimatedContainer),
+          );
+          Color? color() =>
+              (tester.widget<AnimatedContainer>(surface).decoration
+                      as BoxDecoration)
+                  .color;
+          final initial = color();
+          final focus = Focus.of(tester.element(text));
+          focus.requestFocus();
+          await tester.pumpAndSettle();
+          expect(focus.hasPrimaryFocus, isTrue);
+          final gesture = await tester.startGesture(tester.getCenter(text));
+          await tester.pumpAndSettle();
+          expect(color(), isNot(initial));
+          final scale = tester.widget<AnimatedScale>(
+            find.ancestor(of: text, matching: find.byType(AnimatedScale)).first,
+          );
+          expect(
+            scale.scale,
+            closeTo(
+              SeedScaleCalculator.calculateScale(
+                width: size.width,
+                height: size.height,
+                disableAnimations: reduced,
+              ),
+              0.00001,
+            ),
+          );
+          await gesture.up();
+          await tester.pumpAndSettle();
+          expect(color(), initial);
+        }
+      },
+    );
+  }
+
+  testWidgets('both reaction sizes inherit the 18px prefix icon', (
+    tester,
+  ) async {
+    await _open(tester, '/reaction-button');
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All').last);
+    await tester.pumpAndSettle();
+    final buttons = find.byType(SeedReactionButton);
+    expect(buttons, findsNWidgets(2));
+    for (var index = 0; index < 2; index++) {
+      final button = buttons.at(index);
+      final icon = tester.widget<SeedReactionButton>(button).prefixIcon!;
+      expect(
+        tester.getSize(
+          find.descendant(of: button, matching: find.byWidget(icon)),
+        ),
+        const Size.square(18),
+      );
+    }
+  });
+
+  testWidgets('All sizes share the toggle preview width equally', (
+    tester,
+  ) async {
+    await _open(tester, '/toggle-button', size: const Size(400, 900));
+    await tester.tap(find.byType(DropdownButton<String>).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All').last);
+    await tester.pumpAndSettle();
+    final buttons = find.byType(SeedToggleButton);
+    expect(buttons, findsNWidgets(2));
+    expect(tester.getTopLeft(buttons.first).dx, 16);
+    expect(tester.getTopLeft(buttons.last).dx, 208);
+  });
+
   testWidgets('names the 24px ScaleFeedback button', (tester) async {
     await _open(tester, '/scale-feedback');
 
@@ -39,6 +356,11 @@ void main() {
     final button = find
         .descendant(of: stage, matching: find.byType(SeedPressable))
         .first;
+    expect(tester.getSize(button), const Size.square(24));
+    expect(
+      tester.getSize(find.widgetWithText(SeedPressable, '300px 바')),
+      const Size(300, 44),
+    );
     final data = tester.getSemantics(button).getSemanticsData();
     expect(data.label, '24px 정사각');
     expect(data.flagsCollection.isButton, isTrue);
@@ -57,7 +379,7 @@ void main() {
     preceding.requestFocus();
     await tester.pump();
     expect(preceding.hasPrimaryFocus, isTrue);
-    for (final label in [first, second]) {
+    for (final label in [find.text('ref만'), first, second]) {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pumpAndSettle();
       expect(Focus.of(tester.element(label)).hasPrimaryFocus, isTrue);
@@ -81,6 +403,12 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await tester.pumpAndSettle();
     expect(tester.widget<SeedCheckbox>(checkbox).checked, isFalse);
+    expect(
+      tester
+          .widget<SeedCheckbox>(find.widgetWithText(SeedCheckbox, '이중 축소'))
+          .checked,
+      isTrue,
+    );
   }, semanticsEnabled: true);
 
   testWidgets('keeps passive press feedback and the mark opt-out', (

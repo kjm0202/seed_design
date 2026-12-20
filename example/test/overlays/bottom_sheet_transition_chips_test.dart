@@ -1,18 +1,15 @@
 import 'dart:ui' show CheckedState;
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 import 'package:seed_design_example/stackflow_spa/spa_history.dart';
 import 'package:seed_design_example/stackflow_spa/stackflow_spa.dart';
 
+import '../support/example_test_fonts.dart';
+
 void main() {
-  setUpAll(() async {
-    await (FontLoader(
-      'WantedSans',
-    )..addFont(rootBundle.load('assets/fonts/WantedSansVariable.ttf'))).load();
-  });
+  setUpAll(loadExampleTestFonts);
 
   for (final scale in [2.0, 3.0]) {
     testWidgets('bottom sheet transition options at ${scale}x', (tester) async {

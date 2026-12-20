@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:ui' show SemanticsValidationResult;
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
@@ -10,7 +11,10 @@ import 'package:seed_design/seed_design.dart';
 import '../support/attachment_showcase.dart';
 
 class _ObservedFile extends DropItemFile {
-  _ObservedFile(super.path, this.byteCount, {this.contents});
+  // A browser object URL carries no filename. Real file selectors pass it
+  // separately, while desktop implementations can also read it from the path.
+  _ObservedFile(super.path, this.byteCount, {this.contents, super.mimeType})
+    : super(name: path);
 
   final int byteCount;
   final Uint8List? contents;
@@ -85,13 +89,15 @@ Future<_Picker> _openAttachmentDemo(WidgetTester tester) async {
   return picker;
 }
 
-Future<void> _chooseFile(WidgetTester tester) async {
+Future<void> _chooseFile(
+  WidgetTester tester, [
+  String label = _allFiles,
+]) async {
   final trigger = find
-      .descendant(of: _input(_allFiles), matching: find.byType(SeedPressable))
+      .descendant(of: _input(label), matching: find.byType(SeedPressable))
       .first;
   await tester.tap(trigger);
-  await tester.pump();
-  await tester.pump();
+  await pumpFileReads(tester);
 }
 
 void _expectHeaderRead(_ObservedFile file) {
@@ -102,6 +108,61 @@ void _expectHeaderRead(_ObservedFile file) {
 }
 
 void main() {
+  testWidgets('Field Integration describes the file selection button', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(440, 1600);
+    addTearDown(tester.view.reset);
+    await openShowcaseRoute(tester, '/attachment-display-field');
+    final field = find.byWidgetPredicate(
+      (widget) =>
+          widget is SeedAttachmentDisplayField &&
+          widget.label == 'Field Integration',
+    );
+    final button = find.descendant(
+      of: field,
+      matching: find.bySemanticsLabel('파일 선택'),
+    );
+    final data = tester.getSemantics(button).getSemanticsData();
+    expect(data.flagsCollection.isButton, isTrue);
+    expect(data.validationResult, SemanticsValidationResult.invalid);
+    expect(data.hint, 'label·description·errorMessage 전달\n사진을 1장 이상 등록해 주세요.');
+  });
+
+  testWidgets(
+    'Form keeps accepted images pending and serializes Files as objects',
+    (tester) async {
+      final picker = await _openAttachmentDemo(tester);
+      tester.state<NavigatorState>(find.byType(Navigator)).pushNamed('/form');
+      await tester.pumpAndSettle();
+      const label = '첨부 파일';
+      await tester.ensureVisible(_field(label));
+      for (final name in ['first.png', 'second.png']) {
+        picker.file = _ObservedFile(
+          name,
+          attachmentPng.length,
+          contents: attachmentPng,
+        );
+        await _chooseFile(tester, label);
+      }
+      await tester.pump(const Duration(seconds: 2));
+      final input = tester.widget<SeedAttachmentInput>(_input(label));
+      expect(input.items, hasLength(2));
+      expect(
+        input.items.map((item) => item.status),
+        everyElement(SeedAttachmentStatus.pending),
+      );
+      expect(input.onRetry, isNull);
+      await tester.tap(find.widgetWithText(SeedButton, '제출'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SeedSnackbar>(find.byType(SeedSnackbar)).message,
+        contains('"attachments":[{},{}]'),
+      );
+    },
+  );
+
   testWidgets('chooser and drop render files after header-only reads', (
     tester,
   ) async {
@@ -119,14 +180,30 @@ void main() {
     expect(chosenEntry.type, SeedAttachmentType.file);
     expect(chosenEntry.imageProvider, isNull);
     expect(chosenEntry.name, 'picked.mp4');
-    expect(chosenEntry.sizeText, '8192.0 KB');
+    expect(chosenEntry.sizeText, '8 MB');
 
     const dropLabel = 'AttachmentDropzone (all files)';
     final dropped = _ObservedFile('dropped.mp4', 4 * 1024 * 1024);
     final target = tester.widget<DropTarget>(
-      find.ancestor(of: _field(dropLabel), matching: find.byType(DropTarget)),
+      find.descendant(of: _field(dropLabel), matching: find.byType(DropTarget)),
     );
     expect(target.enable, isTrue);
+    final zone = find.descendant(
+      of: _field(dropLabel),
+      matching: find.byType(SeedAttachmentDropzone),
+    );
+    expect(target.child, isA<SeedAttachmentDropzone>());
+    final event = DropEventDetails(
+      localPosition: Offset.zero,
+      globalPosition: Offset.zero,
+    );
+    target.onDragEntered!(event);
+    await tester.pump();
+    expect(tester.widget<SeedAttachmentDropzone>(zone).isDraggingOver, isTrue);
+    target.onDragExited!(event);
+    await tester.pump();
+    expect(tester.widget<SeedAttachmentDropzone>(zone).isDraggingOver, isFalse);
+    target.onDragEntered!(event);
     target.onDragDone!(
       DropDoneDetails(
         files: [dropped],
@@ -134,9 +211,9 @@ void main() {
         globalPosition: Offset.zero,
       ),
     );
-    await tester.pump();
-    await tester.pump();
+    await pumpFileReads(tester);
 
+    expect(tester.widget<SeedAttachmentDropzone>(zone).isDraggingOver, isFalse);
     _expectHeaderRead(dropped);
     final droppedEntry = tester
         .widget<SeedAttachmentInput>(_input(dropLabel))
@@ -145,7 +222,7 @@ void main() {
     expect(droppedEntry.type, SeedAttachmentType.file);
     expect(droppedEntry.imageProvider, isNull);
     expect(droppedEntry.name, 'dropped.mp4');
-    expect(droppedEntry.sizeText, '4096.0 KB');
+    expect(droppedEntry.sizeText, '4 MB');
     expect(find.byType(SeedProgressCircle), findsNWidgets(2));
 
     await tester.pump(const Duration(milliseconds: 1400));
@@ -165,17 +242,55 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('8192.0 KB'), findsOneWidget);
+    expect(find.text('8 MB'), findsOneWidget);
     expect(
       find.byWidgetPredicate(
         (widget) => widget is Text && widget.semanticsLabel == 'dropped.mp4',
       ),
       findsOneWidget,
     );
-    expect(find.text('4096.0 KB'), findsOneWidget);
+    expect(find.text('4 MB'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('all files displays PNG metadata in bytes', (tester) async {
+    final picker = await _openAttachmentDemo(tester);
+    picker.file = _ObservedFile(
+      'file.png',
+      attachmentPng.length,
+      contents: attachmentPng,
+    );
+    await _chooseFile(tester);
+    final item = tester
+        .widget<SeedAttachmentInput>(_input(_allFiles))
+        .items
+        .single;
+    expect(item.type, SeedAttachmentType.file);
+    expect(item.imageProvider, isNull);
+    expect(item.sizeText, '${attachmentPng.length} B');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'Explicit empty and non-image MIME reject a PNG in the image chooser',
+    (tester) async {
+      final picker = await _openAttachmentDemo(tester);
+      const label = 'AttachmentInput (image/*)';
+      for (final mime in ['', 'text/plain']) {
+        picker.file = _ObservedFile(
+          'picture.png',
+          attachmentPng.length,
+          contents: attachmentPng,
+          mimeType: mime,
+        );
+        await _chooseFile(tester, label);
+        await tester.pumpAndSettle();
+        expect(_controller(tester, label).items, isEmpty);
+        expect(find.textContaining('이미지 파일만 첨부'), findsOneWidget);
+      }
+    },
+  );
 
   testWidgets('previews small images and keeps oversized image entries', (
     tester,
@@ -187,9 +302,10 @@ void main() {
       attachmentPng.length,
       contents: attachmentPng,
     );
+    const label = 'AttachmentInput (image/*)';
     picker.file = small;
-    await _chooseFile(tester);
-    final input = _input(_allFiles);
+    await _chooseFile(tester, label);
+    final input = _input(label);
     final smallEntry = tester.widget<SeedAttachmentInput>(input).items.single;
     expect(smallEntry.type, SeedAttachmentType.image);
     expect(smallEntry.imageProvider, isA<MemoryImage>());
@@ -198,7 +314,7 @@ void main() {
 
     final large = _ObservedFile('large.png', 10 * 1024 * 1024 + 1);
     picker.file = large;
-    await _chooseFile(tester);
+    await _chooseFile(tester, label);
     _expectHeaderRead(large);
     final largeEntry = tester.widget<SeedAttachmentInput>(input).items.last;
     expect(largeEntry.name, 'large.png');

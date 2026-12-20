@@ -137,8 +137,24 @@ class _SpaDemoHomePageState extends State<SpaDemoHomePage> {
   int _tabIndex = 0;
   Set<String> _categories = {};
   final Set<String> _categoryDraft = {};
+  VoidCallback? _dismissFilterNotice;
+
+  void _showFilterNotice() {
+    _dismissFilterNotice = SeedSnackbarProvider.of(context).show(
+      child: SeedSnackbar(
+        message: '카테고리로만 필터링할 수 있어요',
+        variant: SeedSnackbarVariant.critical,
+        actionLabel: '확인',
+        onAction: () {},
+      ),
+    );
+  }
 
   Future<void> _openCategorySheet() async {
+    // The app-level snackbar would cover the sheet's confirmation button.
+    _dismissFilterNotice?.call();
+    _dismissFilterNotice = null;
+
     // React FilterBottomSheet owns `selectedOptions` separately from the
     // committed filter and retains it across the immediate Escape/reopen
     // sequence. This draft belongs to the Demo Home page, not a modal route.
@@ -227,17 +243,7 @@ class _SpaDemoHomePageState extends State<SpaDemoHomePage> {
                       Icons.keyboard_arrow_down_rounded,
                       size: 18,
                     ),
-                    // ActivityDemoHome uses a SnackbarProvider adapter. A
-                    // ScaffoldMessenger snackbar is layered below the SPA's
-                    // active Navigator route, so its action cannot be tapped.
-                    onPressed: () => SeedSnackbarProvider.of(context).show(
-                      child: SeedSnackbar(
-                        message: '카테고리로만 필터링할 수 있어요',
-                        variant: SeedSnackbarVariant.critical,
-                        actionLabel: '확인',
-                        onAction: () {},
-                      ),
-                    ),
+                    onPressed: _showFilterNotice,
                   ),
                 ],
               ],
@@ -258,65 +264,68 @@ class _SpaDemoHomePageState extends State<SpaDemoHomePage> {
   Widget _articleItem(SpaArticle article) {
     final typography = context.seedTypography;
     final colors = context.seedColor;
-    return InkWell(
-      onTap: () =>
-          widget.navigate('ActivityDemoArticleDetail', arguments: article.id),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const SeedAvatar(size: SeedAvatarSize.size20),
-                const SizedBox(width: 6),
-                // React ArticleListItem nests the author in a growing HStack.
-                // At 2x system text on narrow screens the author must shrink
-                // and wrap rather than force the surrounding Row to overflow.
-                Flexible(
-                  child: Text(article.author, style: typography.t4Medium),
-                ),
-              ],
-            ),
-            // React ArticleListItem uses gap=x2_5 between author and copy.
-            const SizedBox(height: 10),
-            Text(
-              article.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: typography.t5Bold,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              article.content,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: typography.t4Regular.copyWith(
-                color: colors.fg.neutralMuted,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (article.isPopular)
-                  const SeedBadge(
-                    label: '인기',
-                    variant: SeedBadgeVariant.outline,
-                    tone: SeedBadgeTone.brand,
+    return Semantics(
+      button: true,
+      child: InkWell(
+        onTap: () =>
+            widget.navigate('ActivityDemoArticleDetail', arguments: article.id),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const SeedAvatar(size: SeedAvatarSize.size20),
+                  const SizedBox(width: 6),
+                  // React ArticleListItem nests the author in a growing HStack.
+                  // At 2x system text on narrow screens the author must shrink
+                  // and wrap rather than force the surrounding Row to overflow.
+                  Flexible(
+                    child: Text(article.author, style: typography.t4Medium),
                   ),
-                SeedTagGroup(
-                  size: SeedTagGroupSize.t4,
-                  items: [
-                    SeedTagItem(label: spaCategories[article.categoryId]!),
-                    const SeedTagItem(label: '서초2동'),
-                    SeedTagItem(label: _articleDate(article.createdAt)),
-                  ],
+                ],
+              ),
+              // React ArticleListItem uses gap=x2_5 between author and copy.
+              const SizedBox(height: 10),
+              Text(
+                article.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: typography.t5Bold,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                article.content,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: typography.t4Regular.copyWith(
+                  color: colors.fg.neutralMuted,
                 ),
-              ],
-            ),
-          ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (article.isPopular)
+                    const SeedBadge(
+                      label: '인기',
+                      variant: SeedBadgeVariant.outline,
+                      tone: SeedBadgeTone.brand,
+                    ),
+                  SeedTagGroup(
+                    size: SeedTagGroupSize.t4,
+                    items: [
+                      SeedTagItem(label: spaCategories[article.categoryId]!),
+                      const SeedTagItem(label: '서초2동'),
+                      SeedTagItem(label: _articleDate(article.createdAt)),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -345,7 +354,12 @@ class _SpaDemoHomePageState extends State<SpaDemoHomePage> {
                     alignment: isCupertino
                         ? Alignment.center
                         : Alignment.centerLeft,
-                    child: Text('Demo', style: context.seedTypography.t6Bold),
+                    child: Text(
+                      'Demo',
+                      style: context.seedTypography.t6Bold,
+                      textScaler: MediaQuery.textScalerOf(context)
+                          .clamp(minScaleFactor: 1, maxScaleFactor: 1.2),
+                    ),
                   ),
                 ),
               ),
@@ -362,14 +376,16 @@ class _SpaDemoHomePageState extends State<SpaDemoHomePage> {
                 carousel: true,
                 dynamicHeight: false,
                 children: [
-                  SingleChildScrollView(
-                    key: const PageStorageKey<String>('demo-recommendations'),
-                    // AppScreen's layerOffsetBottom=safeArea reserves its
-                    // bottom inset inside the scrollport, not below the bar.
-                    padding: EdgeInsets.only(
-                      bottom: MediaQuery.paddingOf(context).bottom,
+                  FocusTraversalGroup(
+                    child: SingleChildScrollView(
+                      key: const PageStorageKey<String>('demo-recommendations'),
+                      // AppScreen's layerOffsetBottom=safeArea reserves its
+                      // bottom inset inside the scrollport, not below the bar.
+                      padding: EdgeInsets.only(
+                        bottom: MediaQuery.paddingOf(context).bottom,
+                      ),
+                      child: _recommendations(),
                     ),
-                    child: _recommendations(),
                   ),
                   // TabsContent in the React recipe owns overflow-y:auto even
                   // for the empty-subscription panel. A fixed PageView with an
@@ -420,20 +436,37 @@ class SpaArticleDetailPage extends StatefulWidget {
 }
 
 class _SpaArticleDetailPageState extends State<SpaArticleDetailPage> {
+  // The bundled image usually resolves immediately. A static placeholder
+  // also leaves a failed asset in a stable state.
+  static const _placeholder = TickerMode(
+    enabled: false,
+    child: SeedSkeleton(borderRadius: BorderRadius.zero),
+  );
   final ScrollController _scroll = ScrollController();
   final TextEditingController _comment = TextEditingController();
   String _sort = 'popular';
   bool _isHeroVisible = true;
 
+  double _heroExtent = 0;
+
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(() {
-      final visible = _scroll.offset < MediaQuery.sizeOf(context).width;
-      if (visible != _isHeroVisible && mounted) {
-        setState(() => _isHeroVisible = visible);
-      }
-    });
+    _scroll.addListener(_updateTone);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _heroExtent =
+        MediaQuery.sizeOf(context).width -
+        MediaQuery.paddingOf(context).horizontal;
+    _isHeroVisible = !_scroll.hasClients || _scroll.offset <= _heroExtent;
+  }
+
+  void _updateTone() {
+    final visible = _scroll.offset <= _heroExtent;
+    if (visible != _isHeroVisible) setState(() => _isHeroVisible = visible);
   }
 
   @override
@@ -509,101 +542,123 @@ class _SpaArticleDetailPageState extends State<SpaArticleDetailPage> {
             ),
         ],
       ),
-      body: ListView(
-        controller: _scroll,
-        padding: EdgeInsets.zero,
-        children: [
-          AspectRatio(
-            aspectRatio: 1,
-            child: Image.asset(
-              'assets/peng.jpeg',
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => const SeedSkeleton(),
+      body: spaSideSafeArea(
+        ListView(
+          controller: _scroll,
+          padding: EdgeInsets.zero,
+          children: [
+            AspectRatio(
+              aspectRatio: 1,
+              child: Image.asset(
+                'assets/peng.jpeg',
+                fit: BoxFit.cover,
+                semanticLabel: 'penguin',
+                frameBuilder: (_, child, frame, _) =>
+                    frame == null ? _placeholder : child,
+                errorBuilder: (_, _, _) => _placeholder,
+              ),
             ),
-          ),
-          Padding(
-            // React hero→content gap=x4 and detail bottom pb=x4.
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (article.isPopular) ...[
-                  const SeedBadge(
-                    label: '인기',
-                    tone: SeedBadgeTone.brand,
-                    variant: SeedBadgeVariant.outline,
-                    size: SeedBadgeSize.large,
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                Text(article.title, style: typography.t7Bold),
-                const SizedBox(height: 8),
-                Text(
-                  article.content,
-                  style: typography.articleBody.copyWith(
-                    color: colors.fg.neutralMuted,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    const SeedAvatar(size: SeedAvatarSize.size20),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(article.author, style: typography.t4Medium),
+            Padding(
+              // React hero→content gap=x4 and detail bottom pb=x4.
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (article.isPopular) ...[
+                    const SeedBadge(
+                      label: '인기',
+                      tone: SeedBadgeTone.brand,
+                      variant: SeedBadgeVariant.outline,
+                      size: SeedBadgeSize.large,
                     ),
-                    SeedTagGroup(
-                      size: SeedTagGroupSize.t3,
-                      items: [
-                        SeedTagItem(label: spaCategories[article.categoryId]!),
-                        SeedTagItem(label: _articleDate(article.createdAt)),
+                    const SizedBox(height: 12),
+                  ],
+                  SeedArticle(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Semantics(
+                          container: true,
+                          header: true,
+                          headingLevel: 1,
+                          child: Text(article.title, style: typography.t7Bold),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          article.content,
+                          style: typography.articleBody.copyWith(
+                            color: colors.fg.neutralMuted,
+                          ),
+                        ),
                       ],
                     ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                const SeedCallout(
-                  prefixIcon: Icon(Icons.info_rounded),
-                  description: '따뜻한 댓글을 남겨주세요.',
-                ),
-                const SizedBox(height: 12),
-                SeedSegmentedControl<String>(
-                  semanticsLabel: '댓글 정렬 방식',
-                  value: _sort,
-                  segments: const [
-                    SeedSegment(value: 'popular', label: '인기'),
-                    SeedSegment(value: 'latest', label: '최근'),
-                  ],
-                  onValueChange: (v) => setState(() => _sort = v),
-                ),
-                const SizedBox(height: 12),
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 12),
-                  child: SeedResultSection(
-                    size: SeedResultSectionSize.medium,
-                    title: '댓글 없음',
-                    description: '댓글이 없습니다.',
                   ),
-                ),
-                const SizedBox(height: 12),
-                SeedTextField.textarea(
-                  controller: _comment,
-                  label: '댓글',
-                  placeholder: '저는…',
-                  maxGraphemeCount: 200,
-                ),
-                const SizedBox(height: 12),
-                SeedButton(
-                  label: '게시',
-                  variant: SeedButtonVariant.neutralSolid,
-                  size: SeedButtonSize.large,
-                  isFullWidth: true,
-                  onPressed: () {},
-                ),
-              ],
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      const SeedAvatar(size: SeedAvatarSize.size20),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(article.author, style: typography.t4Medium),
+                      ),
+                      SeedTagGroup(
+                        size: SeedTagGroupSize.t3,
+                        items: [
+                          SeedTagItem(
+                            label: spaCategories[article.categoryId]!,
+                          ),
+                          SeedTagItem(label: _articleDate(article.createdAt)),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+                  const SeedCallout(
+                    prefixIcon: Icon(Icons.info_rounded),
+                    description: '따뜻한 댓글을 남겨주세요.',
+                  ),
+                  const SizedBox(height: 12),
+                  SeedSegmentedControl<String>(
+                    semanticsLabel: '댓글 정렬 방식',
+                    value: _sort,
+                    segments: const [
+                      SeedSegment(value: 'popular', label: '인기'),
+                      SeedSegment(value: 'latest', label: '최근'),
+                    ],
+                    onValueChange: (v) => setState(() => _sort = v),
+                  ),
+                  const SizedBox(height: 12),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: SeedResultSection(
+                      size: SeedResultSectionSize.medium,
+                      title: '댓글 없음',
+                      description: '댓글이 없습니다.',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Semantics(
+                    container: true,
+                    child: SeedTextField.textarea(
+                      controller: _comment,
+                      label: '댓글',
+                      placeholder: '저는…',
+                      maxGraphemeCount: 200,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SeedButton(
+                    label: '게시',
+                    variant: SeedButtonVariant.neutralSolid,
+                    size: SeedButtonSize.large,
+                    isFullWidth: true,
+                    onPressed: () {},
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

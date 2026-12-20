@@ -1,10 +1,13 @@
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 import 'package:seed_design_example/stackflow_spa/stackflow_spa.dart';
+
+import '../support/example_test_fonts.dart';
 
 Future<void> _open(
   WidgetTester tester,
@@ -43,11 +46,7 @@ Finder _button(String label) => find.byWidgetPredicate(
 );
 
 void main() {
-  setUpAll(() async {
-    await (FontLoader(
-      'WantedSans',
-    )..addFont(rootBundle.load('assets/fonts/WantedSansVariable.ttf'))).load();
-  });
+  setUpAll(loadExampleTestFonts);
 
   const labelsByRoute = {
     '/transition-style': [
@@ -83,11 +82,32 @@ void main() {
           final button = _button(label);
           expect(button.hitTestable(), findsOneWidget);
           final bounds = tester.getRect(button);
-          expect(bounds.width, closeTo(math.min(width, 640) - 32, 0.01));
+          final contentWidth = entry.key == '/text-and-loading'
+              ? math.min(width, 640)
+              : width;
+          expect(bounds.width, closeTo(contentWidth - 32, 0.01));
           expect(bounds.center.dx, closeTo(width / 2, 0.01));
         }
       });
     }
+  }
+
+  for (final (route, label) in [
+    ('/detail', 'transitionStyle: fadeFromBottomAndroid'),
+    ('/pop-test', 'pop(2) — 한 번에 2개 → 깊이 -2'),
+  ]) {
+    testWidgets('$route preserves its action label at 320dp', (tester) async {
+      await _open(tester, route, physicalSize: const Size(320, 568));
+      final button = _button(label).hitTestable();
+      expect(button, findsOneWidget);
+      expect(tester.getRect(button).center.dx, closeTo(160, .01));
+      expect(find.bySemanticsLabel(label), findsOneWidget);
+      // Browser widget tests use Ahem in place of the bundled Wanted Sans.
+      if (!kIsWeb) {
+        final text = tester.renderObject<RenderParagraph>(find.text(label));
+        expect(text.didExceedMaxLines, isFalse);
+      }
+    });
   }
 
   testWidgets('refund starts without overflow in a Fold viewport', (
@@ -155,6 +175,11 @@ void main() {
     );
     final retry = _button('다시 시도');
     expect(retry.hitTestable(), findsOneWidget);
+    expect(
+      tester.getRect(retry).top -
+          tester.getRect(find.byType(SeedResultSection)).bottom,
+      16 + 12,
+    );
     expect(tester.getRect(retry).bottom, closeTo(844 - 34 - 8, 0.01));
     expect(tester.takeException(), isNull);
   });

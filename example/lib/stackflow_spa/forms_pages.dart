@@ -1,13 +1,18 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/semantics.dart' show SemanticsValidationResult;
 import 'package:file_selector/file_selector.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:mime/mime.dart';
 import 'package:seed_design/seed_design.dart';
 
+import 'showcase_grid.dart';
 import 'spa_routes.dart' show spaIsRootRoute;
 import 'spa_types.dart';
 
@@ -34,14 +39,8 @@ Widget? buildFormsPage(
       return const _TimePage();
     case 'ActivityWheelPicker':
       // The official ActivityWheelPicker is a sheet-only activity, not a
-      // page with an AppBar behind its scrim. Own the blank host surface so
-      // the SPA shell does not insert its generic navigation bar.
-      return SpaOwnScaffold(
-        child: Scaffold(
-          backgroundColor: context.seedColor.bg.layerDefault,
-          body: _WheelPage(goBack: goBack),
-        ),
-      );
+      // page with an AppBar behind its scrim. Keep the previous route visible.
+      return SpaOwnScaffold(child: _WheelPage(goBack: goBack));
     case 'ActivityAttachmentField':
       return const _AttachmentPage(display: false);
     case 'ActivityAttachmentDisplayField':
@@ -66,19 +65,31 @@ class _E2ETextareaAutoresizeScrollPage extends StatelessWidget {
   ).join('\n');
 
   @override
-  Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.all(20),
-    children: [
-      SeedTextField.textarea(label: '본문', defaultValue: _longValue),
-      const SizedBox(height: SeedDimension.x4),
-      SeedButton(
-        label: '게시',
-        size: SeedButtonSize.large,
-        variant: SeedButtonVariant.neutralSolid,
-        isFullWidth: true,
-        onPressed: () {},
+  Widget build(BuildContext context) => SingleChildScrollView(
+    // Include the padding in the scroll child's semantics bounds. Otherwise
+    // Web can clamp the old scroll offset to the button's bottom edge when
+    // a long selection is replaced, leaving its hit target below its paint.
+    child: Semantics(
+      container: true,
+      explicitChildNodes: true,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SeedTextField.textarea(label: '본문', defaultValue: _longValue),
+            const SizedBox(height: SeedDimension.x4),
+            SeedButton(
+              label: '게시',
+              size: SeedButtonSize.large,
+              variant: SeedButtonVariant.neutralSolid,
+              isFullWidth: true,
+              onPressed: () {},
+            ),
+          ],
+        ),
       ),
-    ],
+    ),
   );
 }
 
@@ -157,7 +168,6 @@ class _AnalyzerPageState extends State<_AnalyzerPage> {
 
   late final Map<String, List<String>> variantsMap;
   late final Map<String, String> selections;
-  bool showGrid = false;
 
   @override
   void initState() {
@@ -165,7 +175,7 @@ class _AnalyzerPageState extends State<_AnalyzerPage> {
     final isSwitch = widget.activity == 'ActivitySwitch';
     final isCheckbox = widget.activity == 'ActivityCheckbox';
     variantsMap = {
-      'size': isSwitch ? ['16', '24', '32'] : ['medium', 'large'],
+      'size': isSwitch ? ['16', '24', '32'] : ['large', 'medium'],
       if (!isSwitch) 'weight': ['regular', 'bold'],
       'tone': ['neutral', 'brand'],
       if (isSwitch || isCheckbox) 'checked': ['false', 'true'],
@@ -215,14 +225,8 @@ class _AnalyzerPageState extends State<_AnalyzerPage> {
         : SeedLabelWeight.regular;
     final disabled = variant['disabled'] == 'true';
     final checked = variant['checked'] == 'true';
-    // Each combination owns its uncontrolled state independently, like the
-    // React key={JSON.stringify(variants)} on each rendered component.
-    final key = ValueKey(
-      variant.entries.map((entry) => '${entry.key}=${entry.value}').join('|'),
-    );
     if (isSwitch) {
       return SeedSwitch(
-        key: key,
         label: _switchLabel,
         size: switch (size) {
           '16' => SeedSwitchSize.size16,
@@ -236,7 +240,6 @@ class _AnalyzerPageState extends State<_AnalyzerPage> {
     }
     if (isCheckbox) {
       return SeedCheckbox(
-        key: key,
         label: _checkboxLabel,
         size: size == 'large'
             ? SeedCheckboxSize.large
@@ -248,14 +251,13 @@ class _AnalyzerPageState extends State<_AnalyzerPage> {
       );
     }
     return SeedRadioGroup<String>(
-      key: key,
       defaultValue: 'a',
       enabled: !disabled,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (var i = 0; i < 3; i++) ...[
-            if (i > 0) const SizedBox(height: 12),
+            if (i > 0) const SizedBox(height: SeedDimension.x1),
             SeedRadio<String>(
               value: ['a', 'b', 'c'][i],
               label: _radioLabels[i],
@@ -274,6 +276,7 @@ class _AnalyzerPageState extends State<_AnalyzerPage> {
 
   @override
   Widget build(BuildContext context) {
+    final showGrid = ShowcaseGrid.of(context);
     final variants = combinations;
     final columns = gridColumns;
     // React uses repeat(N, 1fr) inside a 16px inset with N-1 16px gaps.
@@ -289,52 +292,35 @@ class _AnalyzerPageState extends State<_AnalyzerPage> {
             Expanded(
               child: Stack(
                 children: [
-                  if (showGrid)
+                  if (showGrid.value)
                     const Positioned.fill(
-                      child: CustomPaint(painter: _AnalyzerGridPainter()),
+                      child: CustomPaint(painter: ShowcaseGridPainter()),
                     ),
-                  SingleChildScrollView(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            for (
-                              var start = 0;
-                              start < variants.length;
-                              start += columns
-                            ) ...[
-                              if (start > 0) const SizedBox(height: 16),
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                  LayoutBuilder(
+                    builder: (context, preview) => SingleChildScrollView(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              minHeight: max(0.0, preview.maxHeight - 32),
+                            ),
+                            child: SizedBox(
+                              width: cellWidth * columns + 16 * (columns - 1),
+                              child: ShowcaseRows(
+                                columns: columns,
                                 children: [
-                                  for (
-                                    var index = start;
-                                    index <
-                                        min(start + columns, variants.length);
-                                    index++
-                                  ) ...[
-                                    if (index > start)
-                                      const SizedBox(width: 16),
-                                    // ComponentShowcase grid uses
-                                    // justify-items: start, so a variant
-                                    // keeps its intrinsic width up to the
-                                    // cell instead of being stretched.
-                                    SizedBox(
-                                      width: cellWidth,
-                                      child: Align(
-                                        alignment:
-                                            AlignmentDirectional.topStart,
-                                        child: renderVariant(variants[index]),
-                                      ),
+                                  for (final variant in variants)
+                                    Align(
+                                      key: ValueKey(jsonEncode(variant)),
+                                      alignment: AlignmentDirectional.topStart,
+                                      child: renderVariant(variant),
                                     ),
-                                  ],
                                 ],
                               ),
-                            ],
-                          ],
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -365,9 +351,9 @@ class _AnalyzerPageState extends State<_AnalyzerPage> {
                           _gridLabel,
                           SeedSwitch(
                             size: SeedSwitchSize.size24,
-                            checked: showGrid,
+                            checked: showGrid.value,
                             onCheckedChange: (checked) =>
-                                setState(() => showGrid = checked),
+                                showGrid.value = checked,
                             semanticsLabel: _gridLabel,
                           ),
                         ),
@@ -448,34 +434,6 @@ class _AnalyzerPageState extends State<_AnalyzerPage> {
   }
 }
 
-/// Matches the 16px / 64px checker grid in ComponentShowcase.css.ts.
-class _AnalyzerGridPainter extends CustomPainter {
-  const _AnalyzerGridPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    for (var x = 16.0; x < size.width; x += 16) {
-      final bold = x % 64 == 16;
-      canvas.drawLine(
-        Offset(x, 0),
-        Offset(x, size.height),
-        Paint()..color = Colors.grey.withValues(alpha: bold ? 0.28 : 0.12),
-      );
-    }
-    for (var y = 16.0; y < size.height; y += 16) {
-      final bold = y % 64 == 16;
-      canvas.drawLine(
-        Offset(0, y),
-        Offset(size.width, y),
-        Paint()..color = Colors.grey.withValues(alpha: bold ? 0.28 : 0.12),
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_AnalyzerGridPainter oldDelegate) => false;
-}
-
 class _QuantityPage extends StatefulWidget {
   const _QuantityPage();
   @override
@@ -492,7 +450,8 @@ class _QuantityPageState extends State<_QuantityPage> {
   bool removed = false;
   bool loading = false;
 
-  SeedQuantityPicker qty({
+  Widget qty({
+    String? label,
     int? value,
     int defaultValue = 2,
     int min = 1,
@@ -506,22 +465,35 @@ class _QuantityPageState extends State<_QuantityPage> {
     bool disabled = false,
     bool readOnly = false,
     bool invalid = false,
-  }) => SeedQuantityPicker(
-    value: value,
-    defaultValue: defaultValue,
-    min: min,
-    max: max,
-    step: step,
-    onValueChange: onChanged,
-    removable: removable,
-    onRemove: onRemove,
-    loading: loading,
-    incrementLoading: incrementLoading,
-    enabled: !disabled,
-    readOnly: readOnly,
-    invalid: invalid,
-    valueFormatter: (value) => '$value개',
-  );
+  }) {
+    final picker = SeedQuantityPicker(
+      value: value,
+      defaultValue: defaultValue,
+      min: min,
+      max: max,
+      step: step,
+      onValueChange: onChanged,
+      removable: removable,
+      onRemove: onRemove,
+      loading: loading,
+      incrementLoading: incrementLoading,
+      enabled: !disabled,
+      readOnly: readOnly,
+      invalid: invalid,
+      valueFormatter: (value) => '$value개',
+    );
+    if (label == null) return picker;
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      label: label,
+      enabled: disabled ? false : null,
+      validationResult: invalid
+          ? SemanticsValidationResult.invalid
+          : SemanticsValidationResult.none,
+      child: picker,
+    );
+  }
 
   @override
   Widget build(BuildContext context) => _scroll([
@@ -529,9 +501,9 @@ class _QuantityPageState extends State<_QuantityPage> {
       '범위 경계와 자릿수',
       '최솟값·중간값·최댓값에서 action 상태와 값 표시 너비를 확인합니다.',
       _wrap([
-        qty(min: 1, max: 999, defaultValue: 1),
-        qty(min: 1, max: 999, defaultValue: 10),
-        qty(min: 1, max: 999, defaultValue: 999),
+        qty(label: '최소 수량', min: 1, max: 999, defaultValue: 1),
+        qty(label: '중간 수량', min: 1, max: 999, defaultValue: 10),
+        qty(label: '최대 수량', min: 1, max: 999, defaultValue: 999),
       ]),
     ),
     _section(
@@ -539,6 +511,7 @@ class _QuantityPageState extends State<_QuantityPage> {
       '외부 상태 동기화와 step 단위 증감 동작을 확인합니다.',
       _wrap([
         qty(
+          label: '제어되는 수량',
           value: controlled,
           step: 5,
           onChanged: (value) => setState(() => controlled = value),
@@ -562,6 +535,7 @@ class _QuantityPageState extends State<_QuantityPage> {
               ),
             ])
           : qty(
+              label: '삭제 가능한 수량',
               value: removable,
               removable: true,
               onChanged: (value) => setState(() => removable = value),
@@ -577,14 +551,18 @@ class _QuantityPageState extends State<_QuantityPage> {
           variant: SeedButtonVariant.neutralWeak,
           onPressed: () => setState(() => loading = !loading),
         ),
-        qty(loading: loading),
-        qty(incrementLoading: loading),
+        qty(label: '전체 로딩 수량', loading: loading),
+        qty(label: '증가 로딩 수량', incrementLoading: loading),
       ]),
     ),
     _section(
       '상태',
       'disabled, readOnly, invalid 상태의 시각적·상호작용 차이를 확인합니다.',
-      _wrap([qty(disabled: true), qty(readOnly: true), qty(invalid: true)]),
+      _wrap([
+        qty(label: '비활성 수량', disabled: true),
+        qty(label: '읽기 전용 수량', readOnly: true),
+        qty(label: '오류 수량', invalid: true),
+      ]),
     ),
     _section(
       'Field 통합',
@@ -680,7 +658,7 @@ class _SegmentsPage extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 40),
+        const SizedBox(height: 32),
         Row(
           children: [
             Flexible(
@@ -726,6 +704,13 @@ class _SelectPageState extends State<_SelectPage> {
   String? submitted;
   String? formFruit;
   final formKey = GlobalKey<FormState>();
+  final _fruitFocus = FocusNode();
+
+  @override
+  void dispose() {
+    _fruitFocus.dispose();
+    super.dispose();
+  }
 
   // React HStack lets fixed-width Select wrappers shrink as flex items at
   // phone widths. A horizontal scroller here clips the second field entirely.
@@ -742,14 +727,14 @@ class _SelectPageState extends State<_SelectPage> {
     Widget Function(double width) control,
     String explanation, {
     double controlWidth = 220,
+    double maxReservedWidth = double.infinity,
   }) => LayoutBuilder(
     builder: (context, constraints) {
-      // The React HStack keeps the declared 200/220px control width when it
-      // fits; only shrink it to keep the adjacent explanation readable.
-      final resolvedWidth = min(
-        controlWidth,
-        max(0.0, constraints.maxWidth - 16 - 80),
-      );
+      // Reserve room for the long explanations as the HStack shrinks.
+      // The controlled example only needs space for its short value label.
+      final available = max(0.0, constraints.maxWidth - 16);
+      final reserved = min(available * 5 / 9, maxReservedWidth);
+      final resolvedWidth = min(controlWidth, available - reserved);
       return Row(
         children: [
           control(resolvedWidth),
@@ -781,6 +766,7 @@ class _SelectPageState extends State<_SelectPage> {
 
   Widget select({
     List<SeedSelectGroup<String>> groups = _fruitGroups,
+    FocusNode? focusNode,
     List<String>? initial,
     List<String>? selected,
     ValueChanged<List<String>>? onValueChange,
@@ -818,10 +804,14 @@ class _SelectPageState extends State<_SelectPage> {
           maxMenuHeight: menuHeight,
           formatValue: format,
         );
-        if (label == null && description == null && errorMessage == null) {
+        if (focusNode == null &&
+            label == null &&
+            description == null &&
+            errorMessage == null) {
           return control;
         }
         return SeedField(
+          focusNode: focusNode,
           label: label,
           required: required,
           disabled: !enabled,
@@ -869,11 +859,11 @@ class _SelectPageState extends State<_SelectPage> {
         ],
       ),
     ];
-    final many = [
+    List<SeedSelectGroup<String>> tracks(String prefix) => [
       SeedSelectGroup<String>(
         items: [
-          for (var i = 1; i <= 30; i++)
-            SeedSelectItem(value: 'track-$i', label: 'Track $i'),
+          for (var i = 0; i < 30; i++)
+            SeedSelectItem(value: '$prefix-$i', label: 'Track ${i + 1}'),
         ],
       ),
     ];
@@ -992,6 +982,7 @@ class _SelectPageState extends State<_SelectPage> {
           ),
           '값: ${value.isEmpty ? '없음' : value.join(', ')}',
           controlWidth: 200,
+          maxReservedWidth: 80,
         ),
       ),
       _selectSection(
@@ -1079,7 +1070,7 @@ class _SelectPageState extends State<_SelectPage> {
         'Many Items (Scroll)',
         select(
           semanticsLabel: '트랙',
-          groups: many,
+          groups: tracks('track'),
           placeholder: '트랙 선택',
           width: 220,
         ),
@@ -1089,7 +1080,7 @@ class _SelectPageState extends State<_SelectPage> {
         _selectExplanationRow(
           (width) => select(
             semanticsLabel: '트랙 높이 제한',
-            groups: many,
+            groups: tracks('capped'),
             menuHeight: 160,
             placeholder: '트랙 선택',
             width: width,
@@ -1117,6 +1108,7 @@ class _SelectPageState extends State<_SelectPage> {
                     isRequired: true,
                     child: select(
                       semanticsLabel: '과일 폼',
+                      focusNode: _fruitFocus,
                       width: 220,
                       errorMessage: field.errorText,
                       selected: formFruit == null ? const [] : [formFruit!],
@@ -1134,12 +1126,19 @@ class _SelectPageState extends State<_SelectPage> {
                   onPressed: () {
                     if (formKey.currentState!.validate()) {
                       setState(() => submitted = formFruit);
+                    } else {
+                      _fruitFocus.requestFocus();
                     }
                   },
                 ),
                 if (submitted != null) ...[
                   const SizedBox(height: 8),
-                  Text('제출됨: $submitted'),
+                  Text(
+                    '제출됨: $submitted',
+                    style: context.seedTypography.t3Regular.copyWith(
+                      color: context.seedColor.fg.neutralMuted,
+                    ),
+                  ),
                 ],
               ],
             ),
@@ -1203,6 +1202,7 @@ class _TimePageState extends State<_TimePage> {
           const SizedBox(height: 16),
           Text(
             '선택한 시간: ${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}',
+            style: context.seedTypography.t5Regular,
           ),
         ],
       ),
@@ -1384,7 +1384,14 @@ class _WheelSheetState extends State<_WheelSheet> {
     footer: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text('$year년 $month월 $day일', style: context.seedTypography.t5Regular),
+        Semantics(
+          container: true,
+          liveRegion: true,
+          child: Text(
+            '$year년 $month월 $day일',
+            style: context.seedTypography.t5Regular,
+          ),
+        ),
         const SizedBox(height: 12),
         SeedButton(
           label: '다음 날로 변경',
@@ -1436,19 +1443,6 @@ class _AttachmentPage extends StatelessWidget {
               presetPrefix: 'customizing',
             ),
             _AttachmentDemo(
-              title: 'Video Duration (재생시간 배지)',
-              description: '동영상 항목에 ItemDurationBadge 표시',
-              display: true,
-              initialCount: 3,
-              presetPrefix: 'duration',
-              // As the official video-duration example, a media picker is
-              // assumed to return each video's duration with its thumbnail.
-              presetDurations: {
-                1: Duration(seconds: 125),
-                2: Duration(seconds: 3725),
-              },
-            ),
-            _AttachmentDemo(
               title: 'Disabled',
               description: 'trigger는 비활성, 제거는 가능',
               display: true,
@@ -1471,7 +1465,20 @@ class _AttachmentPage extends StatelessWidget {
               invalid: true,
               showRequiredIndicator: true,
               errorMessage: '사진을 1장 이상 등록해 주세요.',
+            ),
+            _AttachmentDemo(
+              title: 'Video Duration (재생시간 배지)',
+              description: '동영상 항목에 ItemDurationBadge 표시',
+              display: true,
+              initialCount: 3,
               showDivider: false,
+              presetPrefix: 'duration',
+              // As the official video-duration example, a media picker is
+              // assumed to return each video's duration with its thumbnail.
+              presetDurations: {
+                1: Duration(seconds: 125),
+                2: Duration(seconds: 3725),
+              },
             ),
           ]
         : const [
@@ -1549,6 +1556,7 @@ class _AttachmentDemo extends StatefulWidget {
     this.indicator,
     this.onEntriesChanged,
     this.showDivider = true,
+    this.simulateUpload = true,
   });
 
   final String title;
@@ -1573,6 +1581,7 @@ class _AttachmentDemo extends StatefulWidget {
   final String? indicator;
   final ValueChanged<List<SeedAttachmentItem>>? onEntriesChanged;
   final bool showDivider;
+  final bool simulateUpload;
 
   @override
   State<_AttachmentDemo> createState() => _AttachmentDemoState();
@@ -1587,6 +1596,7 @@ class _AttachmentDemoState extends State<_AttachmentDemo> {
   final Map<String, Timer> timers = {};
   int counter = 0;
   bool picking = false;
+  bool draggingOver = false;
 
   SeedAttachmentItem newItem({bool completed = false}) {
     counter++;
@@ -1595,10 +1605,6 @@ class _AttachmentDemoState extends State<_AttachmentDemo> {
         : '${widget.title.replaceAll(' ', '-')}-$counter';
     return SeedAttachmentItem(
       id: id,
-      name: widget.imagesOnly || widget.display
-          ? 'image_$counter.jpg'
-          : 'file_$counter.pdf',
-      sizeText: '1.2 MB',
       type: widget.imagesOnly || widget.display
           ? SeedAttachmentType.image
           : SeedAttachmentType.file,
@@ -1608,7 +1614,7 @@ class _AttachmentDemoState extends State<_AttachmentDemo> {
       status: completed
           ? SeedAttachmentStatus.success
           : SeedAttachmentStatus.uploading,
-      progress: completed ? 1 : 0,
+      progress: completed ? 1 : null,
       isRepresentative: widget.featured && counter == 1,
       duration: completed ? widget.presetDurations[counter - 1] : null,
     );
@@ -1683,6 +1689,18 @@ class _AttachmentDemoState extends State<_AttachmentDemo> {
     }
   }
 
+  static String _formatAttachmentBytes(int bytes) {
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    var value = bytes.toDouble();
+    var unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+      value /= 1024;
+      unit++;
+    }
+    final rounded = value.toStringAsFixed(1);
+    return '${rounded.replaceFirst(RegExp(r'\.0$'), '')} ${units[unit]}';
+  }
+
   Future<Uint8List> _readFilePrefix(XFile file, int end) async {
     if (end == 0) return Uint8List(0);
     final bytes = BytesBuilder(copy: false);
@@ -1702,9 +1720,12 @@ class _AttachmentDemoState extends State<_AttachmentDemo> {
         final headerLength = min(size, defaultMagicNumbersMaxLength);
         final header = await _readFilePrefix(file, headerLength);
         if (!mounted || !controller.canAdd) break;
+        // Browser file.type wins, including an explicitly empty type. Native
+        // file selectors may omit MIME entirely, so retain header detection.
         final mime =
-            lookupMimeType(file.name, headerBytes: header) ?? file.mimeType;
-        final image = mime?.startsWith('image/') ?? false;
+            file.mimeType ?? lookupMimeType(file.name, headerBytes: header);
+        final image =
+            widget.imagesOnly && (mime?.startsWith('image/') ?? false);
         if (widget.imagesOnly && !image) {
           SeedSnackbarProvider.of(context).show(
             child: SeedSnackbar(message: '이미지 파일만 첨부할 수 있습니다: ${file.name}'),
@@ -1723,14 +1744,16 @@ class _AttachmentDemoState extends State<_AttachmentDemo> {
         final item = SeedAttachmentItem(
           id: '${widget.title}-$counter',
           name: file.name,
-          sizeText: '${(size / 1024).toStringAsFixed(1)} KB',
+          sizeText: _formatAttachmentBytes(size),
           type: image ? SeedAttachmentType.image : SeedAttachmentType.file,
           imageProvider: preview,
-          status: SeedAttachmentStatus.uploading,
-          progress: 0,
+          status: widget.simulateUpload
+              ? SeedAttachmentStatus.uploading
+              : SeedAttachmentStatus.pending,
+          progress: widget.simulateUpload ? 0 : null,
         );
         controller.addEntries([item]);
-        upload(item.id, controller);
+        if (widget.simulateUpload) upload(item.id, controller);
       } catch (_) {
         if (mounted) {
           SeedSnackbarProvider.of(context)
@@ -1771,7 +1794,9 @@ class _AttachmentDemoState extends State<_AttachmentDemo> {
         );
       }
     });
-    target.updateStatus(id, SeedAttachmentStatus.uploading, progress: 0);
+    if (!widget.display) {
+      target.updateStatus(id, SeedAttachmentStatus.uploading, progress: 0);
+    }
   }
 
   double _attachmentItemsHeight(
@@ -1824,6 +1849,45 @@ class _AttachmentDemoState extends State<_AttachmentDemo> {
     return max(triggerHeight, max(fileHeight, target.items.isEmpty ? 0 : 80));
   }
 
+  Widget _fileItems(BuildContext context, SeedAttachmentController target) {
+    final items = _bleedingItems(context, target);
+    if (!widget.dropzone) return items;
+    final enabled =
+        target.canAdd && (ModalRoute.of(context)?.isCurrent ?? true);
+    return Column(
+      children: [
+        DropTarget(
+          enable: enabled,
+          onDragEntered: (_) => setState(() => draggingOver = true),
+          onDragExited: (_) {
+            // desktop_drop emits an exit synchronously from didUpdateWidget
+            // when a hovered target is disabled. The zone is already rebuilding.
+            if (!enabled) {
+              draggingOver = false;
+              return;
+            }
+            setState(() => draggingOver = false);
+          },
+          onDragDone: (details) {
+            setState(() => draggingOver = false);
+            receiveFiles(details.files);
+          },
+          child: SeedAttachmentDropzone(
+            enabled: enabled,
+            isDraggingOver: enabled && draggingOver,
+            onTap: pickFiles,
+          ),
+        ),
+        const SizedBox(height: SeedDimension.x2),
+        items,
+      ],
+    );
+  }
+
+  Widget get _triggerIcon => widget.imagesOnly || widget.display
+      ? const Icon(Icons.camera_alt)
+      : Transform.rotate(angle: pi / 4, child: const Icon(Icons.attach_file));
+
   // Official attachment-input.css: the horizontal strip escapes the page's
   // 16px gutter, but its first/last items retain 16px content insets.
   // Keep the package's item rendering and remove/retry interactions intact.
@@ -1839,14 +1903,12 @@ class _AttachmentDemoState extends State<_AttachmentDemo> {
         readOnly: widget.readOnly,
         representativeLabel: widget.featured ? '대표사진' : '대표',
         showTrigger: !widget.dropzone,
-        triggerIcon: Icon(
-          widget.imagesOnly || widget.display
-              ? Icons.camera_alt_outlined
-              : Icons.attach_file,
-        ),
+        triggerIcon: _triggerIcon,
         onAdd: widget.display ? () => add(target) : pickFiles,
         onRemove: (item) => target.remove(item.id),
-        onRetry: (item) => upload(item.id, target),
+        onRetry: widget.simulateUpload
+            ? (item) => upload(item.id, target)
+            : null,
         onReorder: widget.reorderable ? target.reorder : null,
         scrollPadding: widget.reorderable
             ? const EdgeInsets.symmetric(horizontal: SeedDimension.x4)
@@ -1926,30 +1988,20 @@ class _AttachmentDemoState extends State<_AttachmentDemo> {
             showRequiredIndicator: widget.showRequiredIndicator,
             labelWeight: widget.labelWeight,
             indicator: widget.indicator,
-            showDropzone: widget.dropzone,
-            triggerIcon: Icon(
-              widget.imagesOnly ? Icons.camera_alt_outlined : Icons.attach_file,
-            ),
+            triggerIcon: _triggerIcon,
             reorderable: widget.reorderable,
             enabled: widget.enabled,
             readOnly: widget.readOnly,
-            itemBuilder: _bleedingItems,
+            itemBuilder: _fileItems,
             onAdd: pickFiles,
-            onRetry: (item, target) => upload(item.id, target),
+            onRetry: widget.simulateUpload
+                ? (item, target) => upload(item.id, target)
+                : null,
           );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (widget.dropzone && !widget.display)
-          DropTarget(
-            enable:
-                controller.canAdd &&
-                (ModalRoute.of(context)?.isCurrent ?? true),
-            onDragDone: (details) => receiveFiles(details.files),
-            child: field,
-          )
-        else
-          field,
+        field,
         if (widget.showDivider) ...[
           const SizedBox(height: 24),
           const SeedDivider(),
@@ -2018,8 +2070,8 @@ class _FormPageState extends State<_FormPage> {
     'marketing': '마케팅 수신 동의 (선택)',
   };
 
-  final _resultKey = GlobalKey();
-  String? _submittedSummary;
+  final _emailFocus = FocusNode();
+  final _addressFocus = FocusNode();
   String name = '';
   String email = '';
   String address = '';
@@ -2034,6 +2086,18 @@ class _FormPageState extends State<_FormPage> {
   RangeValues budget = const RangeValues(200000, 500000);
   String background = 'default';
 
+  @override
+  void dispose() {
+    _emailFocus.dispose();
+    _addressFocus.dispose();
+    super.dispose();
+  }
+
+  // IME Next moves to the next input even as the keyboard resizes the form.
+  void _focusNextField(FocusNode target) {
+    FocusTraversalPolicy.defaultTraversalRequestFocusCallback(target);
+  }
+
   void toggle(Set<String> values, String item, bool checked) => setState(() {
     if (checked) {
       values.add(item);
@@ -2047,29 +2111,40 @@ class _FormPageState extends State<_FormPage> {
 
   void submit() {
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() {
-      _submittedSummary = [
-        if (name.isNotEmpty) '이름 · $name',
-        if (email.isNotEmpty) '이메일 · $email',
-        if (address.isNotEmpty) '주소 · $address',
-        if (category != null) '카테고리 · ${categoryLabel(category!)}',
-        '배송 방법 · ${_shippingOptions.firstWhere((option) => option.$1 == shipping).$2}',
-        '첨부 파일 · ${attachments.length}개',
-        if (extras.isNotEmpty)
-          '추가 서비스 · ${extras.map((value) => _extraLabels[value]!).join(', ')}',
-        if (fruits.isNotEmpty)
-          '좋아하는 과일 · ${fruits.map((value) => _fruitLabels[value]!).join(', ')}',
-        '좋아하는 정도 · ${like.round()}',
-        '예산 범위 · ${_currency(budget.start)} ~ ${_currency(budget.end)}',
-        '연락 방법 · ${_contactLabels[contact]}',
-        if (agreements.isNotEmpty)
-          '약관 동의 · ${agreements.map((value) => _agreementLabels[value]!).join(', ')}',
-      ].join('\n');
+    // ActivityForm collects successful controls in DOM order. TextField's
+    // required flag is aria-required only. Even an empty file input contributes
+    // one File, and JSON.stringify serializes each File as {}.
+    final payload = jsonEncode({
+      'name': [name],
+      'email': [email],
+      'address': [address],
+      if (category != null) 'category': [category],
+      'shipping': [shipping],
+      'attachments': List.filled(
+        max(1, attachments.length),
+        <String, Object>{},
+      ),
+      if (extras.isNotEmpty)
+        'extra': _extraLabels.keys.where(extras.contains).toList(),
+      if (fruits.isNotEmpty)
+        'fruit': _fruitLabels.keys.where(fruits.contains).toList(),
+      'like-level': [like.round().toString()],
+      'budget-range': [
+        budget.start.round().toString(),
+        budget.end.round().toString(),
+      ],
+      'contact': [contact],
+      if (agreements.isNotEmpty)
+        'agreement': _agreementLabels.keys.where(agreements.contains).toList(),
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final result = _resultKey.currentContext;
-      if (result != null) Scrollable.ensureVisible(result);
-    });
+    SeedSnackbarProvider.of(context).show(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .45,
+        ),
+        child: SingleChildScrollView(child: SeedSnackbar(message: payload)),
+      ),
+    );
   }
 
   String categoryLabel(String value) =>
@@ -2117,8 +2192,14 @@ class _FormPageState extends State<_FormPage> {
     checked: extras.contains(value),
     onCheckedChange: (checked) => toggle(extras, value, checked),
     footer: Padding(
-      padding: const EdgeInsets.only(bottom: 8, left: 16),
-      child: Text(price, style: const TextStyle(color: Colors.grey)),
+      // The horizontal box already provides 20px left and 16px right.
+      padding: const EdgeInsets.only(right: SeedDimension.x1),
+      child: Text(
+        price,
+        style: context.seedTypography.t4Medium.copyWith(
+          color: context.seedColor.fg.neutralMuted,
+        ),
+      ),
     ),
   );
 
@@ -2175,15 +2256,42 @@ class _FormPageState extends State<_FormPage> {
   }
 
   Widget _buildLayout(BuildContext context, BoxConstraints viewport) {
-    final dark = background == 'basement';
-    final backgroundColor = dark
-        ? Theme.of(context).colorScheme.surfaceContainer
-        : Theme.of(context).colorScheme.surface;
+    final bg = context.seedColor.bg;
+    final backgroundColor = background == 'basement'
+        ? bg.layerBasement
+        : bg.layerDefault;
+    // Keep the banner in the scroll view when a keyboard, zoom or narrow
+    // window would leave too little space to edit the fields.
+    final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
+    final pinHeader =
+        viewport.maxWidth >= 300 * scale &&
+        viewport.maxHeight >= 240 + 160 * scale;
+    final header = Padding(
+      padding: const EdgeInsets.only(bottom: SeedDimension.x2),
+      child: _buildHeader(context),
+    );
+    Widget surface(Widget child) => AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
+      color: backgroundColor,
+      // Keep the scrolling fields in one traversal group so the pinned
+      // header and submit button cannot enter the middle of the tab order.
+      child: FocusTraversalGroup(child: child),
+    );
     // Leave room to scroll the fields when a short window or keyboard would
     // give a pinned button most of the available height.
     final pinSubmit =
         viewport.maxHeight >=
         MediaQuery.textScalerOf(context).scale(SeedDimension.x6) + 120;
+    // The SPA uses an Android theme even in desktop browsers.
+    final desktop = switch (defaultTargetPlatform) {
+      TargetPlatform.macOS ||
+      TargetPlatform.windows ||
+      TargetPlatform.linux => true,
+      _ => false,
+    };
+    final fieldAction = desktop ? TextInputAction.done : TextInputAction.next;
+    void submitField(String _) => submit();
+
     final submitButton = SeedButton(
       label: '제출',
       isFullWidth: true,
@@ -2193,13 +2301,19 @@ class _FormPageState extends State<_FormPage> {
     );
     return Column(
       children: [
+        pinHeader ? surface(header) : const SizedBox.shrink(),
         Expanded(
-          child: ColoredBox(
-            color: backgroundColor,
-            child: _scroll(
+          child: surface(
+            _scroll(
               [
                 SeedTextField(
                   label: '이름',
+                  autofillHints: const [AutofillHints.name],
+                  textInputAction: fieldAction,
+                  onEditingComplete: desktop
+                      ? null
+                      : () => _focusNextField(_emailFocus),
+                  onFieldSubmitted: desktop ? submitField : null,
                   labelWeight: SeedFieldLabelWeight.bold,
                   required: true,
                   placeholder: '김하늘',
@@ -2213,6 +2327,13 @@ class _FormPageState extends State<_FormPage> {
                     Expanded(
                       child: SeedTextField(
                         label: '이메일',
+                        autofillHints: const [AutofillHints.email],
+                        focusNode: _emailFocus,
+                        textInputAction: fieldAction,
+                        onEditingComplete: desktop
+                            ? null
+                            : () => _focusNextField(_addressFocus),
+                        onFieldSubmitted: desktop ? submitField : null,
                         indicator: '필수',
                         placeholder: 'foo@bar.baz',
                         prefixIcon: const Icon(Icons.mail_outline),
@@ -2225,6 +2346,10 @@ class _FormPageState extends State<_FormPage> {
                     Expanded(
                       child: SeedTextField(
                         label: '주소',
+                        autofillHints: const [AutofillHints.fullStreetAddress],
+                        focusNode: _addressFocus,
+                        textInputAction: TextInputAction.done,
+                        onFieldSubmitted: submitField,
                         placeholder: '대한민국 …',
                         description: '상세 주소까지 입력해주세요.',
                         maxGraphemeCount: 100,
@@ -2237,7 +2362,7 @@ class _FormPageState extends State<_FormPage> {
                 SeedFieldButton(
                   label: '카테고리 선택',
                   labelWeight: SeedFieldLabelWeight.bold,
-                  required: true,
+                  showRequiredIndicator: true,
                   description: '원하는 카테고리를 선택해주세요.',
                   placeholder: '카테고리를 선택해주세요',
                   showValueChips: false,
@@ -2249,7 +2374,7 @@ class _FormPageState extends State<_FormPage> {
                 SeedField(
                   label: '배송 방법 선택',
                   labelWeight: SeedFieldLabelWeight.bold,
-                  required: true,
+                  showRequiredIndicator: true,
                   helperText: '원하는 배송 방법을 선택해주세요.',
                   child: SeedSelectBoxGroup(
                     semanticsLabel: '배송 방법 선택',
@@ -2277,6 +2402,7 @@ class _FormPageState extends State<_FormPage> {
                   imagesOnly: true,
                   maxCount: 3,
                   showDivider: false,
+                  simulateUpload: false,
                   onEntriesChanged: (next) => attachments = next,
                 ),
                 const Divider(),
@@ -2286,6 +2412,7 @@ class _FormPageState extends State<_FormPage> {
                   indicatorText: '선택',
                   helperText: '원하는 추가 서비스를 선택해주세요.',
                   child: Column(
+                    spacing: SeedDimension.x3,
                     children: [
                       extraBox(
                         'gift-wrap',
@@ -2347,6 +2474,9 @@ class _FormPageState extends State<_FormPage> {
                   invalid: true,
                   errorMessage: 'Fugiat nisi exercitation incididunt qui incididunt in id laborum voluptate.',
                   valueFormatter: _currency,
+                  thumbSemanticsLabelBuilder: (index) =>
+                      index == 0 ? '최소' : '최대',
+                  semanticsValueFormatter: (value, _) => '${value.round()}원',
                   onValuesChange: (values) => setState(
                     () => budget = RangeValues(values.first, values.last),
                   ),
@@ -2378,7 +2508,7 @@ class _FormPageState extends State<_FormPage> {
                 ),
                 SeedField(
                   label: '약관 동의',
-                  required: true,
+                  showRequiredIndicator: true,
                   helperText: '서비스 이용을 위해 약관에 동의해주세요.',
                   child: Column(
                     spacing: SeedDimension.x1,
@@ -2390,21 +2520,11 @@ class _FormPageState extends State<_FormPage> {
                   ),
                 ),
                 if (!pinSubmit) submitButton,
-                if (_submittedSummary case final summary?)
-                  Semantics(
-                    key: _resultKey,
-                    liveRegion: true,
-                    child: SeedCallout(
-                      tone: SeedCalloutTone.positive,
-                      title: '제출 결과',
-                      description: '\n$summary',
-                    ),
-                  ),
               ],
               itemSpacing: 16,
               verticalPadding: 16,
               bottomScrollFog: true,
-              header: _buildHeader(context),
+              header: pinHeader ? const SizedBox.shrink() : header,
             ),
           ),
         ),

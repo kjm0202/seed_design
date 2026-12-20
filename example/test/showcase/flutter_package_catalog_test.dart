@@ -277,10 +277,12 @@ void main() {
 
       await _tapText(tester, '범위 선택');
       await _tapText(tester, '전체 공개');
+      expect(find.text('범위를 선택해 주세요.'), findsNothing);
       await _tapText(tester, '저장');
       expect(find.text('저장한 값 public'), findsOneWidget);
       await _tapText(tester, '초기화');
       expect(find.text('범위 선택'), findsOneWidget);
+      expect(find.text('범위를 선택해 주세요.'), findsNothing);
       expect(find.text('저장한 값 public'), findsNothing);
 
       await _tapText(tester, 'Flutter 예제 목록');

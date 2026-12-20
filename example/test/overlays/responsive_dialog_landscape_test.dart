@@ -1,15 +1,12 @@
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 import 'package:seed_design_example/stackflow_spa/stackflow_spa.dart';
 
+import '../support/example_test_fonts.dart';
+
 void main() {
-  setUpAll(() async {
-    final font = FontLoader('WantedSans')
-      ..addFont(rootBundle.load('assets/fonts/WantedSansVariable.ttf'));
-    await font.load();
-  });
+  setUpAll(loadExampleTestFonts);
 
   testWidgets('/responsive-dialog actions at 970×443 and 2× text', (
     tester,
