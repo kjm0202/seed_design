@@ -34,6 +34,228 @@ Future<void> _shiftTab(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('controlled keyboard open focuses the selection on first show', (
+    tester,
+  ) async {
+    final open = ValueNotifier(false);
+    addTearDown(open.dispose);
+    await tester.pumpWidget(
+      seedAppSized(
+        ValueListenableBuilder(
+          valueListenable: open,
+          builder: (_, value, _) => SeedSelect(
+            groups: _fruit,
+            value: const ['b'],
+            open: value,
+            onOpenChange: (next, _) => open.value = next,
+          ),
+        ),
+      ),
+    );
+    await _press(tester, LogicalKeyboardKey.tab);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(_optionFocus(tester, 'Apple').hasPrimaryFocus, isTrue);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(_optionFocus(tester, 'Banana').hasPrimaryFocus, isTrue);
+  });
+
+  testWidgets(
+    'controlled Select proposes a single close on direct focus loss',
+    (tester) async {
+      final outside = FocusNode();
+      addTearDown(outside.dispose);
+      final requests = <(bool, SeedOverlayDismissReason)>[];
+      await tester.pumpWidget(
+        seedAppCentered(
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 240,
+                child: SeedSelect(
+                  groups: _fruit,
+                  open: true,
+                  onOpenChange: (open, reason) => requests.add((open, reason)),
+                ),
+              ),
+              TextButton(
+                focusNode: outside,
+                onPressed: () {},
+                child: const Text('Outside'),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final option = _optionFocus(tester, 'Alpha');
+      expect(option.hasPrimaryFocus, isTrue);
+      outside.requestFocus();
+      await tester.pumpAndSettle();
+      expect(requests, [(false, SeedOverlayDismissReason.focusOut)]);
+      expect(outside.hasPrimaryFocus, isTrue);
+      expect(find.byType(MenuItemButton), findsNWidgets(3));
+      option.requestFocus();
+      await tester.pumpAndSettle();
+      await _press(tester, LogicalKeyboardKey.tab);
+      expect(
+        requests,
+        List.filled(2, (false, SeedOverlayDismissReason.focusOut)),
+      );
+    },
+  );
+
+  testWidgets(
+    'rejected keyboard closes leave the controlled list unhighlighted',
+    (tester) async {
+      final changes = <List<String>>[];
+      final requests = <SeedOverlayDismissReason>[];
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedSelect(
+            groups: _fruit,
+            open: true,
+            onValueChange: changes.add,
+            onOpenChange: (_, reason) => requests.add(reason),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _press(tester, LogicalKeyboardKey.enter);
+      await _press(tester, LogicalKeyboardKey.space);
+      expect(changes, isEmpty);
+      expect(requests, [
+        SeedOverlayDismissReason.keyboardClose,
+        SeedOverlayDismissReason.keyboardClose,
+      ]);
+      expect(find.byType(MenuItemButton), findsNWidgets(3));
+    },
+  );
+
+  testWidgets('a rejected close keeps the disabled keyboard origin', (
+    tester,
+  ) async {
+    final changes = <List<String>>[];
+    final requests = <SeedOverlayDismissReason>[];
+    await tester.pumpWidget(
+      seedAppSized(
+        SeedSelect(
+          groups: const [
+            SeedSelectGroup(
+              items: [
+                SeedSelectItem(value: 'a', label: 'Alpha'),
+                SeedSelectItem(value: 'b', label: 'Apple', enabled: false),
+                SeedSelectItem(value: 'c', label: 'Banana'),
+              ],
+            ),
+          ],
+          open: true,
+          value: const ['b'],
+          onValueChange: changes.add,
+          onOpenChange: (_, reason) => requests.add(reason),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _press(tester, LogicalKeyboardKey.enter);
+    expect(requests, [SeedOverlayDismissReason.keyboardClose]);
+    expect(changes, isEmpty);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    await _press(tester, LogicalKeyboardKey.enter);
+    expect(changes.single, ['c']);
+  });
+
+  testWidgets('a hidden error preserves open option focus and field scope', (
+    tester,
+  ) async {
+    Future<void> mount(String? message) async {
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedField(
+            invalid: true,
+            child: SeedSelect(
+              groups: _fruit,
+              defaultOpen: true,
+              errorMessage: message,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await mount(null);
+    final option = _optionFocus(tester, 'Alpha');
+    expect(option.hasPrimaryFocus, isTrue);
+    await mount('Required');
+    expect(find.text('Required'), findsNothing);
+    expect(find.byType(SeedField), findsOneWidget);
+    expect(option.hasPrimaryFocus, isTrue);
+    await mount('');
+    expect(option.hasPrimaryFocus, isTrue);
+  });
+
+  testWidgets('defaultOpen has no keyboard selection until navigation', (
+    tester,
+  ) async {
+    final changes = <List<String>>[];
+    final requests = <(bool, SeedOverlayDismissReason)>[];
+    await tester.pumpWidget(
+      seedAppSized(
+        SeedSelect(
+          groups: _fruit,
+          defaultOpen: true,
+          onOpenChange: (open, reason) => requests.add((open, reason)),
+          onValueChange: changes.add,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _press(tester, LogicalKeyboardKey.enter);
+    expect(changes, isEmpty);
+    expect(requests, [(false, SeedOverlayDismissReason.keyboardClose)]);
+    expect(find.byType(MenuItemButton), findsNothing);
+  });
+
+  for (final key in [
+    LogicalKeyboardKey.arrowUp,
+    LogicalKeyboardKey.arrowDown,
+  ]) {
+    testWidgets('disabled selection ignores Enter and anchors $key', (
+      tester,
+    ) async {
+      final changes = <List<String>>[];
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedSelect(
+            groups: const [
+              SeedSelectGroup(
+                items: [
+                  SeedSelectItem(value: 'a', label: 'Alpha'),
+                  SeedSelectItem(value: 'b', label: 'Apple', enabled: false),
+                  SeedSelectItem(value: 'c', label: 'Banana'),
+                ],
+              ),
+            ],
+            defaultValue: const ['b'],
+            onValueChange: changes.add,
+          ),
+        ),
+      );
+      await _press(tester, LogicalKeyboardKey.tab);
+      await _press(tester, LogicalKeyboardKey.arrowDown);
+      await _press(tester, LogicalKeyboardKey.enter);
+      expect(changes, isEmpty);
+      expect(find.byType(MenuItemButton), findsNWidgets(3));
+      await _press(tester, key);
+      await _press(tester, LogicalKeyboardKey.enter);
+      expect(changes, [
+        [key == LogicalKeyboardKey.arrowUp ? 'a' : 'c'],
+      ]);
+    });
+  }
+
   for (final alignment in [
     AlignmentDirectional.bottomStart,
     Alignment.bottomLeft,

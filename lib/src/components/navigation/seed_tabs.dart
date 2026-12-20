@@ -26,6 +26,30 @@ enum SeedTabsVariant {
   chipOutline,
 }
 
+/// Lynx horizontal alignment for the selected tab in a scrollable strip.
+enum SeedTabsScrollAlign {
+  /// Leave fully visible tabs in place and reveal clipped tabs at the nearer edge.
+  nearest,
+
+  /// Align with the list padding at the reading start.
+  start,
+
+  /// Center in the visible area between the safe-area insets.
+  center,
+
+  /// Align with the list padding at the reading end.
+  end,
+}
+
+/// Background of the line tab strip in [SeedTabs].
+enum SeedTabsTone {
+  /// Fill the list with the default layer color.
+  layer,
+
+  /// Let the parent surface show through the list.
+  transparent,
+}
+
 /// Sizing options for [SeedTabs].
 enum SeedTabsSize {
   /// 40-pixel header, the default for line tabs.
@@ -195,6 +219,10 @@ class SeedTabItem {
   /// Allows selecting and keyboard-focusing this tab; defaults to true.
   final bool enabled;
 
+  /// Called before selection when this trigger is activated, even on reselection.
+  /// Swipes, arrow navigation and controller updates do not activate it.
+  final VoidCallback? onTap;
+
   /// Describes one tab header, its identity, badge, and enabled state.
   ///
   /// [value] corresponds to React `TabsTrigger.value`; [SeedTabsView] uses
@@ -206,6 +234,7 @@ class SeedTabItem {
     this.notificationCount,
     this.showNotificationDot = false,
     this.enabled = true,
+    this.onTap,
   });
 }
 
@@ -226,6 +255,9 @@ class SeedTabs extends StatefulWidget {
   /// Line or chip appearance; defaults to [SeedTabsVariant.line].
   final SeedTabsVariant variant;
 
+  /// Background of the line tab strip. Chip tabs keep their own styling.
+  final SeedTabsTone tone;
+
   /// Tab height, chosen by [variant] when the constructor omits it.
   final SeedTabsSize size;
 
@@ -235,6 +267,11 @@ class SeedTabs extends StatefulWidget {
   /// Adds fading edges to the chip header for [SeedTabsVariant.chipSolid] and
   /// [SeedTabsVariant.chipOutline]. Defaults to false.
   final bool showScrollFog;
+
+  /// How to scroll the selected tab into view. Null uses React's 16dp margin.
+  /// To match Lynx defaults, pass [SeedTabsScrollAlign.start] for line tabs
+  /// or [SeedTabsScrollAlign.nearest] for chips.
+  final SeedTabsScrollAlign? scrollAlign;
 
   /// Keyboard traversal axis; defaults to [Axis.horizontal].
   final Axis orientation;
@@ -252,16 +289,24 @@ class SeedTabs extends StatefulWidget {
   /// insets into the area outside it, so its background and bottom stroke
   /// reach the screen edges and the list scrolls across the full width. The
   /// list padding grows by the same insets, so the tabs start inside the safe
-  /// area, and revealing a selected or focused tab keeps its 16px scroll
-  /// margin plus the inset from each edge. The insets are the device's
-  /// physical insets: the largest of the view padding and the ambient
-  /// [MediaQuery] padding and view padding, also when an ancestor [SafeArea]
-  /// has consumed them, as CSS `env(safe-area-inset-*)` does.
+  /// area. With [scrollAlign] omitted, revealing a tab keeps its 16px scroll
+  /// margin plus the inset from each edge. Unless overridden by [safeAreaLeft]
+  /// or [safeAreaRight], each inset is the largest of the view padding and
+  /// the ambient [MediaQuery] padding and view padding, also when an ancestor
+  /// [SafeArea] has consumed them, as CSS `env(safe-area-inset-*)` does.
   ///
   /// Pointer input that starts in the inset strips reaches the tabs only
   /// when the ancestors also cover those strips; Flutter hit testing stops at
   /// each ancestor's bounds, unlike the browser's overflow hit testing.
   final bool extendSafeAreaX;
+
+  /// Physical left inset in logical pixels when [extendSafeAreaX] is enabled.
+  /// Null uses the device inset. Zero prevents extension on this side.
+  final double? safeAreaLeft;
+
+  /// Physical right inset in logical pixels when [extendSafeAreaX] is enabled.
+  /// Null uses the device inset. Zero prevents extension on this side.
+  final double? safeAreaRight;
 
   /// Creates a controlled SEED tab strip with [items] and [selectedIndex].
   ///
@@ -279,13 +324,25 @@ class SeedTabs extends StatefulWidget {
     required this.selectedIndex,
     required this.onTabSelected,
     this.variant = SeedTabsVariant.line,
+    this.tone = SeedTabsTone.layer,
     SeedTabsSize? size,
     this.fill = true,
     this.showScrollFog = false,
+    this.scrollAlign,
     this.orientation = Axis.horizontal,
     this.chipListPadding,
     this.extendSafeAreaX = false,
-  }) : size =
+    this.safeAreaLeft,
+    this.safeAreaRight,
+  }) : assert(
+         safeAreaLeft == null ||
+             (safeAreaLeft >= 0 && safeAreaLeft < double.infinity),
+       ),
+       assert(
+         safeAreaRight == null ||
+             (safeAreaRight >= 0 && safeAreaRight < double.infinity),
+       ),
+       size =
            size ??
            (variant == SeedTabsVariant.line
                ? SeedTabsSize.small
@@ -324,16 +381,24 @@ class _SeedTabsState extends State<SeedTabs> {
   List<GlobalKey> _itemKeys = [];
   Rect? _hugIndicator;
   bool _measureScheduled = false;
-  bool _lineRevealScheduled = false;
+  bool _revealScheduled = false;
+  bool _revealRequested = true;
   bool _lineMeasured = false;
-  bool _chipRevealScheduled = false;
+  (double, double)? _selectedBounds;
+  ({
+    ScrollPosition position,
+    Future<void> animation,
+    GlobalKey key,
+    double viewport,
+    double origin,
+  })?
+  _activeReveal;
+  (double, double, AxisDirection)? _alignedMetrics;
 
   @override
   void initState() {
     super.initState();
     _syncItemKeys();
-    _scheduleLineReveal();
-    _scheduleChipReveal();
   }
 
   void _syncItemKeys() {
@@ -369,56 +434,43 @@ class _SeedTabsState extends State<SeedTabs> {
     if (widget.variant == SeedTabsVariant.line && !widget.fill) {
       _measureHugIndicatorSync();
     }
-    if (widget.variant == SeedTabsVariant.line &&
-        (oldWidget.selectedIndex != widget.selectedIndex ||
-            oldWidget.variant != widget.variant ||
-            oldWidget.fill != widget.fill ||
-            orderChanged)) {
-      _scheduleLineReveal();
-    }
-    if (oldWidget.selectedIndex != widget.selectedIndex ||
+    final alignmentChanged =
+        oldWidget.scrollAlign != widget.scrollAlign ||
+        (widget.scrollAlign != null &&
+            (oldWidget.chipListPadding != widget.chipListPadding ||
+                oldWidget.extendSafeAreaX != widget.extendSafeAreaX ||
+                oldWidget.safeAreaLeft != widget.safeAreaLeft ||
+                oldWidget.safeAreaRight != widget.safeAreaRight ||
+                oldWidget.size != widget.size));
+    if (alignmentChanged ||
+        oldWidget.selectedIndex != widget.selectedIndex ||
         oldWidget.variant != widget.variant ||
+        (widget.variant == SeedTabsVariant.line &&
+            oldWidget.fill != widget.fill) ||
         orderChanged) {
-      _scheduleChipReveal();
+      _revealRequested = true;
     }
   }
 
-  void _scheduleLineReveal() {
-    if (widget.variant != SeedTabsVariant.line ||
-        widget.items.isEmpty ||
-        _lineRevealScheduled) {
-      return;
-    }
-    _lineRevealScheduled = true;
+  void _scheduleReveal() {
+    if (!_revealRequested && widget.scrollAlign == null) return;
+    if (widget.items.isEmpty || _revealScheduled) return;
+    _revealScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _lineRevealScheduled = false;
-      if (!mounted ||
-          widget.variant != SeedTabsVariant.line ||
-          widget.selectedIndex < 0 ||
-          widget.selectedIndex >= _itemKeys.length) {
-        return;
+      _revealScheduled = false;
+      if (!mounted) return;
+      final onlyIfMoved = !_revealRequested;
+      _revealRequested = false;
+      final index = widget.selectedIndex;
+      if (index < 0 || index >= _itemKeys.length) return;
+      if (widget.variant == SeedTabsVariant.line && !_lineMeasured) {
+        setState(() => _lineMeasured = true);
       }
-      if (!_lineMeasured) setState(() => _lineMeasured = true);
-      _revealSelectedTab(_itemKeys[widget.selectedIndex]);
-    });
-  }
-
-  void _scheduleChipReveal() {
-    if (widget.variant == SeedTabsVariant.line ||
-        widget.items.isEmpty ||
-        _chipRevealScheduled) {
-      return;
-    }
-    _chipRevealScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _chipRevealScheduled = false;
-      if (!mounted ||
-          widget.variant == SeedTabsVariant.line ||
-          widget.selectedIndex < 0 ||
-          widget.selectedIndex >= _itemKeys.length) {
-        return;
-      }
-      _revealSelectedTab(_itemKeys[widget.selectedIndex]);
+      _revealTab(
+        _itemKeys[index],
+        widget.scrollAlign,
+        onlyIfMoved: onlyIfMoved,
+      );
     });
   }
 
@@ -432,12 +484,73 @@ class _SeedTabsState extends State<SeedTabs> {
       if (!mounted) return;
       final currentIndex = _itemKeys.indexOf(itemKey);
       if (currentIndex >= 0 && widget.selectedIndex != currentIndex) {
-        _revealSelectedTab(itemKey);
+        // A rejected proposal only needs visibility, not selection alignment.
+        _revealTab(
+          itemKey,
+          widget.scrollAlign == null ? null : SeedTabsScrollAlign.nearest,
+        );
       }
     });
   }
 
-  void _revealSelectedTab(GlobalKey itemKey) {
+  SeedSafeAreaX _safeArea(BuildContext context) {
+    if (!widget.extendSafeAreaX) return SeedSafeAreaX.zero;
+    final device = SeedSafeAreaX.of(context);
+    return SeedSafeAreaX(
+      left: widget.safeAreaLeft ?? device.left,
+      right: widget.safeAreaRight ?? device.right,
+    );
+  }
+
+  // List padding before the optional safe-area extension.
+  EdgeInsetsGeometry get _listPadding {
+    if (widget.variant == SeedTabsVariant.line) {
+      return widget.fill
+          ? EdgeInsets.zero
+          : const EdgeInsets.symmetric(horizontal: SeedSpacingX.globalGutter);
+    }
+    return widget.chipListPadding ??
+        const EdgeInsets.symmetric(horizontal: SeedDimension.x4);
+  }
+
+  (double, double, AxisDirection) _geometry(ScrollMetrics metrics) => (
+    metrics.viewportDimension,
+    metrics.maxScrollExtent,
+    metrics.axisDirection,
+  );
+
+  // Resizing can move the visible center even when selection is unchanged.
+  // Ignore changes to pixels alone so a manual scroll stays where it stops.
+  bool _onMetricsChanged(ScrollMetricsNotification notification) {
+    final index = widget.selectedIndex;
+    if (notification.depth != 0 || index < 0 || index >= _itemKeys.length) {
+      return false;
+    }
+    final active = _activeReveal;
+    if (widget.scrollAlign != null) {
+      if (_geometry(notification.metrics) != _alignedMetrics) {
+        _revealTab(_itemKeys[index], widget.scrollAlign);
+      }
+    } else if (active != null &&
+        !_revealRequested &&
+        active.key == _itemKeys[index] &&
+        active.viewport != notification.metrics.viewportDimension &&
+        active.position.isScrollingNotifier.value &&
+        active.position.userScrollDirection == ScrollDirection.idle) {
+      // The mobile browser can resize its viewport while a reveal is
+      // running. Recompute from its original offset, before the animation
+      // moved the strip. A drag or a completed reveal clears the request.
+      _revealTab(active.key, null, fromPixels: active.origin);
+    }
+    return false;
+  }
+
+  void _revealTab(
+    GlobalKey itemKey,
+    SeedTabsScrollAlign? align, {
+    bool onlyIfMoved = false,
+    double? fromPixels,
+  }) {
     final itemContext = itemKey.currentContext;
     final itemBox = itemContext?.findRenderObject();
     final scrollable = itemContext == null
@@ -446,35 +559,83 @@ class _SeedTabsState extends State<SeedTabs> {
     if (itemBox is! RenderBox || scrollable == null) return;
 
     final position = scrollable.position;
+    if (fromPixels != null && position != _activeReveal?.position) return;
     if (!position.hasPixels || !position.hasContentDimensions) return;
     final viewport = RenderAbstractViewport.of(itemBox);
     final leading = viewport.getOffsetToReveal(itemBox, 0).offset;
+    if (widget.selectedIndex >= 0 &&
+        widget.selectedIndex < _itemKeys.length &&
+        itemKey == _itemKeys[widget.selectedIndex]) {
+      // Content coordinates stay fixed during a drag, even in RTL. A label
+      // swap can change these bounds without changing the scroll extent.
+      final bounds = (leading, itemBox.size.width);
+      if (onlyIfMoved && bounds == _selectedBounds) return;
+      _selectedBounds = bounds;
+    }
     final trailing = viewport.getOffsetToReveal(itemBox, 1).offset;
 
-    // Match React useTabs scrollTabIntoView (react-tabs 3.0.0): the trigger's
-    // 16px scroll-margin takes part in the visibility test too, so a tab that
-    // sits within 16px of an edge is also moved to leave that room. Offsets
-    // from the viewport are axis-direction aware (LTR and RTL).
-    // With extendSafeAreaX the list's scroll-padding adds the safe-area
-    // inset on each side, so the tab also stops inside the safe area.
-    const margin = SeedDimension.x4;
-    final insets = SeedSafeAreaX.resolve(context, widget.extendSafeAreaX);
+    // getOffsetToReveal already uses logical coordinates, including in RTL.
+    final insets = _safeArea(context);
     final direction = Directionality.of(context);
-    final leadingMargin = margin + insets.start(direction);
-    final trailingMargin = margin + insets.end(direction);
-    var target = position.pixels;
-    if (position.pixels > leading - leadingMargin) {
-      target = leading - leadingMargin;
-    } else if (position.pixels < trailing + trailingMargin) {
-      target = trailing + trailingMargin;
+    final safeStart = insets.start(direction);
+    final safeEnd = insets.end(direction);
+    final firstAlignment = align != null && _alignedMetrics == null;
+    final origin = fromPixels ?? position.pixels;
+    var target = origin;
+    if (align == null) {
+      // React includes the trigger's margin even in the visibility check.
+      final start = leading - safeStart - SeedDimension.x4;
+      final end = trailing + safeEnd + SeedDimension.x4;
+      if (target > start) {
+        target = start;
+      } else if (target < end) {
+        target = end;
+      }
+    } else {
+      _alignedMetrics = _geometry(position);
+      target = target.clamp(position.minScrollExtent, position.maxScrollExtent);
+      // Lynx tests visibility against safe insets alone, then aligns to the
+      // actual list padding (which includes those insets).
+      final padding = _listPadding.resolve(direction);
+      final rtl = direction == TextDirection.rtl;
+      final start = leading - safeStart - (rtl ? padding.right : padding.left);
+      final end = trailing + safeEnd + (rtl ? padding.left : padding.right);
+      target = switch (align) {
+        SeedTabsScrollAlign.start => start,
+        SeedTabsScrollAlign.end => end,
+        SeedTabsScrollAlign.center =>
+          (leading + trailing - safeStart + safeEnd) / 2,
+        SeedTabsScrollAlign.nearest when target > leading - safeStart => start,
+        SeedTabsScrollAlign.nearest when target < trailing + safeEnd => end,
+        SeedTabsScrollAlign.nearest => target,
+      };
     }
     target = target.clamp(position.minScrollExtent, position.maxScrollExtent);
     if ((target - position.pixels).abs() > 0.5) {
-      position.animateTo(
+      // Lynx skips animation until the first measured selection is in place.
+      if (firstAlignment) {
+        position.jumpTo(target);
+        return;
+      }
+      final animation = position.animateTo(
         target,
         duration: SeedDuration.d4,
         curve: SeedCurves.easing,
       );
+      _activeReveal = (
+        position: position,
+        animation: animation,
+        key: itemKey,
+        viewport: position.viewportDimension,
+        origin: origin,
+      );
+      animation.whenComplete(() {
+        if (_activeReveal?.animation == animation) _activeReveal = null;
+      });
+    } else if (_activeReveal?.position == position) {
+      // A new selection may already be visible while the previous reveal
+      // is still driving the strip away from it.
+      position.jumpTo(position.pixels);
     }
   }
 
@@ -514,11 +675,15 @@ class _SeedTabsState extends State<SeedTabs> {
 
   @override
   Widget build(BuildContext context) {
+    _scheduleReveal();
     // Always bled, at zero insets when extendSafeAreaX is false, so toggling
     // the flag keeps the strip's scroll offset and focus.
     return SeedSafeAreaXBleed(
-      insets: SeedSafeAreaX.resolve(context, widget.extendSafeAreaX),
-      child: _buildTabs(context),
+      insets: _safeArea(context),
+      child: NotificationListener<ScrollMetricsNotification>(
+        onNotification: _onMetricsChanged,
+        child: _buildTabs(context),
+      ),
     );
   }
 
@@ -530,7 +695,7 @@ class _SeedTabsState extends State<SeedTabs> {
       axis: widget.orientation,
       keepCrossAxisFocus: true,
       onSelected: widget.onTabSelected,
-      // scrollTabIntoView below reveals the selection with React's buffer.
+      // The strip handles selection and focus reveals with its own insets.
       revealOnMove: false,
       onFocusMoved: _revealFocusedTab,
       builder: (context, nodes) => widget.variant == SeedTabsVariant.line
@@ -565,12 +730,15 @@ class _SeedTabsState extends State<SeedTabs> {
   Widget _buildLineTabs(BuildContext context, List<FocusNode> nodes) {
     final colors = context.seedColor;
     final items = widget.items;
+    final background = widget.tone == SeedTabsTone.layer
+        ? colors.bg.layerDefault
+        : Colors.transparent;
 
     if (items.isEmpty) {
       return Container(
         height: widget.size.height,
         decoration: BoxDecoration(
-          color: colors.bg.layerDefault,
+          color: background,
           border: Border(
             bottom: BorderSide(color: colors.stroke.neutralMuted, width: 1.0),
           ),
@@ -588,12 +756,12 @@ class _SeedTabsState extends State<SeedTabs> {
       items: items,
       size: widget.size,
     );
-    final safeArea = SeedSafeAreaX.resolve(context, widget.extendSafeAreaX);
+    final safeArea = _safeArea(context);
 
     // React draws the bottom stroke as an inset shadow beneath the indicator.
     return Container(
       height: metrics.height,
-      color: colors.bg.layerDefault,
+      color: background,
       child: Stack(
         children: [
           Positioned(
@@ -607,12 +775,8 @@ class _SeedTabsState extends State<SeedTabs> {
             child: widget.fill
                 ? LayoutBuilder(
                     builder: (context, constraints) {
-                      final insets = SeedSafeAreaX.resolve(
-                        context,
-                        widget.extendSafeAreaX,
-                      );
                       final widths = _fillWidths(
-                        constraints.maxWidth - insets.left - insets.right,
+                        constraints.maxWidth - safeArea.left - safeArea.right,
                         metrics.labels,
                       );
                       final starts = List<double>.filled(widths.length, 0);
@@ -639,7 +803,7 @@ class _SeedTabsState extends State<SeedTabs> {
                         // Fill lists have no padding of their own (paddingX 0),
                         // so extendSafeAreaX pads them by the insets alone.
                         // Zero insets keep the Padding so the tree is stable.
-                        padding: insets.padding,
+                        padding: safeArea.padding,
                         child: SizedBox(
                           width: totalWidth,
                           child: Stack(
@@ -686,13 +850,9 @@ class _SeedTabsState extends State<SeedTabs> {
                 : SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     padding: widget.extendSafeAreaX
-                        ? EdgeInsets.only(
-                            left: SeedSpacingX.globalGutter + safeArea.left,
-                            right: SeedSpacingX.globalGutter + safeArea.right,
-                          )
-                        : const EdgeInsets.symmetric(
-                            horizontal: SeedSpacingX.globalGutter,
-                          ),
+                        ? _listPadding.resolve(Directionality.of(context)) +
+                              safeArea.padding
+                        : _listPadding,
                     child: Stack(
                       children: [
                         Semantics(
@@ -825,6 +985,12 @@ class _SeedTabsState extends State<SeedTabs> {
     return [for (final minimum in minimums) math.max(minimum, share)];
   }
 
+  void _activate(int index) {
+    final item = widget.items[index];
+    item.onTap?.call();
+    widget.onTabSelected(index);
+  }
+
   Widget _buildLineTabItem(
     BuildContext context,
     int index,
@@ -848,7 +1014,7 @@ class _SeedTabsState extends State<SeedTabs> {
       semanticButton: false,
       focusNode: node,
       focusRingInside: true,
-      onTap: () => widget.onTabSelected(index),
+      onTap: () => _activate(index),
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -903,14 +1069,12 @@ class _SeedTabsState extends State<SeedTabs> {
     if (items.isEmpty) {
       return SizedBox(height: widget.size._chipMinHeight);
     }
-    final listPadding =
-        widget.chipListPadding ??
-        const EdgeInsets.symmetric(horizontal: SeedDimension.x4);
+    final listPadding = _listPadding;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       padding: widget.extendSafeAreaX
           ? listPadding.resolve(Directionality.of(context)) +
-                SeedSafeAreaX.of(context).padding
+                _safeArea(context).padding
           : listPadding,
       child: Semantics(
         role: SemanticsRole.tabBar,
@@ -953,6 +1117,8 @@ class _SeedTabsState extends State<SeedTabs> {
     final colors = context.seedColor;
     final typography = context.seedTypography;
 
+    final count = item.notificationCount ?? 0;
+    final showDot = item.showNotificationDot && count == 0;
     return Opacity(
       opacity: item.enabled ? 1.0 : 0.5,
       child: SeedPressable(
@@ -961,7 +1127,8 @@ class _SeedTabsState extends State<SeedTabs> {
         semanticsRole: SemanticsRole.tab,
         semanticButton: false,
         focusNode: node,
-        onTap: () => widget.onTabSelected(index),
+        focusBorderRadius: SeedBorderRadius.full,
+        onTap: () => _activate(index),
         builder: (context, isPressed) {
           final bool activePress = item.enabled && isPressed;
           Color bgColor;
@@ -1030,9 +1197,10 @@ class _SeedTabsState extends State<SeedTabs> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Text(item.label, style: textStyle),
-                if (item.notificationCount != null ||
-                    item.showNotificationDot) ...[
-                  const SizedBox(width: SeedDimension.x1),
+                if (count > 0 || showDot) ...[
+                  SizedBox(
+                    width: showDot ? SeedDimension.x1_5 : SeedDimension.x1,
+                  ),
                   SeedNotificationBadge(
                     count: item.notificationCount,
                     showDot: item.showNotificationDot,

@@ -14,6 +14,88 @@ Widget _trigger(BuildContext context, bool open, VoidCallback toggle) =>
     TextButton(onPressed: toggle, child: const Text('Open popover'));
 
 void main() {
+  testWidgets(
+    'open popover repositions after padding or safe area changes without resizing',
+    (tester) async {
+      const popup = Key('card');
+      final geometry = ValueNotifier((safe: 0.0, gap: 16.0));
+      addTearDown(geometry.dispose);
+      await tester.pumpWidget(
+        _host(
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ValueListenableBuilder(
+              valueListenable: geometry,
+              builder: (context, value, _) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(padding: EdgeInsets.only(left: value.safe)),
+                child: SeedPopoverTrigger(
+                  defaultOpen: true,
+                  autoFocus: false,
+                  overflowPadding: value.gap,
+                  triggerBuilder: (_, _, _) =>
+                      const SizedBox(width: 90, height: 40),
+                  builder: (_) =>
+                      const SizedBox(key: popup, width: 100, height: 30),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      for (final value in [
+        (safe: 0.0, gap: 16.0),
+        (safe: 0.0, gap: 30.0),
+        (safe: 44.0, gap: 30.0),
+      ]) {
+        geometry.value = value;
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(find.byKey(popup)).dx, value.safe + value.gap);
+      }
+    },
+  );
+
+  testWidgets('closing popover follows its scrolling anchor until exit', (
+    tester,
+  ) async {
+    final scroll = ScrollController();
+    final controller = SeedOverlayController()..open();
+    addTearDown(scroll.dispose);
+    addTearDown(controller.dispose);
+    const popup = Key('card');
+    await tester.pumpWidget(
+      _host(
+        SingleChildScrollView(
+          controller: scroll,
+          child: Column(
+            children: [
+              const SizedBox(height: 200),
+              SeedPopoverTrigger(
+                controller: controller,
+                autoFocus: false,
+                triggerBuilder: _trigger,
+                builder: (_) =>
+                    const SizedBox(key: popup, width: 100, height: 30),
+              ),
+              const SizedBox(height: 800),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final initial = tester.getCenter(find.byKey(popup)).dy;
+    controller.close();
+    await tester.pump();
+    scroll.jumpTo(60);
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(tester.getCenter(find.byKey(popup)).dy, closeTo(initial - 60, 2));
+    expect(find.byKey(popup).hitTestable(), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.byKey(popup), findsNothing);
+  });
+
   testWidgets('exiting action stays mounted without input or semantics', (
     tester,
   ) async {
@@ -185,6 +267,45 @@ void main() {
       final topLeft = tester.getTopLeft(find.byKey(popup));
       expect(topLeft.dx - origin.dx, closeTo(expectedLeft, .01));
       expect(topLeft.dy - origin.dy, closeTo(expectedBottom + 8, .01));
+    }
+  });
+
+  testWidgets('scrolled body shows a divider only below a header', (
+    tester,
+  ) async {
+    for (final hasHeader in [false, true]) {
+      await tester.pumpWidget(
+        _host(
+          SeedPopover(
+            key: ValueKey(hasHeader),
+            titleText: hasHeader ? 'Header' : null,
+            maxHeight: 240,
+            body: const SizedBox(height: 600),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final area = find.byType(SeedScrollArea);
+      final divider = find.descendant(
+        of: area,
+        matching: find.byType(SeedDivider),
+      );
+      expect(divider, findsNothing);
+      expect(
+        tester.widget<SeedScrollFog>(find.byType(SeedScrollFog)).linear,
+        isTrue,
+      );
+      await tester.drag(area, const Offset(0, -60));
+      await tester.pumpAndSettle();
+      final scrollable = find.descendant(
+        of: area,
+        matching: find.byType(Scrollable),
+      );
+      expect(
+        tester.state<ScrollableState>(scrollable).position.pixels,
+        greaterThan(0),
+      );
+      expect(divider, hasHeader ? findsOneWidget : findsNothing);
     }
   });
 

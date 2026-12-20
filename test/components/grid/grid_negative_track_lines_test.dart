@@ -33,6 +33,61 @@ void main() {
       .getRect(find.byKey(key))
       .shift(-tester.getTopLeft(find.byType(SeedGrid)));
 
+  testWidgets('negative starts follow explicit tracks on both axes', (
+    tester,
+  ) async {
+    for (final count in [2, 4]) {
+      await tester.pumpWidget(
+        _host(
+          SeedGrid(
+            columns: count,
+            rows: count,
+            children: [
+              for (var i = 0; i < count; i++)
+                SeedGridItem(
+                  column: 0,
+                  row: i,
+                  child: const SizedBox(height: 20),
+                ),
+              const SeedGridItem(
+                colStart: -2,
+                rowStart: -2,
+                child: SizedBox(key: marker, height: 1),
+              ),
+            ],
+          ),
+        ),
+      );
+      final width = 400 / count;
+      expect(
+        placement(tester, marker),
+        Rect.fromLTWH(400 - width, (count - 1) * 20.0, width, 20),
+      );
+    }
+  });
+
+  testWidgets('reversed columns resolve without colliding with full span', (
+    tester,
+  ) async {
+    for (final start in [3, -3]) {
+      await tester.pumpWidget(
+        _host(
+          SeedGrid(
+            columns: 4,
+            children: [
+              SeedGridItem(
+                colStart: start,
+                colEnd: 2,
+                child: const SizedBox(key: marker, height: 20),
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(placement(tester, marker), const Rect.fromLTWH(100, 0, 100, 20));
+    }
+  });
+
   testWidgets('lays out client parent data using its public fields', (
     tester,
   ) async {

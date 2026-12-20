@@ -119,6 +119,16 @@ void main() {
             ? List.filled(2, SeedOverlayDismissReason.outside)
             : isEmpty,
       );
+      if (dismissible) {
+        await tester.tap(find.text('Pin popover'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Dialog body action'));
+        await tester.pumpAndSettle();
+        expect(dialogTaps, 1);
+        expect(popup.isOpen, isFalse);
+        expect(dialogCloses, isEmpty);
+        expect(popoverCloses, List.filled(3, SeedOverlayDismissReason.outside));
+      }
       await tester.tapAt(scrimTaps.first);
       await tester.pumpAndSettle();
       expect(dialogCloses, [SeedOverlayDismissReason.outside]);

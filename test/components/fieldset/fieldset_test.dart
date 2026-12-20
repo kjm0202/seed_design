@@ -241,6 +241,10 @@ void main() {
 
       await tester.pumpWidget(build('Choose a contact method'));
       expect(find.text('Pick at least one'), findsNothing);
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Contact')).hint,
+        'Pick at least one',
+      );
       final error = find.text('Choose a contact method');
       expect(error, findsOneWidget);
       expect(find.byIcon(Icons.error), findsOneWidget);
@@ -254,6 +258,29 @@ void main() {
         greaterThan(tester.getBottomLeft(find.text('Email')).dy),
       );
       semantics.dispose();
+    });
+
+    testWidgets('legend and error use the field inset at enlarged text sizes', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        host(
+          MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+            child: const SeedFieldset(
+              label: 'Contact',
+              errorMessage: 'Choose a contact method',
+              child: SizedBox(width: double.infinity, height: 44),
+            ),
+          ),
+        ),
+      );
+      final left = tester.getTopLeft(find.byType(SeedFieldset)).dx;
+      expect(tester.getTopLeft(find.text('Contact')).dx, left + 2);
+      final icon = tester.getRect(find.byIcon(Icons.error));
+      final error = tester.getRect(find.text('Choose a contact method'));
+      expect(icon.left, left + 2);
+      expect(icon.top - error.top, closeTo((19 * 1.5 - 16) / 2, .01));
     });
 
     testWidgets('group error keeps disabled inheritance and control errors', (

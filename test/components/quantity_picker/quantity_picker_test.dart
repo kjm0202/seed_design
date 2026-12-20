@@ -1,4 +1,7 @@
+import 'dart:ui' show SemanticsAction, Tristate;
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
@@ -9,6 +12,57 @@ import '../../support/seed_test_host.dart';
 void main() {
   group('Width across the value range', () {
     setUpAll(loadSeedTestFonts);
+    testWidgets('a max-only caption does not widen lower values', (
+      tester,
+    ) async {
+      Future<double> width(String Function(int) formatter) async {
+        await tester.pumpWidget(
+          fontApp(
+            SeedQuantityPicker(value: 1, max: 99, valueFormatter: formatter),
+          ),
+        );
+        return tester.getSize(find.byType(Row).first).width;
+      }
+
+      final regular = await width((value) => '${value}kg');
+      final conditional = await width(
+        (value) => value == 99 ? '99kg maximum' : '${value}kg',
+      );
+      expect(conditional, regular);
+      expect(find.text('00kg', skipOffstage: false), findsOneWidget);
+    });
+
+    testWidgets('reserves a grouped quantity independently of fixed digits', (
+      tester,
+    ) async {
+      Future<double> width(int value) async {
+        await tester.pumpWidget(
+          fontApp(
+            SeedQuantityPicker(
+              value: value,
+              max: 1000,
+              valueFormatter: (n) => '1팩 ${n == 1000 ? '1,000' : n}개',
+              valueDisplayPlaceholder: '1팩 0,000개',
+            ),
+          ),
+        );
+        expect(find.text('1팩 0,000개', skipOffstage: false), findsOneWidget);
+        expect(
+          tester
+              .widget<Text>(find.text('1팩 0,000개', skipOffstage: false))
+              .style
+              ?.fontFeatures,
+          contains(const FontFeature.tabularFigures()),
+        );
+        return tester.getSize(find.byType(Row).first).width;
+      }
+
+      final initial = await width(1);
+      expect(find.text('1팩 1개'), findsOneWidget);
+      expect(await width(1000), initial);
+      expect(find.text('1팩 1,000개'), findsOneWidget);
+    });
+
     testWidgets('QuantityPicker starts at min and keeps its width', (
       tester,
     ) async {
@@ -144,6 +198,173 @@ void main() {
   });
 
   group('remove and loading', () {
+    testWidgets('custom visuals follow removal and per-button loading', (
+      tester,
+    ) async {
+      var removes = 0;
+      final changes = <int>[];
+      Widget picker({bool down = false, bool up = false, bool both = false}) =>
+          seedAppCentered(
+            SeedQuantityPicker(
+              removable: true,
+              onRemove: () => removes++,
+              onValueChange: changes.add,
+              decrementIcon: const Text('D'),
+              incrementIcon: const Text('I'),
+              removeIcon: const Text('R'),
+              loadingIndicator: const Text('L'),
+              decrementSemanticsLabel: 'Decrease',
+              incrementSemanticsLabel: 'Increase',
+              removeSemanticsLabel: 'Remove',
+              decrementLoading: down,
+              incrementLoading: up,
+              loading: both,
+            ),
+          );
+
+      await tester.pumpWidget(picker(down: true));
+      expect(find.text('L'), findsOneWidget);
+      expect(find.text('R'), findsNothing);
+      expect(find.text('I'), findsOneWidget);
+      String spokenValue(String label) => tester.semantics
+          .simulatedAccessibilityTraversal()
+          .singleWhere((node) => node.label == label)
+          .value;
+      final buttons = find.byType(SeedPressable);
+      expect(buttons, findsNWidgets(2));
+      Future<void> decrement() => tester.tapAt(tester.getCenter(buttons.first));
+      Future<void> increment() => tester.tapAt(tester.getCenter(buttons.last));
+      expect(spokenValue('Remove'), 'loading...');
+      expect(spokenValue('Increase'), isEmpty);
+      await decrement();
+      await increment();
+      await tester.pump();
+      expect(removes, 0);
+      expect(changes, [2]);
+
+      await tester.pumpWidget(picker(up: true));
+      expect(find.text('D'), findsOneWidget);
+      expect(find.text('I'), findsNothing);
+      expect(spokenValue('Increase'), 'loading...');
+      expect(spokenValue('Decrease'), isEmpty);
+      await increment();
+      await decrement();
+      await tester.pump();
+      expect(changes, [2, 1]);
+      expect(find.text('D'), findsNothing);
+      expect(find.text('R'), findsOneWidget);
+      await decrement();
+      await tester.pump();
+      expect(removes, 1);
+
+      await tester.pumpWidget(picker(both: true));
+      expect(find.text('L'), findsNWidgets(2));
+      expect(find.byType(SeedProgressCircle), findsNothing);
+      await decrement();
+      await increment();
+      await tester.pump();
+      expect(removes, 1);
+      expect(changes, [2, 1]);
+    });
+
+    testWidgets('custom icons inherit size and tint independently of loading', (
+      tester,
+    ) async {
+      const downKey = ValueKey('custom decrement');
+      for (final size in SeedQuantityPickerSize.values) {
+        await tester.pumpWidget(
+          seedAppCentered(
+            SeedQuantityPicker(
+              size: size,
+              decrementIcon: const SizedBox.square(
+                key: downKey,
+                dimension: 100,
+              ),
+              incrementLoading: true,
+              loadingIndicator: const Icon(Icons.refresh),
+            ),
+          ),
+        );
+        final down = find.byKey(downKey);
+        final busy = find.byIcon(Icons.refresh);
+        final fg = tester.element(busy).seedColor.fg;
+        for (final icon in [down, busy]) {
+          expect(tester.getSize(icon), Size.square(size.iconSize));
+          final theme = IconTheme.of(tester.element(icon));
+          expect(theme.size, size.iconSize);
+          expect(theme.color, icon == down ? fg.disabled : fg.neutral);
+        }
+      }
+    });
+
+    for (final busy in [false, true]) {
+      testWidgets(
+        'blocked step stays focusable without activation, loading=$busy',
+        (tester) async {
+          final changes = <int>[];
+          await tester.pumpWidget(
+            seedAppCentered(
+              SeedQuantityPicker(
+                value: 1,
+                readOnly: !busy,
+                incrementLoading: busy,
+                incrementSemanticsLabel: 'Add one',
+                onValueChange: changes.add,
+              ),
+            ),
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          await tester.pump();
+          final button = tester.getSemantics(find.bySemanticsLabel('Add one'));
+          expect(button.flagsCollection.isFocused, Tristate.isTrue);
+          expect(button.flagsCollection.isEnabled, Tristate.isFalse);
+          expect(
+            button.getSemanticsData().hasAction(SemanticsAction.tap),
+            isFalse,
+          );
+          expect(button.value, busy ? 'loading...' : '');
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await tester.sendKeyEvent(LogicalKeyboardKey.space);
+          await tester.tap(find.bySemanticsLabel('Add one'));
+          await tester.pump();
+          expect(changes, isEmpty);
+        },
+      );
+    }
+
+    testWidgets('loading fades the increment background to the pressed color', (
+      tester,
+    ) async {
+      Widget picker(bool busy) => seedAppCentered(
+        SeedQuantityPicker(
+          value: 3,
+          incrementLoading: busy,
+          onValueChange: (_) {},
+        ),
+      );
+      await tester.pumpWidget(picker(false));
+      await tester.pumpAndSettle();
+      final surface = find.descendant(
+        of: find.byType(SeedPressable).last,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Container && widget.decoration is BoxDecoration,
+        ),
+      );
+      Color? color() =>
+          (tester.widget<Container>(surface).decoration! as BoxDecoration)
+              .color;
+      final initial = color();
+      final pressed = tester.element(surface).seedColor.bg.transparentPressed;
+      await tester.pumpWidget(picker(true));
+      expect(color(), initial);
+      await tester.pump(const Duration(milliseconds: 75));
+      expect(color(), isNot(initial));
+      expect(color(), isNot(pressed));
+      await tester.pump(const Duration(milliseconds: 75));
+      expect(color(), pressed);
+    });
+
     testWidgets('quantity removable and independent loading guard actions', (
       tester,
     ) async {
@@ -246,6 +467,7 @@ void main() {
                 tester.getCenter(button),
               );
               await tester.pump(const Duration(milliseconds: 120));
+              await tester.pump(SeedDuration.colorTransition);
               final pressedDecoration = decoration();
               await pointer.cancel();
               await tester.pumpAndSettle();

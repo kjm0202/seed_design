@@ -14,6 +14,8 @@ import '../../foundations/radius/seed_radius.dart';
 import '../../foundations/feedback/seed_scale_feedback.dart';
 import '../../theme/seed_theme.dart';
 import '../../foundations/feedback/seed_choice_group.dart';
+import '../../foundations/feedback/seed_control.dart';
+import '../../localization/seed_localizations.dart';
 import '../badge/seed_notification_badge.dart';
 
 /// Item definition for [SeedSegmentedControl].
@@ -36,6 +38,9 @@ class SeedSegment<T> {
   /// Enables this segment independently of the group; defaults to true.
   final bool enabled;
 
+  /// Called for each enabled activation, including reselection.
+  final VoidCallback? onPressed;
+
   /// Marks this segment invalid in accessibility semantics; defaults to false.
   final bool invalid;
 
@@ -52,16 +57,17 @@ class SeedSegment<T> {
     this.showNotificationDot = false,
     this.enabled = true,
     this.invalid = false,
+    this.onPressed,
   });
 }
 
 /// Segmented Control component of SEED Design System.
 ///
-/// Smoothly transitions between 2 to 4 mutually exclusive options
+/// Smoothly transitions between two or more mutually exclusive options
 /// with animated floating pill indicator and SEED elevation shadow.
 class SeedSegmentedControl<T> extends StatefulWidget {
-  /// Two to four mutually exclusive options, each with a distinct value.
-  /// Building with a count outside this range throws [ArgumentError].
+  /// Two or more mutually exclusive options, each with a distinct value.
+  /// Building with fewer than two options throws [ArgumentError].
   final List<SeedSegment<T>> segments;
 
   /// Legacy parent-controlled selection property; prefer [value].
@@ -92,7 +98,7 @@ class SeedSegmentedControl<T> extends StatefulWidget {
   /// Accessible name of the radio group, like the official `aria-label`.
   final String? semanticsLabel;
 
-  /// Creates a segmented selector with two to four [segments].
+  /// Creates a segmented selector with two or more [segments].
   ///
   /// [value] and [onValueChange] match the React controlled API, while
   /// [defaultValue] initializes uncontrolled selection. [selectedValue] and
@@ -132,15 +138,23 @@ class _SeedSegmentedControlState<T> extends State<SeedSegmentedControl<T>> {
       _isControlled ? widget.selectedValue : _uncontrolledValue;
 
   Widget _segmentLabel(SeedSegment<T> segment) {
-    final label =
-        segment.child ?? Text(segment.label, textAlign: TextAlign.center);
+    final label = segment.child == null
+        ? Text(segment.label, textAlign: TextAlign.center)
+        : segment.label.isEmpty
+        ? segment.child!
+        : Semantics(
+            label: segment.label,
+            excludeSemantics: true,
+            child: segment.child,
+          );
     if ((segment.notificationCount ?? 0) > 0) {
       // Numeric badges are an inline Flutter extension; only dots attach to text.
-      return Row(
-        mainAxisSize: MainAxisSize.min,
+      return Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: SeedDimension.x1_5,
         children: [
-          Flexible(child: label),
-          const SizedBox(width: SeedDimension.x1_5),
+          label,
           SeedNotificationBadge(count: segment.notificationCount),
         ],
       );
@@ -166,14 +180,14 @@ class _SeedSegmentedControlState<T> extends State<SeedSegmentedControl<T>> {
   @override
   Widget build(BuildContext context) {
     final segments = widget.segments;
-    if (segments.length < 2 || segments.length > 4) {
+    if (segments.length < 2) {
       throw ArgumentError.value(
         segments.length,
         'segments.length',
-        'Must be between 2 and 4',
+        'Must be at least 2',
       );
     }
-    final enabled = widget.enabled;
+    final enabled = widget.enabled && SeedControlScope.enabledOf(context);
     final colors = context.seedColor;
     final typography = context.seedTypography;
     final colorDuration = MediaQuery.disableAnimationsOf(context)
@@ -189,8 +203,11 @@ class _SeedSegmentedControlState<T> extends State<SeedSegmentedControl<T>> {
         return Semantics(
           container: true,
           role: SemanticsRole.radioGroup,
+          enabled: enabled,
+          hint: seedWebDisabledHint(context, enabled),
           label: widget.semanticsLabel,
           child: SeedChoiceGroup(
+            itemIds: SeedChoiceGroup.idsFor(segments.map((item) => item.value)),
             selectedIndex: selectedIndex,
             enabled: segments.map((s) => enabled && s.enabled).toList(),
             onSelected: (index) => _handleSelect(segments[index].value),
@@ -202,16 +219,48 @@ class _SeedSegmentedControlState<T> extends State<SeedSegmentedControl<T>> {
               ),
               child: LayoutBuilder(
                 builder: (context, constraints) {
-                  // Every SEED segment requires at least 86px. On narrow viewports,
-                  // retain the specified target size and allow horizontal scrolling.
-                  final minWidth = 86.0 * segments.length;
-                  final width = constraints.hasBoundedWidth
-                      ? math.max(constraints.maxWidth, minWidth)
-                      : minWidth;
-                  final segmentWidth = width / segments.length;
+                  // Like the mounted CSS grid, let equal tracks shrink together.
+                  // In a horizontal scroll view there is no finite width to fill.
+                  final scaler = MediaQuery.textScalerOf(context);
+                  final textStyle = typography.t5Bold;
+                  // Use the recipe insets where possible. In a constrained
+                  // track let an unbroken word borrow padding before wrapping.
+                  final bounded = constraints.hasBoundedWidth;
+                  var segmentWidth = bounded
+                      ? constraints.maxWidth / segments.length
+                      : 86.0;
+                  var contentWidth = math.max(
+                    38.0,
+                    scaler.scale(textStyle.fontSize!) * 2,
+                  );
+                  for (final segment in segments) {
+                    if (segment.child != null) continue;
+                    final painter = TextPainter(
+                      text: TextSpan(text: segment.label, style: textStyle),
+                      textDirection: Directionality.of(context),
+                      textScaler: scaler,
+                    )..layout();
+                    if (bounded) {
+                      final word = painter.minIntrinsicWidth.ceilToDouble();
+                      if (word <= segmentWidth - 2 * SeedDimension.x1) {
+                        contentWidth = math.max(contentWidth, word);
+                      }
+                    } else {
+                      segmentWidth = math.max(
+                        segmentWidth,
+                        painter.width.ceilToDouble() + 2 * SeedDimension.x6,
+                      );
+                    }
+                    painter.dispose();
+                  }
+                  final width = segmentWidth * segments.length;
+                  final inset = ((segmentWidth - contentWidth) / 2).clamp(
+                    0.0,
+                    SeedDimension.x6,
+                  );
                   final rtl = Directionality.of(context) == TextDirection.rtl;
 
-                  final content = SizedBox(
+                  return SizedBox(
                     width: width,
                     child: Stack(
                       children: [
@@ -260,10 +309,12 @@ class _SeedSegmentedControlState<T> extends State<SeedSegmentedControl<T>> {
                                 );
 
                             return SeedPressable(
+                              key: ObjectKey(nodes[index]),
                               semanticsValidationResult: segment.invalid
                                   ? SemanticsValidationResult.invalid
                                   : SemanticsValidationResult.none,
                               enabled: isSegmentEnabled,
+                              disabledMouseCursor: SystemMouseCursors.forbidden,
                               checked: isSelected,
                               selected: isSelected,
                               inMutuallyExclusiveGroup: true,
@@ -271,16 +322,19 @@ class _SeedSegmentedControlState<T> extends State<SeedSegmentedControl<T>> {
                               focusBorderRadius: SeedBorderRadius.full,
                               focusNode: nodes[index],
                               enableScale: false,
-                              onTap: () => _handleSelect(segment.value),
+                              activateOnEnter: false,
+                              onTap: () {
+                                _handleSelect(segment.value);
+                                segment.onPressed?.call();
+                              },
                               builder: (context, pressed) => AnimatedContainer(
                                 duration: colorDuration,
                                 curve: SeedCurves.easing,
                                 constraints: const BoxConstraints(
-                                  minWidth: 86.0,
                                   minHeight: 34.0,
                                 ),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: SeedDimension.x6,
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: inset,
                                   vertical: SeedDimension.x1_5,
                                 ),
                                 alignment: Alignment.center,
@@ -307,7 +361,12 @@ class _SeedSegmentedControlState<T> extends State<SeedSegmentedControl<T>> {
                                     duration: colorDuration,
                                     curve: SeedCurves.easing,
                                     style: textStyle,
-                                    child: _segmentLabel(segment),
+                                    child: IconTheme.merge(
+                                      data: IconThemeData(
+                                        color: textStyle.color,
+                                      ),
+                                      child: _segmentLabel(segment),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -317,13 +376,6 @@ class _SeedSegmentedControlState<T> extends State<SeedSegmentedControl<T>> {
                       ],
                     ),
                   );
-                  return constraints.hasBoundedWidth &&
-                          constraints.maxWidth < minWidth
-                      ? SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: content,
-                        )
-                      : content;
                 },
               ),
             ),

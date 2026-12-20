@@ -1,5 +1,6 @@
 import 'dart:ui' show SemanticsAction, Tristate;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/semantics.dart' show SemanticsValidationResult;
 import 'package:flutter/services.dart';
@@ -182,7 +183,14 @@ void _mockClipboard(WidgetTester tester, String text) {
   );
 }
 
-Future<void> _keyboardPaste(WidgetTester tester) async {
+Future<void> _keyboardPaste(WidgetTester tester, String text) async {
+  if (kIsWeb) {
+    // Browser paste arrives as an editing value, without a Flutter shortcut.
+    await _insert(tester, text);
+    await tester.pumpAndSettle();
+    return;
+  }
+  _mockClipboard(tester, text);
   await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
   await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
   await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
@@ -199,17 +207,29 @@ void main() {
       tester,
     ) async {
       await tester.pumpWidget(_app(_card()));
-      final decorators = find.byType(InputDecorator);
-      expect(decorators, findsWidgets);
-      for (final element in decorators.evaluate()) {
-        expect(find.byWidget(element.widget), isNot(paints..rrect()));
+      void expectNoSegmentBorders() {
+        final decorators = find.byType(InputDecorator);
+        expect(decorators, findsNWidgets(4));
+        for (final element in decorators.evaluate()) {
+          final decoration = (element.widget as InputDecorator).decoration;
+          expect(decoration.border, InputBorder.none);
+          expect(decoration.enabledBorder, InputBorder.none);
+          expect(decoration.focusedBorder, InputBorder.none);
+          expect(decoration.disabledBorder, InputBorder.none);
+          expect(decoration.errorBorder, InputBorder.none);
+          expect(decoration.focusedErrorBorder, InputBorder.none);
+          // Descendant fills can also draw rounded rectangles on the web.
+          expect(
+            find.byWidget(element.widget),
+            isNot(paints..rrect(style: kIsWeb ? PaintingStyle.stroke : null)),
+          );
+        }
       }
 
+      expectNoSegmentBorders();
       await tester.tap(find.byType(TextField).first);
       await tester.pumpAndSettle();
-      for (final element in decorators.evaluate()) {
-        expect(find.byWidget(element.widget), isNot(paints..rrect()));
-      }
+      expectNoSegmentBorders();
     });
 
     testWidgets('renders a group whose values follow segment order', (
@@ -305,6 +325,18 @@ void main() {
       expect(_focusedIndex(tester), 0);
     });
 
+    testWidgets('Backspace pads a short empty list only once', (tester) async {
+      final changes = <List<String>>[];
+      await tester.pumpWidget(_app(_resident(onValueChange: changes.add)));
+      for (var i = 0; i < 2; i++) {
+        await _focus(tester, 1);
+        await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+        await tester.pump();
+        expect(_focusedIndex(tester), 0);
+      }
+      expect(changes.single, ['', '']);
+    });
+
     testWidgets('stays in the segment when Backspace empties it', (
       tester,
     ) async {
@@ -337,7 +369,31 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await tester.pump();
       expect(_focusedIndex(tester), 0);
-      expect(_editing(tester).selection.baseOffset, 6);
+      expect(
+        _editing(tester).selection,
+        const TextSelection.collapsed(offset: 6),
+      );
+    });
+
+    testWidgets('moving forward inserts before an existing segment value', (
+      tester,
+    ) async {
+      final changes = <List<String>>[];
+      await tester.pumpWidget(
+        _app(_card(defaultValue: ['1234', '67'], onValueChange: changes.add)),
+      );
+      await _focus(tester, 0);
+      _setCaret(tester, 0, 4);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+
+      expect(_focusedIndex(tester), 1);
+      expect(
+        _editing(tester).selection,
+        const TextSelection.collapsed(offset: 0),
+      );
+      await _type(tester, '5');
+      expect(changes.single, ['1234', '567', '', '']);
     });
 
     testWidgets('mirrors arrow keys in RTL', (tester) async {
@@ -419,6 +475,22 @@ void main() {
       handle.dispose();
     });
 
+    testWidgets('masked caret blinks every half second', (tester) async {
+      await tester.pumpWidget(_app(_card()));
+      await _focus(tester, 2);
+      final caret = find.byWidgetPredicate(
+        (widget) => widget is Opacity && widget.child is DecoratedBox,
+      );
+      double opacity() => tester.widget<Opacity>(caret).opacity;
+      expect(opacity(), 1);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(opacity(), 0);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(opacity(), 1);
+      await _focus(tester, 0);
+      expect(caret, findsNothing);
+    });
+
     testWidgets('entering a filled masked segment keeps its caret at the end', (
       tester,
     ) async {
@@ -457,6 +529,119 @@ void main() {
       expect(changes.single, ['1234', '5678', '1', '']);
       expect(_focusedIndex(tester), 2);
     });
+
+    testWidgets(
+      'an editor and a suffix keep their own semantics bounds next to masked segments',
+      (tester) async {
+        Widget build({required bool withSuffix}) => _app(
+          SeedField(
+            label: '카드번호',
+            child: SeedSegmentedTextInput(
+              children: [
+                const SeedSegmentedTextInputSegment(
+                  length: 4,
+                  semanticsLabel: '첫 번째',
+                  autofillHints: [AutofillHints.creditCardNumber],
+                ),
+                if (withSuffix)
+                  const SeedSegmentedTextInputSegment(
+                    length: 4,
+                    semanticsLabel: '일반',
+                  ),
+                const SeedSegmentedTextInputSegment(
+                  length: 4,
+                  semanticsLabel: '가림',
+                  masked: true,
+                ),
+                if (withSuffix)
+                  SeedSegmentedTextInputSuffix(
+                    child: Semantics(
+                      label: '카드사',
+                      image: true,
+                      child: const SizedBox(width: 30, height: 20),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpWidget(build(withSuffix: false));
+        final first = tester.getSemantics(_segment(0));
+        expect(first.label, '첫 번째');
+        expect(
+          first.rect.width,
+          lessThanOrEqualTo(tester.getSize(_segment(0)).width),
+        );
+        expect(first.identifier, kIsWeb ? isNotEmpty : isEmpty);
+        await tester.tapAt(tester.getTopLeft(_segment(0)) + first.rect.center);
+        await tester.pump();
+        expect(_focusedIndex(tester), 0);
+        await tester.pumpWidget(build(withSuffix: true));
+        final icon = tester.getSemantics(find.bySemanticsLabel('카드사'));
+        expect(icon.rect.size, const Size(30, 20));
+      },
+    );
+
+    testWidgets(
+      'inactive segments track accepted values without exposing a newly masked editor',
+      (tester) async {
+        Widget build({
+          List<String> values = const ['', '', ''],
+          bool mask = false,
+          bool grouped = false,
+        }) {
+          final input = SeedSegmentedTextInput(
+            value: values,
+            children: [
+              const SeedSegmentedTextInputSegment(
+                length: 2,
+                semanticsLabel: '첫 번째',
+              ),
+              SeedSegmentedTextInputSegment(
+                length: 2,
+                semanticsLabel: '두 번째',
+                masked: mask,
+              ),
+              const SeedSegmentedTextInputSegment(
+                length: 2,
+                semanticsLabel: '세 번째',
+                autofillHints: [AutofillHints.creditCardExpirationYear],
+              ),
+            ],
+          );
+          return _app(grouped ? AutofillGroup(child: input) : input);
+        }
+
+        await tester.pumpWidget(build());
+        await _focus(tester, 1);
+        await _focus(tester, 0);
+        await _keyboardPaste(tester, '12-34-56');
+        expect(_shown(tester, 1), isEmpty);
+        const updated = ['21', '43', '65'];
+        await tester.pumpWidget(build(values: updated));
+        final first = tester.getSemantics(_segment(0));
+        final second = tester.getSemantics(_segment(1));
+        expect(second.value, '43');
+        // Web uses opaque identifiers for input mode and composition,
+        // including protected fields. They never contain the value.
+        final third = tester.getSemantics(_segment(2));
+        final ids = [first.identifier, second.identifier, third.identifier];
+        expect(ids, everyElement(kIsWeb ? isNotEmpty : isEmpty));
+        if (kIsWeb) expect(ids.toSet(), hasLength(3));
+        await tester.pumpWidget(build(values: updated, mask: true));
+        expect(tester.getSemantics(_segment(1)).value, '••');
+        expect(
+          tester.getSemantics(_segment(1)).identifier,
+          kIsWeb ? isNotEmpty : isEmpty,
+        );
+        await tester.pumpWidget(build(grouped: true, values: updated));
+        expect(tester.getSemantics(_segment(1)).value, '43');
+        expect(
+          tester.getSemantics(_segment(1)).identifier,
+          kIsWeb ? isNotEmpty : isEmpty,
+        );
+      },
+    );
 
     testWidgets('masked semantics count only entered characters and keep IME '
         'Backspace across an empty segment', (tester) async {
@@ -566,12 +751,75 @@ void main() {
       expect(_shown(tester, 1), '1');
     });
 
+    testWidgets('compact digits appended to a birthday keep the prefix', (
+      tester,
+    ) async {
+      final changes = <List<String>>[];
+      await tester.pumpWidget(
+        _app(_resident(defaultValue: ['1', '3'], onValueChange: changes.add)),
+      );
+      await _focus(tester, 0);
+      _setCaret(tester, 0, 1);
+      await _insert(tester, '19900102');
+      expect(changes.single, ['119900', '1']);
+    });
+
+    testWidgets('a full compact iOS birthday replacement still normalizes', (
+      tester,
+    ) async {
+      final changes = <List<String>>[];
+      await tester.pumpWidget(
+        _app(_resident(defaultValue: ['12', '3'], onValueChange: changes.add)),
+      );
+      await _focus(tester, 0);
+      _setCaret(tester, 0, 2);
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: '19900102',
+          selection: TextSelection.collapsed(offset: 8),
+        ),
+      );
+      await tester.pump();
+      expect(changes.single, ['900102', '3']);
+    }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
+
+    testWidgets('a system date insertion replaces existing digits', (
+      tester,
+    ) async {
+      final changes = <List<String>>[];
+      await tester.pumpWidget(
+        _app(_resident(defaultValue: ['1', '3'], onValueChange: changes.add)),
+      );
+      await _focus(tester, 0);
+      _setCaret(tester, 0, 1);
+      await _insert(tester, '1990-01-02');
+      expect(changes.single, ['900102', '3']);
+      expect(_focusedIndex(tester), 1);
+    });
+
+    testWidgets('non-numeric system paste preserves the selection', (
+      tester,
+    ) async {
+      final changes = <List<String>>[];
+      await tester.pumpWidget(
+        _app(_card(defaultValue: ['1234'], onValueChange: changes.add)),
+      );
+      await _focus(tester, 0);
+      _setCaret(tester, 0, 0, 4);
+      await _insert(tester, 'ab');
+      expect(_shown(tester, 0), '1234');
+      expect(
+        _editing(tester).selection,
+        const TextSelection(baseOffset: 0, extentOffset: 4),
+      );
+      expect(changes, isEmpty);
+    });
+
     testWidgets('keyboard paste distributes with one change', (tester) async {
       final changes = <List<String>>[];
-      _mockClipboard(tester, '931205-1234567');
       await tester.pumpWidget(_app(_resident(onValueChange: changes.add)));
       await _focus(tester, 0);
-      await _keyboardPaste(tester);
+      await _keyboardPaste(tester, '931205-1234567');
 
       expect(changes, [
         ['931205', '1'],
@@ -582,14 +830,16 @@ void main() {
     testWidgets('paste stops before masked segments and focuses the first '
         'masked segment', (tester) async {
       final changes = <List<String>>[];
-      _mockClipboard(tester, '1234-5678-9012-3456');
       await tester.pumpWidget(_app(_card(onValueChange: changes.add)));
       await _focus(tester, 0);
-      await _keyboardPaste(tester);
+      await _keyboardPaste(tester, '1234-5678-9012-3456');
 
       expect(changes, [
         ['1234', '5678', '', ''],
       ]);
+      // The second editor receives the paste without ever taking focus.
+      expect(_shown(tester, 1), '5678');
+      expect(tester.getSemantics(_segment(1)).value, '5678');
       expect(_shown(tester, 2), '');
       expect(_focusedIndex(tester), 2);
     });
@@ -615,7 +865,6 @@ void main() {
     testWidgets('rejects a paste that overflows while characters remain after '
         'the caret', (tester) async {
       final changes = <List<String>>[];
-      _mockClipboard(tester, '99');
       await tester.pumpWidget(
         _app(
           _card(defaultValue: ['1234', '', '', ''], onValueChange: changes.add),
@@ -623,7 +872,7 @@ void main() {
       );
       await _focus(tester, 0);
       _setCaret(tester, 0, 2);
-      await _keyboardPaste(tester);
+      await _keyboardPaste(tester, '99');
       expect(_shown(tester, 0), '1234');
       expect(_shown(tester, 1), '');
       expect(changes, isEmpty);
@@ -657,7 +906,6 @@ void main() {
   group('Read-only and controlled values', () {
     testWidgets('does not change read-only segments', (tester) async {
       final changes = <List<String>>[];
-      _mockClipboard(tester, '1234');
       await tester.pumpWidget(
         _app(
           _resident(
@@ -669,7 +917,8 @@ void main() {
       );
       await tester.tap(_segment(0));
       await tester.pump();
-      await _keyboardPaste(tester);
+      _setCaret(tester, 0, 0, 4);
+      await _keyboardPaste(tester, '1234');
       await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
@@ -724,6 +973,42 @@ void main() {
   });
 
   group('IME composition', () {
+    testWidgets('blur commits only the draft entered before a Field lock', (
+      tester,
+    ) async {
+      final changes = <List<String>>[];
+      Widget input(bool locked) => _app(
+        SeedField(
+          readOnly: locked,
+          child: SeedSegmentedTextInput(
+            onValueChange: changes.add,
+            children: const [
+              SeedSegmentedTextInputSegment(
+                length: 2,
+                inputMode: TextInputType.text,
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpWidget(input(false));
+      await _focus(tester, 0);
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: '가',
+          selection: TextSelection.collapsed(offset: 1),
+          composing: TextRange(start: 0, end: 1),
+        ),
+      );
+      await tester.pump();
+      expect(changes, isEmpty);
+      await tester.pumpWidget(input(true));
+      _states(tester).single.widget.focusNode.unfocus();
+      await tester.pumpAndSettle();
+      expect(changes.single, ['가']);
+      expect(_shown(tester, 0), '가');
+    });
+
     testWidgets('is not rewritten while composing and moves on commit', (
       tester,
     ) async {
@@ -806,6 +1091,76 @@ void main() {
       await tester.pump();
       expect(_shown(tester, 0), '931205');
       expect(_editing(tester).selection.baseOffset, 2);
+      expect(changes, isEmpty);
+    });
+
+    testWidgets(
+      'cancelling an empty composition keeps the original value and focus',
+      (tester) async {
+        final changes = <List<String>>[];
+        await tester.pumpWidget(
+          _app(
+            SeedSegmentedTextInput(
+              onValueChange: changes.add,
+              children: const [
+                SeedSegmentedTextInputSegment(
+                  length: 1,
+                  inputMode: TextInputType.text,
+                ),
+                SeedSegmentedTextInputSegment(
+                  length: 1,
+                  inputMode: TextInputType.text,
+                ),
+              ],
+            ),
+          ),
+        );
+        await _focus(tester, 0);
+        final start = _editing(tester);
+        tester.testTextInput.updateEditingValue(
+          TextEditingValue(
+            text: '${start.text}ㄷ',
+            selection: TextSelection.collapsed(offset: start.text.length + 1),
+            composing: TextRange(
+              start: start.text.length,
+              end: start.text.length + 1,
+            ),
+          ),
+        );
+        await tester.pump();
+        tester.testTextInput.updateEditingValue(start);
+        await tester.pump();
+        expect(changes, isEmpty);
+        expect(_shown(tester, 0), isEmpty);
+        expect(_focusedIndex(tester), 0);
+      },
+    );
+
+    testWidgets('a rejected composition restores the latest controlled value', (
+      tester,
+    ) async {
+      final changes = <List<String>>[];
+      Future<void> show(String first) => tester.pumpWidget(
+        _app(_resident(value: [first, ''], onValueChange: changes.add)),
+      );
+      await show('123');
+      await _focus(tester, 0);
+      const draft = TextEditingValue(
+        text: '1234567',
+        selection: TextSelection.collapsed(offset: 7),
+        composing: TextRange(start: 3, end: 7),
+      );
+      tester.testTextInput.updateEditingValue(draft);
+      await tester.pump();
+      await show('456');
+      expect(_editing(tester), draft);
+      tester.testTextInput.updateEditingValue(
+        draft.copyWith(composing: TextRange.empty),
+      );
+      await tester.pump();
+      expect(_shown(tester, 0), '456');
+      expect(_editing(tester).selection.baseOffset, 3);
+      expect(_focusedIndex(tester), 0);
       expect(changes, isEmpty);
     });
 
@@ -921,6 +1276,31 @@ void main() {
       expect(tester.getSize(roots.at(1)).height, 40);
     });
 
+    testWidgets('reserves a tappable digit before a clipped dot suffix', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          const SeedSegmentedTextInput(
+            children: [
+              SeedSegmentedTextInputSegment(
+                length: 1,
+                sizing: SeedSegmentedTextInputSizing.fill,
+                align: SeedSegmentedTextInputAlign.center,
+                staticSuffix: SeedSegmentedTextInputDots(count: 6),
+              ),
+            ],
+          ),
+          width: 122,
+        ),
+      );
+      expect(tester.getSize(_segment(0)).width, greaterThan(0));
+      await tester.tap(_segment(0));
+      await tester.pump();
+      await _type(tester, '5');
+      expect(_shown(tester, 0), '5');
+    });
+
     for (final count in [6, 7, 13]) {
       testWidgets('clips narrow mixed fill slots with $count dots', (
         tester,
@@ -992,6 +1372,125 @@ void main() {
       handle.dispose();
     });
 
+    for (final disabled in [true, false]) {
+      testWidgets(
+        'explicit segment false overrides the Field (disabled: $disabled)',
+        (tester) async {
+          await tester.pumpWidget(
+            _app(
+              SeedField(
+                disabled: disabled,
+                readOnly: !disabled,
+                child: const SeedSegmentedTextInput(
+                  children: [
+                    SeedSegmentedTextInputSegment(
+                      length: 2,
+                      disabled: false,
+                      readOnly: false,
+                    ),
+                    SeedSegmentedTextInputSegment(length: 2),
+                  ],
+                ),
+              ),
+            ),
+          );
+          await _focus(tester, 0);
+          await _type(tester, '1');
+          expect(_shown(tester, 0), '1');
+          final sibling = _states(tester).last.widget;
+          expect(
+            disabled ? !sibling.focusNode.canRequestFocus : sibling.readOnly,
+            isTrue,
+          );
+        },
+      );
+    }
+
+    testWidgets('Field descriptions reach plain and masked editors', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(
+        _app(
+          const SeedField(
+            description: '안내',
+            errorMessage: '오류',
+            child: SeedSegmentedTextInput(
+              children: [
+                SeedSegmentedTextInputSegment(length: 2),
+                SeedSegmentedTextInputSegment(length: 2, masked: true),
+              ],
+            ),
+          ),
+        ),
+      );
+      for (final i in [0, 1]) {
+        expect(tester.getSemantics(_segment(i)).hint, '안내\n오류');
+      }
+      handle.dispose();
+    });
+
+    testWidgets('const editors follow changes to the nearest Field hint', (
+      tester,
+    ) async {
+      Future<void> check(String description, String? error) async {
+        await tester.pumpWidget(
+          _app(
+            SeedField(
+              description: description,
+              errorMessage: error,
+              child: const SeedSegmentedTextInput(
+                children: [
+                  SeedSegmentedTextInputSegment(length: 2),
+                  SeedSegmentedTextInputSegment(length: 2, masked: true),
+                ],
+              ),
+            ),
+          ),
+        );
+        for (final i in [0, 1]) {
+          expect(
+            tester.getSemantics(_segment(i)).hint,
+            [description, ?error].join('\n'),
+          );
+        }
+      }
+
+      await check('안내 A', '오류 X');
+      await check('안내 B', '오류 X');
+      await check('안내 B', '오류 Y');
+      await check('안내 B', null);
+      await check('안내 C', null);
+    });
+
+    testWidgets('automatic focus opens a read-only masked keypad once', (
+      tester,
+    ) async {
+      var calls = 0;
+      await tester.pumpWidget(
+        _app(
+          SeedSegmentedTextInput(
+            children: [
+              const SeedSegmentedTextInputSegment(length: 1),
+              SeedSegmentedTextInputSegment(
+                length: 4,
+                masked: true,
+                readOnly: true,
+                onFocus: () => calls++,
+              ),
+            ],
+          ),
+        ),
+      );
+      await _focus(tester, 0);
+      await _type(tester, '1');
+      await tester.pump();
+      expect(_focusedIndex(tester), 1);
+      await tester.tap(_segment(1));
+      await tester.pump();
+      expect(calls, 1);
+    });
+
     testWidgets('a disabled Field disables every segment', (tester) async {
       await tester.pumpWidget(
         _app(
@@ -1011,6 +1510,30 @@ void main() {
       }
     });
 
+    testWidgets('focus fades a fixed stroke over the base border', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_app(_resident()));
+      BorderSide stroke(bool overlay) {
+        final root = tester.widget<AnimatedContainer>(
+          find.byType(AnimatedContainer),
+        );
+        final decoration =
+            (overlay ? root.foregroundDecoration : root.decoration)
+                as BoxDecoration;
+        return (decoration.border! as Border).top;
+      }
+
+      final base = stroke(false);
+      expect(base.width, 1);
+      expect(stroke(true).width, 2);
+      expect(stroke(true).color.a, 0);
+      await _focus(tester, 0);
+      expect(stroke(false), base);
+      expect(stroke(true).width, 2);
+      expect(stroke(true).color.a, 1);
+    });
+
     testWidgets('keeps the group focused while moving between segments', (
       tester,
     ) async {
@@ -1019,14 +1542,123 @@ void main() {
       BoxDecoration decoration() =>
           tester
                   .widget<AnimatedContainer>(find.byType(AnimatedContainer))
-                  .decoration!
+                  .foregroundDecoration!
               as BoxDecoration;
       expect((decoration().border! as Border).top.width, 2);
+      expect((decoration().border! as Border).top.color.a, 1);
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
       expect(_focusedIndex(tester), 1);
       expect((decoration().border! as Border).top.width, 2);
+      expect((decoration().border! as Border).top.color.a, 1);
     });
+  });
+
+  testWidgets('keyed reorder preserves value positions and editor focus', (
+    tester,
+  ) async {
+    final changes = <List<String>>[];
+    Widget input(List<String> order) => _app(
+      SeedSegmentedTextInput(
+        defaultValue: const ['12', '34'],
+        onValueChange: changes.add,
+        children: [
+          for (final key in order)
+            SeedSegmentedTextInputSegment(key: ValueKey(key), length: 4),
+        ],
+      ),
+    );
+    await tester.pumpWidget(input(['a', 'b']));
+    await _focus(tester, 0);
+    await tester.pumpWidget(input(['b', 'a']));
+    expect(_focusedIndex(tester), 1);
+    expect(_shown(tester, 0), '12');
+    expect(_shown(tester, 1), '34');
+    expect(changes, isEmpty);
+    await _type(tester, '5');
+    expect(changes.single, ['12', '345']);
+  });
+
+  for (final inForm in [false, true]) {
+    testWidgets(
+      'moving a masked segment keeps its text private ${inForm ? 'in a form' : 'in an uncontrolled input'}',
+      (tester) async {
+        final handle = tester.ensureSemantics();
+        final formKey = GlobalKey<FormState>();
+        final changes = <List<String>>[];
+        List<String>? saved;
+        Widget build(List<String> order) {
+          final segments = [
+            for (final key in order)
+              SeedSegmentedTextInputSegment(
+                key: ValueKey(key),
+                semanticsLabel: key,
+                masked: key == 'password',
+                length: 4,
+              ),
+          ];
+          return _app(
+            inForm
+                ? Form(
+                    key: formKey,
+                    child: SeedSegmentedTextInputFormField(
+                      onValueChange: changes.add,
+                      onSaved: (values) => saved = values,
+                      children: segments,
+                    ),
+                  )
+                : SeedSegmentedTextInput(
+                    onValueChange: changes.add,
+                    children: segments,
+                  ),
+          );
+        }
+
+        await tester.pumpWidget(build(['id', 'password']));
+        await _focus(tester, 0);
+        await _type(tester, '12349876');
+        expect(changes.last, ['1234', '9876']);
+        changes.clear();
+        await tester.pumpWidget(build(['password', 'id']));
+        expect(_shown(tester, 1), '1234');
+        expect(tester.getSemantics(_segment(0)).value, '••••');
+        expect(tester.getSemantics(_segment(1)).value, '1234');
+        expect(changes, isEmpty);
+        if (inForm) {
+          formKey.currentState!.save();
+          expect(saved, ['9876', '1234']);
+        }
+        await _focus(tester, 1);
+        await _softBackspace(tester);
+        expect(changes.single, ['9876', '123']);
+        await tester.pumpWidget(build(['other', 'id']));
+        expect(_shown(tester, 0), isEmpty);
+        expect(_shown(tester, 1), '123');
+        expect(changes, hasLength(1));
+        handle.dispose();
+      },
+    );
+  }
+
+  testWidgets('revealing a keyed segment preserves its own value', (
+    tester,
+  ) async {
+    Widget input(bool masked) => _app(
+      SeedSegmentedTextInput(
+        defaultValue: const ['9876'],
+        children: [
+          SeedSegmentedTextInputSegment(
+            key: const ValueKey('secret'),
+            length: 4,
+            masked: masked,
+          ),
+        ],
+      ),
+    );
+    await tester.pumpWidget(input(true));
+    await tester.pumpWidget(input(false));
+    expect(_shown(tester, 0), '9876');
+    expect(tester.widget<EditableText>(_segment(0)).obscureText, isFalse);
   });
 
   testWidgets('keeps segment order when keyed segments are reordered', (

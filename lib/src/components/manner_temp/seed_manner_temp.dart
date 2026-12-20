@@ -19,6 +19,19 @@ String _formatTemperature(BuildContext context, double value) {
   return '${localizeSeedNumber(context, number)}°C';
 }
 
+/// A Celsius reading using the ambient text style and app number format.
+class SeedCelsius extends StatelessWidget {
+  /// Displays [value] with a °C suffix.
+  const SeedCelsius({super.key, required this.value});
+
+  /// Temperature in degrees Celsius.
+  final double value;
+
+  @override
+  Widget build(BuildContext context) =>
+      Text(_formatTemperature(context, value));
+}
+
 /// Helper class to resolve temperature to SEED 10-level scale.
 class SeedMannerTempLevel {
   /// Non-instantiable holder for the official temperature thresholds.
@@ -112,6 +125,7 @@ class SeedMannerTempBadge extends StatelessWidget {
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Text(
@@ -184,57 +198,64 @@ class SeedMannerTemp extends StatelessWidget {
         : SeedMannerTempLevel.fromTemperature(temperature);
     final mannerColor = colors.mannerTemp.byLevel(resolvedLevel);
 
+    final reading = Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Flexible(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                _formatTemperature(context, temperature),
+                style: typography.t5Bold.copyWith(color: mannerColor.text),
+              ),
+              if (subtitle != null)
+                Text(
+                  subtitle!,
+                  style: typography.t1Regular.copyWith(
+                    color: colors.fg.neutralMuted,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (emoteBuilder != null || showEmoji) ...[
+          const SizedBox(width: SeedDimension.x1),
+          ExcludeSemantics(
+            child: SizedBox(
+              // The official 32px emote bleeds 4px outside its layout box.
+              width: 24,
+              height: 24,
+              child: OverflowBox(
+                minWidth: 32,
+                maxWidth: 32,
+                minHeight: 32,
+                maxHeight: 32,
+                child:
+                    emoteBuilder?.call(context, resolvedLevel) ??
+                    Center(
+                      child: Text(
+                        SeedMannerTempLevel.getEmoji(resolvedLevel),
+                        textScaler: TextScaler.noScaling,
+                        style: const TextStyle(fontSize: 28, height: 1),
+                      ),
+                    ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+    if (subtitle == null && !showProgress) return reading;
+
+    // The optional subtitle and gauge form a trailing-aligned group.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.end,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  _formatTemperature(context, temperature),
-                  style: typography.t5Bold.copyWith(color: mannerColor.text),
-                ),
-                if (subtitle != null)
-                  Text(
-                    subtitle!,
-                    style: typography.t1Regular.copyWith(
-                      color: colors.fg.neutralMuted,
-                    ),
-                  ),
-              ],
-            ),
-            if (emoteBuilder != null || showEmoji) ...[
-              const SizedBox(width: SeedDimension.x1),
-              ExcludeSemantics(
-                child: SizedBox(
-                  // The official 32px emote bleeds 4px outside its layout box.
-                  width: 24,
-                  height: 24,
-                  child: OverflowBox(
-                    minWidth: 32,
-                    maxWidth: 32,
-                    minHeight: 32,
-                    maxHeight: 32,
-                    child:
-                        emoteBuilder?.call(context, resolvedLevel) ??
-                        Center(
-                          child: Text(
-                            SeedMannerTempLevel.getEmoji(resolvedLevel),
-                            textScaler: TextScaler.noScaling,
-                            style: const TextStyle(fontSize: 28, height: 1),
-                          ),
-                        ),
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
+        reading,
         if (showProgress) ...[
           const SizedBox(height: SeedDimension.x1),
           SizedBox(

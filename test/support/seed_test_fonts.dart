@@ -1,6 +1,7 @@
-import 'dart:io';
-
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
+
+import 'test_asset_io.dart' if (dart.library.js_interop) 'test_asset_web.dart';
 
 const seedTestFontFamily = 'SeedTestWantedSans';
 bool _loaded = false;
@@ -9,14 +10,15 @@ bool _loaded = false;
 Future<void> loadSeedTestFonts({
   String fontDirectory = 'test/assets/fonts',
 }) async {
+  useTestFontFamily();
   if (_loaded) return;
-  final bytes = await File('$fontDirectory/WantedSansVariable.ttf')
-      .readAsBytes();
   final loader = FontLoader(seedTestFontFamily)
-    ..addFont(Future.value(ByteData.sublistView(bytes)));
+    ..addFont(readTestAsset('$fontDirectory/WantedSansVariable.ttf'));
   await loader.load();
-  final icons = FontLoader('MaterialIcons')
-    ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
-  await icons.load();
+  if (!kIsWeb) {
+    final icons = FontLoader('MaterialIcons')
+      ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+    await icons.load();
+  }
   _loaded = true;
 }

@@ -1,4 +1,6 @@
+import 'dart:async' show scheduleMicrotask;
 import 'dart:math' as math;
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/foundation.dart' show listEquals, protected;
 import 'package:flutter/gestures.dart'
@@ -62,6 +64,9 @@ enum SeedOverlayAlign {
   end,
 }
 
+/// A floating side with its own cross-axis alignment, e.g. bottom-end.
+typedef SeedOverlayPlacement = ({SeedOverlaySide side, SeedOverlayAlign align});
+
 /// Why an overlay was asked to open or dismiss.
 enum SeedOverlayDismissReason {
   /// The trigger was activated.
@@ -93,6 +98,9 @@ enum SeedOverlayDismissReason {
 
   /// A sheet was dismissed by dragging.
   drag,
+
+  /// Enter or Space closed a Select without a highlighted option.
+  keyboardClose,
 }
 
 /// Reports a proposed change to overlay visibility and its [reason].
@@ -154,6 +162,7 @@ class SeedOverlayScope extends InheritedWidget {
     required this.close,
     required this.side,
     this.tapGroup,
+    this.isPopover = false,
     this.isOpen = true,
     this.anchorPoint,
     this.focusLastMenuItem = false,
@@ -169,6 +178,9 @@ class SeedOverlayScope extends InheritedWidget {
   /// Pointer grouping used to distinguish nested dismissal boundaries.
   final Object? tapGroup;
 
+  /// Whether this scope provides Popover card and action defaults.
+  final bool isPopover;
+
   /// Whether the owning overlay is visibly open.
   final bool isOpen;
 
@@ -178,14 +190,28 @@ class SeedOverlayScope extends InheritedWidget {
   /// Whether a menu was opened with the upward arrow key.
   final bool focusLastMenuItem;
 
-  /// Reads the nearest scope, or null outside overlay content.
-  static SeedOverlayScope? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<SeedOverlayScope>();
+  /// Reads the nearest scope within the current popup, or null outside it.
+  static SeedOverlayScope? maybeOf(BuildContext context) {
+    final scope = context
+        .dependOnInheritedWidgetOfExactType<SeedOverlayScope>();
+    if (scope == null) return null;
+    // A helper route in a nested Navigator inherits the surrounding trigger.
+    // Its actions must target the popup itself, even if the parent stays open.
+    final route = ModalRoute.of(context);
+    if (route is PopupRoute) {
+      final owner = context
+          .getElementForInheritedWidgetOfExactType<SeedOverlayScope>()!;
+      if (ModalRoute.of(owner) != route) return null;
+    }
+    return scope;
+  }
+
   @override
   bool updateShouldNotify(SeedOverlayScope oldWidget) =>
       side != oldWidget.side ||
       isOpen != oldWidget.isOpen ||
       tapGroup != oldWidget.tapGroup ||
+      isPopover != oldWidget.isPopover ||
       anchorPoint != oldWidget.anchorPoint ||
       focusLastMenuItem != oldWidget.focusLastMenuItem;
 }
@@ -230,6 +256,7 @@ class SeedAnchoredOverlay extends StatefulWidget {
     this.arrowPadding = 12,
     this.flip = true,
     this.flipFallbackSides,
+    this.flipFallbackPlacements,
     this.shift = true,
     this.maxWidth,
     this.maxHeight,
@@ -238,7 +265,9 @@ class SeedAnchoredOverlay extends StatefulWidget {
     this.contentFocusable = true,
     this.restoreFocus = true,
     this.closeOnInteractOutside = true,
+    this.dismissOnTouchDrag = false,
     this.closeOnFocusOut = false,
+    this.sharedFocusNode,
     this.tabExitsContent = false,
     this.skipAnimation = false,
     this.enterScale = 0.95,
@@ -246,24 +275,45 @@ class SeedAnchoredOverlay extends StatefulWidget {
     this.enterCurve = Curves.linear,
     this.exitCurve = Curves.linear,
     this.scaleFromAnchor = false,
+    this.scaleFromPlacement = false,
     this.enterDuration = SeedDuration.d3,
     this.exitDuration = SeedDuration.d2,
   }) : onOpenChanged = onOpenChange ?? onOpenChanged,
        assert(onOpenChange == null || onOpenChanged == null);
+
+  /// Whether Tab from the open trigger enters the floating surface.
+  ///
+  /// Defaults to [autoFocus]. Interactive popovers and help bubbles also
+  /// allow Tab entry when initial focus stays on the trigger. Setting
+  /// [contentFocusable] to false always prevents entry.
+  @protected
+  bool get tabEntersContent => autoFocus;
 
   /// Enables menu-specific arrow-key opening and expanded trigger semantics.
   @protected
   bool get isMenuTrigger => false;
 
   bool get _consumeOutsideTapsInModal => true;
-  bool get _consumeOnlyModalBarrier => false;
+  bool get _dragOutside => isMenuTrigger || dismissOnTouchDrag;
   bool get _confirmOutsideTap => false;
   bool _skipTransition(bool opening, {bool Function()? finishExit}) =>
       skipAnimation;
   double get _horizontalOffset => 0;
-  bool get _matchAnchorWidth => false;
+
+  /// Blocks new trigger requests while preserving externally supplied state.
+  @protected
+  bool get disabled => false;
+
+  /// Constrain the floating surface to the current reference width.
+  @protected
+  bool get matchReferenceWidth => false;
 
   /// Builds the trigger with its current visibility and a toggle callback.
+  ///
+  /// For independent controls, return a root
+  /// `Semantics(explicitChildNodes: true, child: ...)` to avoid merging actions.
+  /// At the content boundary, Shift+Tab prefers the focused opener while
+  /// Tab continues past the group of trigger controls.
   final Widget Function(BuildContext, bool, VoidCallback) triggerBuilder;
 
   /// Builds the floating content in the overlay's own context.
@@ -314,6 +364,9 @@ class SeedAnchoredOverlay extends StatefulWidget {
   /// mirror React's explicit `flip` placement array.
   final List<SeedOverlaySide>? flipFallbackSides;
 
+  /// Ordered side/alignment pairs. Takes precedence over [flipFallbackSides].
+  final List<SeedOverlayPlacement>? flipFallbackPlacements;
+
   /// Optional upper bounds on floating content width and height.
   final double? maxWidth, maxHeight;
 
@@ -324,6 +377,16 @@ class SeedAnchoredOverlay extends StatefulWidget {
   /// Whether the overlay content can receive keyboard or accessibility focus.
   /// Disable for descriptive content such as a tooltip.
   final bool contentFocusable;
+
+  /// Wait for touch release or a drag beyond 10 logical pixels before
+  /// dismissing. Mouse and stylus presses are still immediate.
+  final bool dismissOnTouchDrag;
+
+  /// Optional external focus subtree treated as inside this overlay.
+  ///
+  /// The caller owns this node. For pointer interactions, also wrap the
+  /// external controls in a [TapRegion] using [SeedOverlayScope.tapGroup].
+  final FocusNode? sharedFocusNode;
 
   /// Focus, interaction, keyboard traversal, and animation policies.
   ///
@@ -352,6 +415,10 @@ class SeedAnchoredOverlay extends StatefulWidget {
   /// Whether transform origin follows the resolved anchor.
   final bool scaleFromAnchor;
 
+  /// Scale from the facing edge and physical placement alignment, taking
+  /// precedence over [scaleFromAnchor] (as in NavigationMenu).
+  final bool scaleFromPlacement;
+
   /// Entrance and exit durations; defaults are `d3` and `d2`.
   final Duration enterDuration, exitDuration;
   @override
@@ -360,6 +427,18 @@ class SeedAnchoredOverlay extends StatefulWidget {
 
 /// Internal anchored overlay for Popover's completed outside taps.
 class SeedPopoverAnchoredOverlay extends SeedAnchoredOverlay {
+  /// Attaches the expanded state to a single trigger as in React's asChild.
+  /// The trigger keeps its own activation handler and the portal stays separate.
+  static Widget describeTrigger(bool open, Widget child) {
+    if (child is MultiChildRenderObjectWidget ||
+        (child is Semantics && child.explicitChildNodes)) {
+      return Semantics(expanded: open, container: true, child: child);
+    }
+    return MergeSemantics(
+      child: Semantics(expanded: open, child: child),
+    );
+  }
+
   /// Uses the shared positioning, focus and presence behavior.
   const SeedPopoverAnchoredOverlay({
     super.key,
@@ -371,8 +450,12 @@ class SeedPopoverAnchoredOverlay extends SeedAnchoredOverlay {
     super.defaultOpen,
     super.onOpenChange,
     super.side,
+    super.gap,
     super.align,
     super.flip,
+    super.flipFallbackSides,
+    super.flipFallbackPlacements,
+    super.overflowPadding,
     super.shift,
     super.lazyMount,
     super.unmountOnExit,
@@ -383,7 +466,11 @@ class SeedPopoverAnchoredOverlay extends SeedAnchoredOverlay {
     super.exitCurve,
     super.closeOnInteractOutside,
     super.closeOnFocusOut,
+    super.sharedFocusNode,
   });
+
+  @override
+  bool get tabEntersContent => true;
 
   @override
   bool get _confirmOutsideTap => true;
@@ -401,13 +488,15 @@ class SeedTooltipAnchoredOverlay extends SeedAnchoredOverlay {
     required super.side,
     required super.align,
     required super.flip,
+    super.flipFallbackSides,
+    super.overflowPadding,
     required super.maxWidth,
     required super.onOpenChange,
     required this.skipTransition,
     required bool keepOpenOnContentHover,
   }) : _consumeOutsideTapsInModal = keepOpenOnContentHover,
        super(
-         gap: 4,
+         gap: 4 + 8, // Gutter plus the out-of-flow arrow tip.
          arrowPadding: 14,
          enterScale: 0.9,
          exitScale: 1,
@@ -453,9 +542,10 @@ class SeedSelectAnchoredOverlay extends SeedAnchoredOverlay {
     required super.contentFocusable,
     required super.onOpenChange,
   }) : _horizontalOffset = menuOffset.dx,
-       _matchAnchorWidth = matchWidth,
+       matchReferenceWidth = matchWidth,
        super(
          gap: menuOffset.dy,
+         dismissOnTouchDrag: true,
          // Select manages option focus after opening.
          autoFocus: false,
          enterCurve: SeedCurves.enter,
@@ -468,10 +558,7 @@ class SeedSelectAnchoredOverlay extends SeedAnchoredOverlay {
   final double _horizontalOffset;
 
   @override
-  final bool _matchAnchorWidth;
-
-  @override
-  bool get _consumeOnlyModalBarrier => true;
+  final bool matchReferenceWidth;
 
   /// Consumes a pointer aimed at the enclosing popup route's scrim.
   static bool protectModalBarrier(
@@ -582,10 +669,19 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
 
   final OverlayPortalController _portal = OverlayPortalController();
   final _escapeLayer = SeedOverlayEscapeLayer();
+  final GlobalKey _floatingKey = GlobalKey();
   final GlobalKey _anchorKey = GlobalKey();
   final GlobalKey _contentPointerKey = GlobalKey();
   final Object _ownTapGroup = Object();
   final Set<Object> _ancestorTapGroups = {};
+  Set<VoidCallback>? _modalChildren;
+  Object? _closedParentCycle;
+
+  void _onModalClosed() {
+    if (!mounted || !_open) return;
+    _request(false, SeedOverlayDismissReason.parentClosed);
+  }
+
   final Map<int, PointerRoute> _outsideTapRoutes = {};
   // Each overlay needs an independent dismissal boundary. Reusing the
   // ancestor's group makes a tap in the exposed parent count as INSIDE the
@@ -603,12 +699,12 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
   // position changes (e.g. AnimatedPositioned). React floating-ui observes
   // layout shifts through autoUpdate; sample after *existing* Flutter frames
   // while open. This callback never schedules frames merely to poll.
-  (Rect, EdgeInsets)? _lastGeometry;
+  (Rect, EdgeInsets, Size)? _lastGeometry;
   bool _anchorCheckQueued = false;
 
   // Insets are measured from the window edges, not the edges of a nested
   // Overlay. SafeArea can also consume the anchor's MediaQuery.padding.
-  (Rect, EdgeInsets) _geometry(RenderBox anchor, RenderBox overlay) {
+  (Rect, EdgeInsets, Size) _geometry(RenderBox anchor, RenderBox overlay) {
     final view = View.of(context);
     final ratio = view.devicePixelRatio;
     final window = Offset.zero & (view.physicalSize / ratio);
@@ -634,10 +730,11 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
             math.max(0, overlay.size.height - end.dy),
           ) +
           EdgeInsets.all(widget.overflowPadding),
+      overlay.size,
     );
   }
 
-  (Rect, EdgeInsets)? _readGeometry() {
+  (Rect, EdgeInsets, Size)? _readGeometry() {
     final anchor = _anchorKey.currentContext?.findRenderObject() as RenderBox?;
     final overlay =
         Overlay.of(context).context.findRenderObject() as RenderBox?;
@@ -693,21 +790,46 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
   bool _wasEverOpen = false;
   FocusNode? _returnFocus;
   SeedOverlayDismissReason? _requestedDismissReason;
-  // Whether the content scope held focus at its last focus notification.
   bool _overlayHadFocus = false;
+  bool _triggerHadFocus = false;
   bool _menuTabExited = false;
-  late SeedOverlaySide _resolvedSide = widget.side;
+  late SeedOverlayPlacement _placement = (
+    side: widget.side,
+    align: widget.align,
+  );
+  SeedOverlaySide get _resolvedSide => _placement.side;
+  Alignment get _transformOrigin {
+    if (!widget.scaleFromPlacement &&
+        !widget.isMenuTrigger &&
+        widget is! SeedPopoverAnchoredOverlay) {
+      return widget.scaleFromAnchor ? _scaleAlignment : Alignment.center;
+    }
+    final cross = switch (_placement.align) {
+      SeedOverlayAlign.start => -1.0,
+      SeedOverlayAlign.center => 0.0,
+      SeedOverlayAlign.end => 1.0,
+    };
+    return switch (_resolvedSide) {
+      SeedOverlaySide.top => Alignment(cross, 1),
+      SeedOverlaySide.bottom => Alignment(cross, -1),
+      SeedOverlaySide.left => Alignment(1, cross),
+      SeedOverlaySide.right => Alignment(-1, cross),
+    };
+  }
+
   bool get _desired => widget.open ?? widget.controller?.isOpen ?? _open;
   @override
   void initState() {
     super.initState();
     widget.controller?.addListener(_controllerChanged);
+    _listenToSharedFocus();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted &&
           (widget.open ?? widget.controller?.isOpen ?? widget.defaultOpen)) {
         _show();
-      } else if (mounted) {
-        _syncClosedPresence();
+      } else if (mounted && !widget.lazyMount) {
+        // The retained child needs its anchor and overlay laid out first.
+        setState(() => _lastGeometry = _readGeometry());
       }
     });
   }
@@ -715,7 +837,20 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _anchorVisible = Visibility.of(context);
+    final visible = Visibility.of(context);
+    if (visible != _anchorVisible) {
+      _anchorVisible = visible;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || (!_open && !_animation.isAnimating)) return;
+        if (_anchorVisible) {
+          _portal.show();
+          _observeAnchorAfterFrame();
+        } else {
+          _portal.hide();
+        }
+        setState(() {});
+      });
+    }
     _accordionContentHidden =
         SeedAccordionContentFocusScope.maybeOf(context)?.hidden ?? false;
     if (_accordionContentHidden && _open && widget.tabExitsContent) {
@@ -737,9 +872,29 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
       });
     }
     final parent = SeedOverlayScope.maybeOf(context);
-    if (parent != null && !parent.isOpen && _open) {
+    // The nearest anchored parent already cascades via its own scope. Only
+    // direct children should also observe a modal route leaving the stack.
+    final children = parent?.tapGroup == null && parent?.isPopover != true
+        ? context
+              .dependOnInheritedWidgetOfExactType<SeedModalParent>()
+              ?.children
+        : null;
+    if (!identical(children, _modalChildren)) {
+      _modalChildren?.remove(_onModalClosed);
+      _modalChildren = children;
+      children?.add(_onModalClosed);
+    }
+    // A controlled child may decline dismissal. Placement updates during
+    // the same parent exit must not send the request again.
+    if (children != null || parent == null || parent.isOpen) {
+      _closedParentCycle = null;
+    } else if (_open && _closedParentCycle == null) {
+      final cycle = Object();
+      _closedParentCycle = cycle;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _request(false, SeedOverlayDismissReason.parentClosed);
+        if (mounted && identical(cycle, _closedParentCycle)) {
+          _request(false, SeedOverlayDismissReason.parentClosed);
+        }
       });
     }
     for (final position in _scrollPositions) {
@@ -761,42 +916,29 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
   }
 
   void _refresh() {
-    if (mounted && _open) setState(() {});
+    if (mounted && (_open || _animation.isAnimating)) setState(() {});
   }
 
-  // A non-modal popover participates in the page's tab order directly after
-  // its trigger. OverlayPortal descendants can be excluded from Flutter's
-  // default traversal, so move to a real page focus target at the boundary.
+  // A composite trigger may have several independent buttons. Prefer the
+  // opener on return only while it is still a usable member of this trigger.
+  Iterable<FocusNode> get _triggerCandidates => _triggerFocus.descendants.where(
+    (node) =>
+        node is! FocusScopeNode && node.context != null && node.canRequestFocus,
+  );
+
+  Iterable<FocusNode> get _triggerStops => _triggerCandidates.where(
+    (node) => !node.skipTraversal || _accordionContentHidden,
+  );
+
   bool _focusAtTriggerBoundary({required bool backwards}) {
-    if (_accordionContentHidden) {
-      for (final target in _triggerFocus.descendants) {
-        if (target.canRequestFocus) {
-          target.requestFocus();
-          return true;
-        }
-      }
-    }
-    final scope = _triggerFocus.nearestScope;
-    if (scope == null) return false;
-    final outside = scope.descendants
-        .where(
-          (node) =>
-              node.canRequestFocus &&
-              !node.skipTraversal &&
-              // The floating scope wraps the content and is not a page stop.
-              !identical(node, _overlayFocus) &&
-              !node.ancestors.contains(_overlayFocus),
-        )
-        .toList();
-    final trigger = _triggerFocus.descendants.where(
-      (node) => node.canRequestFocus && !node.skipTraversal,
-    );
-    if (trigger.isEmpty) return false;
-    final index = outside.indexOf(trigger.first);
-    if (index == -1) return false;
-    final destination = backwards ? index : index + 1;
-    if (destination >= outside.length) return false;
-    outside[destination].requestFocus();
+    if (!backwards && !_accordionContentHidden) return _focusAfterTrigger();
+    final stops = _triggerStops;
+    final opener = _returnFocus;
+    final target = opener != null && stops.contains(opener)
+        ? opener
+        : stops.firstOrNull;
+    if (target == null) return false;
+    target.requestFocus();
     return true;
   }
 
@@ -829,67 +971,138 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
     return _focusAtTriggerBoundary(backwards: backwards);
   }
 
+  // Focus also notifies when focusability changes. Only act on real losses.
+  void _onContentFocusChange(bool focused) {
+    final lost = _overlayHadFocus && !focused;
+    _overlayHadFocus = focused;
+    if (focused) _menuTabExited = false;
+    if (!lost) return;
+    if (widget.closeOnFocusOut) {
+      _checkFocusOut();
+    } else if ((widget.isMenuTrigger || widget is SeedSelectAnchoredOverlay) &&
+        widget.contentFocusable &&
+        !_accordionContentHidden &&
+        FocusManager.instance.primaryFocus != null &&
+        FocusManager.instance.primaryFocus is! FocusScopeNode &&
+        _escapeLayer.ownsOutsidePress &&
+        _requestedDismissReason == null &&
+        _outsideTapRoutes.isEmpty) {
+      // A nested popup taking focus must not close its parent.
+      _checkFocusOut();
+    }
+  }
+
+  void _onTriggerFocusChange(bool focused) {
+    final lost = _triggerHadFocus && !focused;
+    _triggerHadFocus = focused;
+    // Menu handles Tab in content itself, but reverse Tab returns to the
+    // trigger first. The next move can leave without notifying content.
+    if (lost && (widget.isMenuTrigger || widget.closeOnFocusOut)) {
+      _checkFocusOut();
+    }
+  }
+
+  bool _sharedHadFocus = false;
+
+  void _listenToSharedFocus() {
+    widget.sharedFocusNode?.addListener(_onSharedFocusChange);
+    _onSharedFocusChange();
+  }
+
+  void _onSharedFocusChange() {
+    final focused = widget.sharedFocusNode?.hasFocus ?? false;
+    final lost = _sharedHadFocus && !focused;
+    _sharedHadFocus = focused;
+    if (lost && (widget.closeOnFocusOut || widget.isMenuTrigger)) {
+      _checkFocusOut();
+    }
+  }
+
+  bool get _hasBoundaryFocus =>
+      _overlayFocus.hasFocus ||
+      _triggerFocus.hasFocus ||
+      (widget.sharedFocusNode?.hasFocus ?? false);
+
+  void _checkFocusOut() {
+    if (!_open || _menuTabExited || _hasBoundaryFocus) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_open || _menuTabExited || _hasBoundaryFocus) return;
+      if (!widget.closeOnFocusOut &&
+          (!_escapeLayer.ownsOutsidePress ||
+              _outsideTapRoutes.isNotEmpty ||
+              _requestedDismissReason != null)) {
+        return;
+      }
+      _request(false, SeedOverlayDismissReason.focusOut);
+    });
+  }
+
   // React's non-modal FloatingFocusManager always lets Tab leave the menu
   // for the tab stop after its trigger. Resolve it after the parent rebuilds
   // so controlled dismissal and changes to the page's focus order can commit.
   void _focusAfterMenuTrigger() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final route = ModalRoute.of(context);
-      if (route?.isCurrent == false) return;
-      final trigger = _triggerFocus.descendants
-          .where((node) => node.context != null && node.canRequestFocus)
-          .firstOrNull;
-      if (trigger == null) return;
-
-      // The portal can still be in the focus tree when a controlled parent
-      // accepts next frame, or indefinitely when it refuses.
-      final traversable = _overlayFocus.descendantsAreTraversable;
-      _overlayFocus.skipTraversal = true;
-      _overlayFocus.descendantsAreTraversable = false;
-      try {
-        trigger.requestFocus();
-        final routeScope = FocusScope.of(route?.subtreeContext ?? context);
-        FocusNode current = trigger;
-        FocusNode traversalStart = trigger;
-        var scope = trigger.nearestScope;
-        while (scope != null && scope != routeScope) {
-          final policy = FocusTraversalGroup.maybeOfNode(traversalStart);
-          if (policy?.findLastFocus(traversalStart, ignoreCurrentFocus: true) !=
-              current) {
-            break;
-          }
-          // An inner scope's last control continues after that scope while
-          // the enclosing route retains its own traversal edge behavior.
-          final parent = scope.enclosingScope;
-          if (parent == null || parent == FocusManager.instance.rootScope) {
-            break;
-          }
-          current = scope;
-          traversalStart = parent;
-          scope = parent;
-        }
-        traversalStart.nextFocus();
-      } finally {
-        _overlayFocus.descendantsAreTraversable = traversable;
-        _overlayFocus.skipTraversal = false;
-      }
+      _focusAfterTrigger();
     });
   }
 
-  void _syncClosedPresence() {
-    if (_open || _animation.isAnimating) return;
-    if (_wasEverOpen ? widget.unmountOnExit : widget.lazyMount) {
-      if (_portal.isShowing) _portal.hide();
-    } else if (!_portal.isShowing) {
-      _portal.show();
-      _observeAnchorAfterFrame();
+  bool _focusAfterTrigger() {
+    final route = ModalRoute.of(context);
+    if (route?.isCurrent == false) return false;
+    // A menu opened with the pointer may have no Tab stop. Use its
+    // skipped control as the origin without adding it to the Tab order.
+    final trigger =
+        _triggerStops.lastOrNull ??
+        (widget.isMenuTrigger ? _triggerCandidates.lastOrNull : null);
+    if (trigger == null) return false;
+    // The portal can still be in the focus tree when a controlled parent
+    // accepts next frame, or indefinitely when it refuses.
+    final triggerTraversable = _triggerFocus.descendantsAreTraversable;
+    final traversable = _overlayFocus.descendantsAreTraversable;
+    _overlayFocus.skipTraversal = true;
+    _overlayFocus.descendantsAreTraversable = false;
+    try {
+      trigger.requestFocus();
+      final routeScope = FocusScope.of(route?.subtreeContext ?? context);
+      FocusNode current = trigger;
+      FocusNode traversalStart = trigger;
+      var scope = trigger.nearestScope;
+      while (scope != null && scope != routeScope) {
+        final policy = FocusTraversalGroup.maybeOfNode(traversalStart);
+        if (policy?.findLastFocus(traversalStart, ignoreCurrentFocus: true) !=
+            current) {
+          break;
+        }
+        // An inner scope's last control continues after that scope while
+        // the enclosing route retains its own traversal edge behavior.
+        final parent = scope.enclosingScope;
+        if (parent == null || parent == FocusManager.instance.rootScope) {
+          break;
+        }
+        current = scope;
+        traversalStart = parent;
+        scope = parent;
+      }
+      // The traversal policy may order siblings differently from the
+      // widget tree. Keep only the current stop as the starting point.
+      _triggerFocus.descendantsAreTraversable = false;
+      traversalStart.nextFocus();
+      return true;
+    } finally {
+      _triggerFocus.descendantsAreTraversable = triggerTraversable;
+      _overlayFocus.descendantsAreTraversable = traversable;
+      _overlayFocus.skipTraversal = false;
     }
   }
 
   @override
   void didUpdateWidget(SeedAnchoredOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.sharedFocusNode != widget.sharedFocusNode) {
+      oldWidget.sharedFocusNode?.removeListener(_onSharedFocusChange);
+      _listenToSharedFocus();
+    }
     _curved.curve = widget.enterCurve;
     _curved.reverseCurve = widget.exitCurve;
     if (oldWidget.controller != widget.controller) {
@@ -910,12 +1123,6 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
           _desired ? _show() : _hide(reason);
         }
       });
-    } else if (!_open &&
-        (oldWidget.lazyMount != widget.lazyMount ||
-            oldWidget.unmountOnExit != widget.unmountOnExit)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_desired) _syncClosedPresence();
-      });
     }
   }
 
@@ -925,6 +1132,7 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
   }
 
   void _request(bool open, SeedOverlayDismissReason reason) {
+    if (open && widget.disabled) return;
     if (!open &&
         (!_open || !_desired || widget.canClose?.call(reason) == false)) {
       return;
@@ -954,7 +1162,7 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
     _returnFocus = FocusManager.instance.primaryFocus;
     setState(() => _open = true);
     _syncContentPointer();
-    _portal.show();
+    if (_anchorVisible) _portal.show();
     _escapeLayer.show(
       context,
       dismissAnchor: () => _request(false, SeedOverlayDismissReason.escapeKey),
@@ -1000,17 +1208,12 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
   void _onTapOutside(PointerDownEvent event) {
     if (widget._confirmOutsideTap && event.buttons != kPrimaryButton) return;
     if (!_escapeLayer.claimOutsidePress(event)) return;
-    if (widget._confirmOutsideTap) {
-      if (widget.closeOnInteractOutside) {
-        _trackOutsideTap(event);
-      } else {
-        // A pinned Popover still owns the press. Only shield the enclosing
-        // scrim so ordinary controls in that dialog remain interactive.
-        SeedSelectAnchoredOverlay.protectModalBarrier(context, event);
-        return;
-      }
+    final drag = widget._dragOutside && event.kind == PointerDeviceKind.touch;
+    final defer = widget._confirmOutsideTap || drag;
+    if (defer && widget.closeOnInteractOutside) {
+      _trackOutsideTap(event, drag: drag);
     }
-    if (widget._consumeOnlyModalBarrier) {
+    if (widget._confirmOutsideTap || widget._dragOutside) {
       SeedSelectAnchoredOverlay.protectModalBarrier(context, event);
     } else if (widget._consumeOutsideTapsInModal) {
       final route = ModalRoute.of(context);
@@ -1020,17 +1223,16 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
         _consumeOutsideTap(event);
       }
     }
-    if (!widget._confirmOutsideTap) {
+    if (!defer && widget.closeOnInteractOutside) {
       _request(false, SeedOverlayDismissReason.outside);
     }
   }
 
-  void _trackOutsideTap(PointerDownEvent down) {
+  void _trackOutsideTap(PointerDownEvent down, {required bool drag}) {
     final router = GestureBinding.instance.pointerRouter;
-    final slop = computeHitSlop(
-      down.kind,
-      MediaQuery.maybeGestureSettingsOf(context),
-    );
+    final slop = drag
+        ? 10.0
+        : computeHitSlop(down.kind, MediaQuery.maybeGestureSettingsOf(context));
     void track(PointerEvent event) {
       final movedTooFar = (event.position - down.position).distance > slop;
       if (event is PointerMoveEvent && !movedTooFar) return;
@@ -1040,8 +1242,10 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
         return;
       }
       router.removeRoute(down.pointer, _outsideTapRoutes.remove(down.pointer)!);
-      if (event is PointerUpEvent &&
-          !movedTooFar &&
+      final dismiss = drag
+          ? event is! PointerCancelEvent
+          : event is PointerUpEvent && !movedTooFar;
+      if (dismiss &&
           widget.closeOnInteractOutside &&
           _escapeLayer.ownsOutsidePress) {
         _request(false, SeedOverlayDismissReason.outside);
@@ -1083,6 +1287,14 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
       _open = false;
       _focusLastMenuItem = false;
     });
+    // Disabling a focused scope restores its previously focused sibling
+    // (usually the trigger). A blank outside press should restart traversal
+    // in the enclosing scope. Respect a pending focus request from the press.
+    if (reason == SeedOverlayDismissReason.outside &&
+        _overlayFocus.hasFocus &&
+        _overlayFocus.enclosingScope?.focusedChild == _overlayFocus) {
+      _overlayFocus.unfocus(disposition: UnfocusDisposition.scope);
+    }
     _syncContentPointer();
     _animation.reverseDuration =
         widget._skipTransition(false, finishExit: _finishExit) ||
@@ -1095,8 +1307,8 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
       return;
     }
     if (!mounted || _open) return;
-    _syncClosedPresence();
-    if (_portal.isShowing) setState(() {});
+    if (_portal.isShowing) _portal.hide();
+    setState(() {});
     if (widget.restoreFocus &&
         reason != SeedOverlayDismissReason.outside &&
         reason != SeedOverlayDismissReason.focusOut &&
@@ -1137,6 +1349,8 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
 
   @override
   void dispose() {
+    widget.sharedFocusNode?.removeListener(_onSharedFocusChange);
+    _modalChildren?.remove(_onModalClosed);
     _unbindMenuEscapeScope();
     _escapeLayer.hide();
     _cancelOutsideTaps();
@@ -1166,17 +1380,22 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
   }
 
   @override
-  Widget build(BuildContext context) => OverlayPortal(
-    controller: _portal,
-    overlayChildBuilder: (overlayContext) {
+  Widget build(BuildContext context) {
+    Widget floatingBuilder() {
       final geometry = _readGeometry() ?? _lastGeometry;
-      if (geometry == null) return const SizedBox.shrink();
+      if (geometry == null) {
+        return const Positioned.fill(child: SizedBox.shrink());
+      }
       _lastGeometry = geometry;
-      final (rect, insets) = geometry;
+      final (rect, insets, overlaySize) = geometry;
       final content = Builder(builder: widget.overlayBuilder);
-      return Positioned.fill(
+      final floating = KeyedSubtree(
+        key: _floatingKey,
         child: Offstage(
-          offstage: !_anchorVisible || (!_open && !_animation.isAnimating),
+          offstage:
+              !_portal.isShowing ||
+              !_anchorVisible ||
+              (!_open && !_animation.isAnimating),
           child: TickerMode(
             enabled: _open || _animation.isAnimating,
             child: _SeedFloatingLayout(
@@ -1187,28 +1406,33 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
                 gap: widget.gap,
                 flip: widget.flip,
                 flipFallbackSides: widget.flipFallbackSides,
+                flipFallbackPlacements: widget.flipFallbackPlacements,
                 shift: widget.shift,
+                limitShift:
+                    !widget.isMenuTrigger &&
+                    widget is! SeedSelectAnchoredOverlay,
                 textDirection: Directionality.of(context),
                 maxWidth: widget.maxWidth,
                 maxHeight: widget.maxHeight,
                 fitMinExtent: widget.fitMinExtent,
                 insets: insets,
                 onPosition: (offset, size) {
+                  // Floating UI caps each inset at half the remaining space
+                  // minus a pixel so even a narrow card has a valid interval.
+                  double arrowStart(double center, double extent) {
+                    final travel = math.max(0.0, extent - 12);
+                    final padding = widget.arrowPadding.clamp(
+                      0.0,
+                      math.max(0.0, travel / 2 - 1),
+                    );
+                    return (center - 6)
+                        .clamp(padding, travel - padding)
+                        .toDouble();
+                  }
+
                   final point = Offset(
-                    (rect.center.dx - offset.dx - 6).clamp(
-                      widget.arrowPadding,
-                      math.max(
-                        widget.arrowPadding,
-                        size.width - widget.arrowPadding - 12,
-                      ),
-                    ),
-                    (rect.center.dy - offset.dy - 6).clamp(
-                      widget.arrowPadding,
-                      math.max(
-                        widget.arrowPadding,
-                        size.height - widget.arrowPadding - 12,
-                      ),
-                    ),
+                    arrowStart(rect.center.dx - offset.dx, size.width),
+                    arrowStart(rect.center.dy - offset.dy, size.height),
                   );
                   final x = size.width > 0
                       ? ((point.dx + 6) / size.width * 2 - 1).clamp(-1.0, 1.0)
@@ -1235,11 +1459,11 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
                     });
                   }
                 },
-                onResolved: (side) {
-                  if (side != _resolvedSide) {
+                onResolvedPlacement: (placement) {
+                  if (placement != _placement) {
                     WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted && _resolvedSide != side) {
-                        setState(() => _resolvedSide = side);
+                      if (mounted && _placement != placement) {
+                        setState(() => _placement = placement);
                       }
                     });
                   }
@@ -1268,31 +1492,7 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
                       // Toggling inherited skipTraversal can stick to Focus
                       // widgets that reuse an external node across openings.
                       node: _overlayFocus,
-                      onFocusChange: (focused) {
-                        // Focus also notifies when canRequestFocus follows
-                        // _open, reporting false for a scope that never held
-                        // focus (e.g. a hover reopen). Only a real loss of
-                        // focus is a focus-out.
-                        final lost = _overlayHadFocus && !focused;
-                        _overlayHadFocus = focused;
-                        if (focused) _menuTabExited = false;
-                        if (lost &&
-                            !_menuTabExited &&
-                            widget.closeOnFocusOut &&
-                            _open) {
-                          WidgetsBinding.instance.addPostFrameCallback((_) {
-                            if (mounted &&
-                                _open &&
-                                !_overlayFocus.hasFocus &&
-                                !_triggerFocus.hasFocus) {
-                              _request(
-                                false,
-                                SeedOverlayDismissReason.focusOut,
-                              );
-                            }
-                          });
-                        }
-                      },
+                      onFocusChange: _onContentFocusChange,
                       child: Focus(
                         focusNode: _contentFocus,
                         skipTraversal: true,
@@ -1310,14 +1510,8 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
                               if (HardwareKeyboard.instance.isShiftPressed) {
                                 // React reverse-Tab returns to MenuTrigger
                                 // while keeping the popup open.
-                                for (final target
-                                    in _triggerFocus.descendants) {
-                                  if (target.canRequestFocus &&
-                                      (!target.skipTraversal ||
-                                          _accordionContentHidden)) {
-                                    target.requestFocus();
-                                    return KeyEventResult.handled;
-                                  }
+                                if (_focusAtTriggerBoundary(backwards: true)) {
+                                  return KeyEventResult.handled;
                                 }
                               } else {
                                 _menuTabExited = true;
@@ -1347,9 +1541,7 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
                           child: AnimatedBuilder(
                             animation: _animation,
                             builder: (context, child) => Transform.scale(
-                              alignment: widget.scaleFromAnchor
-                                  ? _scaleAlignment
-                                  : Alignment.center,
+                              alignment: _transformOrigin,
                               scale: Tween<double>(
                                 begin:
                                     _animation.status == AnimationStatus.reverse
@@ -1368,12 +1560,24 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
                                   type: MaterialType.transparency,
                                   child: SeedOverlayScope(
                                     side: _resolvedSide,
+                                    isPopover:
+                                        widget is SeedPopoverAnchoredOverlay,
                                     isOpen: _open,
                                     focusLastMenuItem: _focusLastMenuItem,
                                     anchorPoint: _anchorPoint,
                                     tapGroup: _tapGroup,
-                                    close: (reason) => _request(false, reason),
-                                    child: widget._matchAnchorWidth
+                                    close: (reason) {
+                                      // Select proposes Tab dismissal before
+                                      // traversal, even if its parent refuses.
+                                      if (widget is SeedSelectAnchoredOverlay &&
+                                          reason ==
+                                              SeedOverlayDismissReason
+                                                  .focusOut) {
+                                        _menuTabExited = true;
+                                      }
+                                      _request(false, reason);
+                                    },
+                                    child: widget.matchReferenceWidth
                                         ? SizedBox(
                                             width: rect.width,
                                             child: content,
@@ -1394,7 +1598,94 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
           ),
         ),
       );
-    },
+      return _portal.isShowing
+          ? Positioned.fill(child: floating)
+          : Positioned.fromRect(
+              rect: Offset.zero & overlaySize,
+              child: floating,
+            );
+    }
+
+    // OverlayPortal creates a viewport-sized semantics node even when its
+    // child is offstage. Move the same subtree beside the trigger while
+    // hidden, keeping the overlay's layout bounds and the trigger's size.
+    final retain = _wasEverOpen ? !widget.unmountOnExit : !widget.lazyMount;
+    return Stack(
+      fit: StackFit.passthrough,
+      clipBehavior: Clip.none,
+      children: [
+        _buildPortal((_) => floatingBuilder()),
+        if (!_portal.isShowing && (retain || _open || _animation.isAnimating))
+          floatingBuilder(),
+      ],
+    );
+  }
+
+  // The trigger is inside the TapRegion. A touch drag there still counts
+  // as an outside interaction, while an ordinary tap belongs to the toggle.
+  PointerDownEvent? _referenceTouch;
+  bool _referenceDragged = false;
+  bool _referenceDismissed = false;
+
+  Widget _reference(Widget child) {
+    if (!widget.isMenuTrigger) return child;
+    return Listener(
+      onPointerDown: (event) {
+        if (_open &&
+            event.kind == PointerDeviceKind.touch &&
+            _referenceTouch == null &&
+            _escapeLayer.ownsOutsidePress) {
+          _referenceTouch = event;
+          _referenceDragged = false;
+          _referenceDismissed = false;
+        }
+      },
+      onPointerMove: (event) {
+        final down = _referenceTouch;
+        if (down == null || down.pointer != event.pointer) return;
+        final distance = (event.position - down.position).distance;
+        if (distance > 5) _referenceDragged = true;
+        if (distance > 10) _finishReferenceTouch(event);
+      },
+      onPointerUp: _finishReferenceTouch,
+      onPointerCancel: _finishReferenceTouch,
+      child: child,
+    );
+  }
+
+  void _finishReferenceTouch(PointerEvent event) {
+    if (_referenceTouch?.pointer != event.pointer) return;
+    if (event is! PointerMoveEvent) {
+      _referenceTouch = null;
+      // Tap recognizers run after raw pointer dispatch. Suppress only the
+      // synthetic activation from this drag, including after a rebuild.
+      scheduleMicrotask(() {
+        if (_referenceTouch == null) _referenceDragged = false;
+      });
+    }
+    if (_referenceDragged &&
+        !_referenceDismissed &&
+        event is! PointerCancelEvent &&
+        _escapeLayer.ownsOutsidePress) {
+      _referenceDismissed = true;
+      _request(false, SeedOverlayDismissReason.outside);
+    }
+  }
+
+  Widget _trigger() {
+    final child = widget.triggerBuilder(context, _open, () {
+      if (_referenceDragged) return;
+      _focusLastMenuItem = false;
+      _request(!_open, SeedOverlayDismissReason.trigger);
+    });
+    return widget.isMenuTrigger
+        ? SeedPopoverAnchoredOverlay.describeTrigger(_open, child)
+        : Semantics(child: child);
+  }
+
+  Widget _buildPortal(WidgetBuilder builder) => OverlayPortal(
+    controller: _portal,
+    overlayChildBuilder: builder,
     child: CallbackShortcuts(
       // Tooltip / HelpBubble autoFocus=false retains focus at its trigger.
       bindings: _open
@@ -1407,9 +1698,11 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
         groupId: _tapGroup,
         child: Focus(
           focusNode: _triggerFocus,
+          onFocusChange: _onTriggerFocusChange,
           canRequestFocus: false,
           onKeyEvent: (node, event) {
             if (widget.isMenuTrigger &&
+                !widget.disabled &&
                 !_open &&
                 event is KeyDownEvent &&
                 (event.logicalKey == LogicalKeyboardKey.arrowDown ||
@@ -1424,7 +1717,7 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
             // trigger straight to the following page button after a reverse
             // Tab exits the portal, leaving the still-open popup behind.
             if (!_open ||
-                !widget.autoFocus ||
+                !widget.tabEntersContent ||
                 !widget.contentFocusable ||
                 event is! KeyDownEvent ||
                 event.logicalKey != LogicalKeyboardKey.tab ||
@@ -1443,31 +1736,18 @@ class _SeedAnchoredOverlayState extends State<SeedAnchoredOverlay>
           // axis: a 50px intrinsic InputButton then overflows a 40px toolbar
           // (e.g. TablePagination at a large text scale). Only use a Column
           // when the caller explicitly supplies a separate anchor widget.
-          child: widget.anchor == null
-              ? KeyedSubtree(
-                  key: _anchorKey,
-                  child: Semantics(
-                    expanded: widget.isMenuTrigger ? _open : null,
-                    child: widget.triggerBuilder(context, _open, () {
-                      _focusLastMenuItem = false;
-                      _request(!_open, SeedOverlayDismissReason.trigger);
-                    }),
+          child: _reference(
+            widget.anchor == null
+                ? KeyedSubtree(key: _anchorKey, child: _trigger())
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      KeyedSubtree(key: _anchorKey, child: widget.anchor!),
+                      _trigger(),
+                    ],
                   ),
-                )
-              : Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    KeyedSubtree(key: _anchorKey, child: widget.anchor!),
-                    Semantics(
-                      expanded: widget.isMenuTrigger ? _open : null,
-                      child: widget.triggerBuilder(context, _open, () {
-                        _focusLastMenuItem = false;
-                        _request(!_open, SeedOverlayDismissReason.trigger);
-                      }),
-                    ),
-                  ],
-                ),
+          ),
         ),
       ),
     ),
@@ -1488,12 +1768,15 @@ class SeedOverlayPositionDelegate extends SingleChildLayoutDelegate {
     this.gap = 8,
     this.flip = true,
     this.flipFallbackSides,
+    this.flipFallbackPlacements,
     this.shift = true,
     this.textDirection = TextDirection.ltr,
     this.maxWidth,
     this.maxHeight,
     this.fitMinExtent,
     this.onResolved,
+    this.onResolvedPlacement,
+    this.limitShift = true,
     this.onPosition,
   });
 
@@ -1518,6 +1801,9 @@ class SeedOverlayPositionDelegate extends SingleChildLayoutDelegate {
   /// Explicit ordered fallback sides; null keeps the legacy opposite-only flip.
   final List<SeedOverlaySide>? flipFallbackSides;
 
+  /// Ordered side/alignment pairs. Takes precedence over [flipFallbackSides].
+  final List<SeedOverlayPlacement>? flipFallbackPlacements;
+
   /// Determines start/end alignment for horizontal text flow.
   final TextDirection textDirection;
 
@@ -1526,6 +1812,15 @@ class SeedOverlayPositionDelegate extends SingleChildLayoutDelegate {
 
   /// Reports the selected side after resolving fallback placement.
   final ValueChanged<SeedOverlaySide>? onResolved;
+
+  /// Reports the resolved side and alignment together.
+  final ValueChanged<SeedOverlayPlacement>? onResolvedPlacement;
+
+  /// Keep at least one edge touching the reference along the cross axis.
+  final bool limitShift;
+
+  bool get _orderedFlip =>
+      flip && (flipFallbackPlacements != null || flipFallbackSides != null);
 
   /// Reports the final top-left offset and measured size.
   final void Function(Offset, Size)? onPosition;
@@ -1560,7 +1855,7 @@ class SeedOverlayPositionDelegate extends SingleChildLayoutDelegate {
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
     final b = bounds(constraints.biggest);
-    if (flip && flipFallbackSides != null) {
+    if (_orderedFlip) {
       // With perpendicular fallbacks, constraining width to the requested
       // horizontal side would crush the bubble before the vertical candidates
       // are evaluated. Measure within the viewport instead.
@@ -1585,9 +1880,10 @@ class SeedOverlayPositionDelegate extends SingleChildLayoutDelegate {
     );
   }
 
-  Offset _unshiftedPosition(SeedOverlaySide candidate, Size childSize) {
-    final start = align == SeedOverlayAlign.start;
-    final end = align == SeedOverlayAlign.end;
+  Offset _unshiftedPosition(SeedOverlayPlacement placement, Size childSize) {
+    final candidate = placement.side;
+    final start = placement.align == SeedOverlayAlign.start;
+    final end = placement.align == SeedOverlayAlign.end;
     final leading = textDirection == TextDirection.rtl
         ? anchor.right - childSize.width
         : anchor.left;
@@ -1617,15 +1913,16 @@ class SeedOverlayPositionDelegate extends SingleChildLayoutDelegate {
     return Offset(x, y);
   }
 
-  SeedOverlaySide _resolveSide(Size size, Size childSize) {
+  SeedOverlayPlacement _resolvePlacement(Size size, Size childSize) {
     final b = bounds(size);
-    final SeedOverlaySide resolved;
-    if (flip && flipFallbackSides != null) {
-      final candidates = <SeedOverlaySide>{
-        side,
-        for (final candidate in flipFallbackSides!)
-          if (candidate != side) candidate,
-      }.toList();
+    if (_orderedFlip) {
+      final candidates = <SeedOverlayPlacement>{
+        (side: side, align: align),
+        ...?flipFallbackPlacements,
+        if (flipFallbackPlacements == null)
+          for (final fallback in flipFallbackSides!)
+            (side: fallback, align: align),
+      };
       // React's floating-ui flip runs before shift and checks both the main
       // axis and cross-axis overflows. A candidate may have room on its side
       // but still project beyond the top/bottom (or left/right) edge.
@@ -1637,13 +1934,13 @@ class SeedOverlayPositionDelegate extends SingleChildLayoutDelegate {
       var leastOverflow = double.infinity;
       for (final candidate in candidates) {
         final vertical =
-            candidate == SeedOverlaySide.top ||
-            candidate == SeedOverlaySide.bottom;
+            candidate.side == SeedOverlaySide.top ||
+            candidate.side == SeedOverlaySide.bottom;
         final requiredExtent =
             fitMinExtent ?? (vertical ? childSize.height : childSize.width);
         final mainOverflow = math.max(
           0.0,
-          requiredExtent - space(candidate, b),
+          requiredExtent - space(candidate.side, b),
         );
         final raw = _unshiftedPosition(candidate, childSize);
         final crossOverflow = vertical
@@ -1661,7 +1958,7 @@ class SeedOverlayPositionDelegate extends SingleChildLayoutDelegate {
           best = candidate;
         }
       }
-      resolved = best;
+      return best;
     } else {
       final vertical =
           side == SeedOverlaySide.top || side == SeedOverlaySide.bottom;
@@ -1669,23 +1966,29 @@ class SeedOverlayPositionDelegate extends SingleChildLayoutDelegate {
       // With fitMinExtent, React's size() first caps the content at
       // max(fitMinExtent, available). Content shorter than the requested
       // side's space never overflows, so flip() keeps that side.
-      resolved =
+      final resolved =
           flip &&
               extent > space(side, b) &&
               (fitMinExtent == null || space(side, b) < fitMinExtent!) &&
               space(opposite(side), b) > space(side, b)
           ? opposite(side)
           : side;
+      return (side: resolved, align: align);
     }
-    return resolved;
   }
 
-  Offset _positionForSide(Size size, Size childSize, SeedOverlaySide resolved) {
+  Offset _positionForPlacement(
+    Size size,
+    Size childSize,
+    SeedOverlayPlacement placement,
+  ) {
+    final resolved = placement.side;
+    onResolvedPlacement?.call(placement);
     final b = bounds(size);
     onResolved?.call(resolved);
     final vertical =
         resolved == SeedOverlaySide.top || resolved == SeedOverlaySide.bottom;
-    final raw = _unshiftedPosition(resolved, childSize);
+    final raw = _unshiftedPosition(placement, childSize);
     var x = raw.dx;
     var y = raw.dy;
     if (shift) {
@@ -1699,10 +2002,14 @@ class SeedOverlayPositionDelegate extends SingleChildLayoutDelegate {
       // pushing the popup completely inside the viewport safe padding.
       if (vertical) {
         x = x.clamp(b.left, math.max(b.left, b.right - childSize.width));
-        x = x.clamp(anchor.left - childSize.width, anchor.right);
+        if (limitShift) {
+          x = x.clamp(anchor.left - childSize.width, anchor.right);
+        }
       } else {
         y = y.clamp(b.top, math.max(b.top, b.bottom - childSize.height));
-        y = y.clamp(anchor.top - childSize.height, anchor.bottom);
+        if (limitShift) {
+          y = y.clamp(anchor.top - childSize.height, anchor.bottom);
+        }
       }
     }
     onPosition?.call(Offset(x, y), childSize);
@@ -1711,7 +2018,11 @@ class SeedOverlayPositionDelegate extends SingleChildLayoutDelegate {
 
   @override
   Offset getPositionForChild(Size size, Size childSize) =>
-      _positionForSide(size, childSize, _resolveSide(size, childSize));
+      _positionForPlacement(
+        size,
+        childSize,
+        _resolvePlacement(size, childSize),
+      );
 
   @override
   bool shouldRelayout(SeedOverlayPositionDelegate oldDelegate) =>
@@ -1723,6 +2034,9 @@ class SeedOverlayPositionDelegate extends SingleChildLayoutDelegate {
       gap != oldDelegate.gap ||
       flip != oldDelegate.flip ||
       !listEquals(flipFallbackSides, oldDelegate.flipFallbackSides) ||
+      !listEquals(flipFallbackPlacements, oldDelegate.flipFallbackPlacements) ||
+      onResolvedPlacement != oldDelegate.onResolvedPlacement ||
+      limitShift != oldDelegate.limitShift ||
       shift != oldDelegate.shift ||
       maxWidth != oldDelegate.maxWidth ||
       maxHeight != oldDelegate.maxHeight ||
@@ -1744,8 +2058,7 @@ class _SeedFloatingLayout extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) =>
-      delegate.flip && delegate.flipFallbackSides != null
+  Widget build(BuildContext context) => delegate._orderedFlip
       ? _SeedAdaptiveFloatingLayout(delegate: delegate, child: child)
       : CustomSingleChildLayout(delegate: delegate, child: child);
 }
@@ -1803,7 +2116,8 @@ class _RenderSeedAdaptiveFloatingLayout extends RenderShiftedBox {
       BoxConstraints.loose(Size(fullWidth, fullHeight)),
       parentUsesSize: true,
     );
-    final resolved = _delegate._resolveSide(size, content.size);
+    final placement = _delegate._resolvePlacement(size, content.size);
+    final resolved = placement.side;
     final vertical =
         resolved == SeedOverlaySide.top || resolved == SeedOverlaySide.bottom;
     final remaining = _delegate.space(resolved, b);
@@ -1819,11 +2133,8 @@ class _RenderSeedAdaptiveFloatingLayout extends RenderShiftedBox {
       ),
       parentUsesSize: true,
     );
-    (content.parentData! as BoxParentData).offset = _delegate._positionForSide(
-      size,
-      content.size,
-      resolved,
-    );
+    (content.parentData! as BoxParentData).offset = _delegate
+        ._positionForPlacement(size, content.size, placement);
   }
 }
 
@@ -1842,7 +2153,7 @@ class SeedOverlayAction extends StatelessWidget {
     this.closeOnPressed = true,
     this.enabled = true,
     this.loading = false,
-    this.variant = SeedButtonVariant.neutralSolid,
+    this._variant,
     this.size = SeedButtonSize.medium,
   });
 
@@ -1858,15 +2169,22 @@ class SeedOverlayAction extends StatelessWidget {
   /// Dismissal behavior, enabled state and loading state, respectively.
   final bool closeOnPressed, enabled, loading;
 
-  /// Visual button variant, `neutralSolid` by default.
-  final SeedButtonVariant variant;
+  final SeedButtonVariant? _variant;
+
+  /// Explicit variant or the standalone default. In a Popover, an omitted
+  /// variant renders as brandSolid without changing the other action aliases.
+  SeedButtonVariant get variant => _variant ?? SeedButtonVariant.neutralSolid;
 
   /// Button size, `medium` by default.
   final SeedButtonSize size;
   @override
   Widget build(BuildContext context) => SeedButton(
     label: label,
-    variant: variant,
+    variant:
+        _variant == null &&
+            (SeedOverlayScope.maybeOf(context)?.isPopover ?? false)
+        ? SeedButtonVariant.brandSolid
+        : variant,
     size: size,
     enabled: enabled,
     loading: loading,

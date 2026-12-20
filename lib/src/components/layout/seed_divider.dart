@@ -18,6 +18,9 @@ class SeedDivider extends StatelessWidget {
   /// Empty space at the reading end of a horizontal line or below a vertical line.
   final double? endIndent;
 
+  /// Adds 16 logical pixels on both ends unless overridden by an indent.
+  final bool inset;
+
   /// Horizontal by default, or vertical when created with [SeedDivider.vertical].
   final Axis direction;
 
@@ -31,6 +34,7 @@ class SeedDivider extends StatelessWidget {
     this.thickness = 1.0,
     this.color,
     this.semanticsLabel,
+    this.inset = false,
     this.indent,
     this.endIndent,
     this.direction = Axis.horizontal,
@@ -42,6 +46,7 @@ class SeedDivider extends StatelessWidget {
     this.thickness = 1.0,
     this.color,
     this.semanticsLabel,
+    this.inset = false,
     this.indent,
     this.endIndent,
   }) : direction = Axis.vertical;
@@ -50,19 +55,23 @@ class SeedDivider extends StatelessWidget {
   Widget build(BuildContext context) {
     final effectiveColor = color ?? context.seedColor.stroke.neutralMuted;
 
+    final margin = inset ? 16.0 : 0.0;
     final Widget line;
     if (direction == Axis.vertical) {
       line = Container(
         width: thickness,
-        margin: EdgeInsets.only(top: indent ?? 0.0, bottom: endIndent ?? 0.0),
+        margin: EdgeInsets.only(
+          top: indent ?? margin,
+          bottom: endIndent ?? margin,
+        ),
         color: effectiveColor,
       );
     } else {
       line = Container(
         height: thickness,
         margin: EdgeInsetsDirectional.only(
-          start: indent ?? 0.0,
-          end: endIndent ?? 0.0,
+          start: indent ?? margin,
+          end: endIndent ?? margin,
         ).resolve(Directionality.maybeOf(context) ?? TextDirection.ltr),
         color: effectiveColor,
       );

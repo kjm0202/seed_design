@@ -21,6 +21,26 @@ void main() {
   const prefixKey = ValueKey('badge prefix');
   const actionKey = ValueKey('badge action');
 
+  testWidgets('the action focus ring follows changes to the badge radius', (
+    tester,
+  ) async {
+    final action = SeedBadgeAction(
+      onPressed: () {},
+      semanticsLabel: 'More',
+      child: const Icon(Icons.info),
+    );
+    for (final size in SeedBadgeSize.values) {
+      await tester.pumpWidget(
+        _host(SeedBadge(label: label, action: action, size: size)),
+      );
+      final pressable = tester.widget<SeedPressable>(
+        find.byType(SeedPressable),
+      );
+      expect(pressable.focusBorderRadius, size.borderRadius);
+      expect(pressable.focusRingInside, isTrue);
+    }
+  });
+
   for (final direction in TextDirection.values) {
     testWidgets(
       'a narrow badge allocates both slots and bounds action taps in $direction',

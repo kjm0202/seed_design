@@ -23,14 +23,20 @@ class SeedResultSection extends StatelessWidget {
   /// Optional illustration or icon shown above the result message.
   final Widget? asset;
 
-  /// Main result message; omitted when null.
+  /// Main result message.
   final String? title;
+
+  /// Formatted title in place of [title], inheriting the section typography.
+  final InlineSpan? titleSpan;
 
   /// Custom action region, taking precedence over built-in action labels.
   final Widget? actions;
 
   /// Supporting result explanation.
   final String? description;
+
+  /// Formatted body in place of [description], inheriting the section typography.
+  final InlineSpan? descriptionSpan;
 
   /// Label for the built-in primary button when [actions] is null.
   final String? primaryActionLabel;
@@ -56,8 +62,10 @@ class SeedResultSection extends StatelessWidget {
     super.key,
     this.asset,
     this.title,
+    this.titleSpan,
     this.actions,
     this.description,
+    this.descriptionSpan,
     this.primaryActionLabel,
     this.onPrimaryAction,
     this.secondaryActionLabel,
@@ -91,11 +99,23 @@ class SeedResultSection extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             ?asset,
-            if (title != null)
+            if (titleSpan != null)
+              Text.rich(
+                titleSpan!,
+                style: titleStyle,
+                textAlign: TextAlign.center,
+              )
+            else if (title != null)
               Text(title!, style: titleStyle, textAlign: TextAlign.center),
-            if (title != null && description != null)
-              SizedBox(height: size == SeedResultSectionSize.large ? 12 : 8),
-            if (description != null)
+            // Both text slots participate in the registry stack gap.
+            SizedBox(height: size == SeedResultSectionSize.large ? 12 : 8),
+            if (descriptionSpan != null)
+              Text.rich(
+                descriptionSpan!,
+                style: descStyle,
+                textAlign: TextAlign.center,
+              )
+            else if (description != null)
               Text(description!, style: descStyle, textAlign: TextAlign.center),
             SizedBox(height: size == SeedResultSectionSize.large ? 28 : 24),
             if (actions != null) ...[
@@ -122,6 +142,7 @@ class SeedResultSection extends StatelessWidget {
                       textColor: colors.fg.neutral,
                       fontWeight: FontWeight.bold,
                       bleed: true,
+                      bleedY: true,
                       onPressed: onSecondaryAction,
                     ),
                 ],

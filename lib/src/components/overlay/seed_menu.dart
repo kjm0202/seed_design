@@ -11,6 +11,7 @@ import 'seed_anchored_overlay.dart';
 import '../../foundations/colors/seed_color_scheme.dart';
 import '../../foundations/dimensions/seed_dimension.dart';
 import '../../foundations/feedback/seed_scale_feedback.dart';
+import '../../foundations/feedback/seed_item_highlight.dart';
 import '../../foundations/motion/seed_motion.dart';
 import '../../foundations/radius/seed_radius.dart';
 import '../../foundations/typography/seed_typography.dart';
@@ -45,6 +46,7 @@ class SeedMenuItemData {
     required this.label,
     this.description,
     this.typeaheadLabel,
+    this.linkUrl,
     this.prefixIcon,
     this.suffixIcon,
     this.badge,
@@ -59,8 +61,12 @@ class SeedMenuItemData {
   /// Optional secondary line of explanatory text.
   final String? description;
 
-  /// Search text for keyboard navigation; defaults to [label].
+  /// Search text for keyboard navigation; defaults to [label] followed by [description].
   final String? typeaheadLabel;
+
+  /// Link destination exposed by [SeedMenu] for assistive technologies.
+  /// The application handles navigation in [onTap].
+  final Uri? linkUrl;
 
   /// Optional widget before the item label.
   final Widget? prefixIcon;
@@ -97,7 +103,7 @@ class SeedMenuGroupData {
 ///
 /// Keyboard behavior follows React's menu navigation: Arrow Up/Down move
 /// among enabled entries, Home/End jump to first/last, and typing searches
-/// [SeedMenuItemData.typeaheadLabel] (or its label). Opening with Arrow Up
+/// [SeedMenuItemData.typeaheadLabel] (or its label and description). Opening with Arrow Up
 /// focuses the last enabled item. Arrow Down and other keyboard opening
 /// focus the first enabled item. Pointer opening initially focuses the root.
 /// Place this surface inside [SeedAnchoredOverlay] for outside/Escape handling.
@@ -158,6 +164,7 @@ class _SeedMenuState extends State<SeedMenu> {
   final _mountedRows = <UniqueKey, _SeedMenuItemFocus>{};
   final _scroll = ScrollController();
   final FocusNode _rootFocus = FocusNode(debugLabel: 'SeedMenu');
+  FocusNode? _returnSurface;
   String _search = '';
   Timer? _searchReset;
   int? _pendingFocus;
@@ -262,7 +269,11 @@ class _SeedMenuState extends State<SeedMenu> {
     super.didChangeDependencies();
     final isOpen = SeedOverlayScope.maybeOf(context)?.isOpen ?? false;
     if (isOpen && !_wasOpen) _scheduleOpeningFocus();
-    if (!isOpen && _wasOpen) _pendingFocus = null;
+    if (!isOpen && _wasOpen) {
+      _clearReturnSurface();
+      _pendingFocus = null;
+      _search = '';
+    }
     _wasOpen = isOpen;
   }
 
@@ -284,8 +295,20 @@ class _SeedMenuState extends State<SeedMenu> {
     });
   }
 
+  void _clearReturnSurface() {
+    _returnSurface?.removeListener(_onSurfaceFocus);
+    _returnSurface = null;
+  }
+
+  void _onSurfaceFocus() {
+    if (_returnSurface?.hasPrimaryFocus != true) return;
+    _clearReturnSurface();
+    if (mounted && _wasOpen) _rootFocus.requestFocus();
+  }
+
   @override
   void dispose() {
+    _clearReturnSurface();
     _searchReset?.cancel();
     _scroll.dispose();
     _rootFocus.dispose();
@@ -409,6 +432,16 @@ class _SeedMenuState extends State<SeedMenu> {
         HardwareKeyboard.instance.isAltPressed) {
       return KeyEventResult.ignored;
     }
+    if (_wasOpen &&
+        event.logicalKey == LogicalKeyboardKey.tab &&
+        HardwareKeyboard.instance.isShiftPressed) {
+      // Shift+Tab returns to the trigger. Forward Tab targets the outer
+      // overlay surface, so restore this menu's shortcut scope on re-entry.
+      _clearReturnSurface();
+      _returnSurface = Focus.maybeOf(context, createDependency: false);
+      _returnSurface?.addListener(_onSurfaceFocus);
+      return KeyEventResult.ignored;
+    }
     if (_pendingFocus case final index? when event is KeyDownEvent) {
       if (!HardwareKeyboard.instance.isShiftPressed &&
           (event.logicalKey == LogicalKeyboardKey.enter ||
@@ -423,22 +456,31 @@ class _SeedMenuState extends State<SeedMenu> {
       return KeyEventResult.ignored;
     }
     _searchReset?.cancel();
-    _searchReset = Timer(const Duration(milliseconds: 500), () => _search = '');
-    _search += character;
-    // Repeated characters cycle through items with the same initial.
-    final query = _search.split('').every((c) => c == character)
-        ? character
-        : _search;
-    final current = _activePosition ?? -1;
-    final start = current + (query.length > 1 ? 0 : 1);
+    _searchReset = Timer(const Duration(milliseconds: 750), () => _search = '');
+    String searchText(int index) {
+      final item = _items[index];
+      return (item.typeaheadLabel ?? '${item.label}${item.description ?? ''}')
+          .toLowerCase();
+    }
+
+    // Keep doubled initials searchable (e.g. Aaron) before cycling.
+    final cycle =
+        _search == character &&
+        !_enabled.any(
+          (index) => searchText(index).startsWith(character + character),
+        );
+    final continuing = !cycle && _search.isNotEmpty;
+    _search = continuing ? _search + character : character;
+    final current = _activePosition;
+    final start = current == null ? 0 : current + (continuing ? 0 : 1);
     for (var step = 0; step < _enabled.length; step++) {
       final index = _enabled[(start + step) % _enabled.length];
-      final item = _items[index];
-      if ((item.typeaheadLabel ?? item.label).toLowerCase().startsWith(query)) {
+      if (searchText(index).startsWith(_search)) {
         _focusItem(index);
         return KeyEventResult.handled;
       }
     }
+    _search = '';
     return KeyEventResult.ignored;
   }
 
@@ -591,15 +633,18 @@ class _SeedMenuState extends State<SeedMenu> {
       enableScale: false,
       semanticButton: false,
       semanticsRole: SemanticsRole.menuItem,
-      focusRingInside: true,
-      focusBorderRadius: SeedBorderRadius.r3,
+      semanticsLinkUrl: item.enabled ? item.linkUrl : null,
+      paintFocusRing: false,
       onTap: () => _activate(item),
       builder: (context, engaged) => Stack(
         children: [
           // The official highlight insets from the menu while pressed.
           Positioned.fill(
             child: AnimatedContainer(
-              duration: SeedDuration.d3,
+              duration: seedItemHighlightDuration(
+                context,
+                pointerKind: SeedInteractionState.maybeOf(context)?.pointerKind,
+              ),
               curve: SeedCurves.easing,
               margin: EdgeInsets.symmetric(
                 horizontal: engaged ? SeedDimension.x2 : 0,
@@ -612,6 +657,17 @@ class _SeedMenuState extends State<SeedMenu> {
               ),
             ),
           ),
+          if (SeedInteractionState.maybeOf(context)?.focusVisible ?? false)
+            Positioned.fill(
+              left: SeedDimension.x2,
+              right: SeedDimension.x2,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: SeedBorderRadius.r3,
+                  border: Border.all(color: colors.stroke.focusRing, width: 2),
+                ),
+              ),
+            ),
           SeedContentScale(
             child: Padding(
               padding: EdgeInsets.symmetric(
@@ -758,12 +814,14 @@ class SeedMenuTrigger extends SeedAnchoredOverlay {
     required super.triggerBuilder,
     required WidgetBuilder builder,
     super.anchor,
+    this.disabled = false,
+    this.matchReferenceWidth = false,
     super.controller,
     super.open,
     super.defaultOpen,
     super.onOpenChange,
     @Deprecated('Use onOpenChange instead.') super.onOpenChanged,
-    super.side,
+    super.side = SeedOverlaySide.bottom,
     super.align,
     super.gap,
     super.overflowPadding = 8,
@@ -778,8 +836,19 @@ class SeedMenuTrigger extends SeedAnchoredOverlay {
          exitCurve: const FlippedCurve(SeedCurves.exit),
          tabExitsContent: true,
          // MIN_HEIGHT in React's useMenu.
-         fitMinExtent: 200,
+         fitMinExtent:
+             side == SeedOverlaySide.top || side == SeedOverlaySide.bottom
+             ? 200
+             : null,
        );
+
+  /// Ignore opening via the trigger or arrow keys. Existing menus may close.
+  @override
+  final bool disabled;
+
+  /// Match the width of the separate anchor, or the trigger when absent.
+  @override
+  final bool matchReferenceWidth;
 
   @override
   bool get isMenuTrigger => true;

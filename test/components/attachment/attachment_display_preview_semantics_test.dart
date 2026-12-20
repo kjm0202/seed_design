@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
 import '../../support/seed_test_host.dart';
+import 'pending_thumbnail.dart';
 
 void main() {
   final photo = SeedAttachmentItem(
@@ -18,6 +18,34 @@ void main() {
     ),
   );
   const fallback = SeedAttachmentItem(id: 'fallback', name: 'fallback.png');
+
+  testWidgets('default reorder actions distinguish decorative images', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      seedAppCentered(
+        const SeedAttachmentDisplayField(
+          entries: [
+            SeedAttachmentItem(id: 'a'),
+            SeedAttachmentItem(id: 'b'),
+          ],
+          maxEntries: 3,
+          reorderable: true,
+        ),
+      ),
+    );
+    for (final (name, action) in [
+      ('Image 1', 'Move right'),
+      ('Image 2', 'Move left'),
+    ]) {
+      final data = tester
+          .getSemantics(find.bySemanticsLabel(name))
+          .getSemanticsData();
+      expect(data.customSemanticsActionIds, contains(_customActionId(action)));
+      expect(data.hint, contains('Space'));
+    }
+    expect(_imageLabels(tester), isEmpty);
+  });
 
   for (final reorderable in [false, true]) {
     testWidgets(
@@ -121,7 +149,8 @@ void main() {
   testWidgets(
     'legacy field updates the preview name after an image load failure',
     (tester) async {
-      final broken = photo.copyWith(imageProvider: MemoryImage(Uint8List(0)));
+      final thumbnail = PendingThumbnail();
+      final broken = photo.copyWith(imageProvider: thumbnail);
       Future<void> showWith(
         String? Function(SeedAttachmentItem)? labelBuilder,
       ) => tester.pumpWidget(
@@ -135,13 +164,8 @@ void main() {
 
       await showWith((entry) => entry.name);
       expect(_imageLabels(tester), ['photo.gif']);
-      await tester.runAsync(() async {
-        await precacheImage(
-          broken.imageProvider!,
-          tester.element(find.byType(Image)),
-          onError: (_, _) {},
-        );
-      });
+      expect(find.byIcon(Icons.broken_image_outlined), findsNothing);
+      thumbnail.fail();
       await tester.pumpAndSettle();
       expect(find.byIcon(Icons.broken_image_outlined), findsOneWidget);
       expect(_imageLabels(tester), ['photo.gif']);
@@ -157,6 +181,160 @@ void main() {
     },
   );
 
+  testWidgets('custom tiles retain status, move and removal actions', (
+    tester,
+  ) async {
+    final controller = SeedAttachmentController(
+      items: [
+        photo.copyWith(status: SeedAttachmentStatus.uploading, progress: .4),
+        fallback,
+      ],
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      seedAppCentered(
+        SeedAttachmentDisplayField(
+          controller: controller,
+          maxEntries: 2,
+          reorderable: true,
+          tileBuilder: (_, item) => item.id == 'photo'
+              ? const Center(child: Text('custom thumbnail'))
+              : null,
+          previewSemanticLabelBuilder: (item) => item.name,
+          onRetry: (item, active) =>
+              active.updateStatus(item.id, SeedAttachmentStatus.completed),
+        ),
+      ),
+    );
+    expect(find.text('custom thumbnail'), findsOneWidget);
+    expect(find.byIcon(Icons.insert_drive_file_outlined), findsOneWidget);
+    expect(
+      tester.widget<SeedProgressCircle>(find.byType(SeedProgressCircle)).value,
+      .4,
+    );
+    controller.updateStatus('photo', SeedAttachmentStatus.error);
+    await tester.pumpAndSettle();
+    void perform(String label) {
+      final node = _semanticsNodes(tester)
+          .singleWhere((node) => node.label == 'photo.gif');
+      final action = _customActionId(label);
+      expect(
+        node.getSemanticsData().customSemanticsActionIds,
+        contains(action),
+      );
+      node.owner!.performAction(node.id, SemanticsAction.customAction, action);
+    }
+
+    perform('Retry');
+    await tester.pumpAndSettle();
+    expect(controller.items.first.status, SeedAttachmentStatus.completed);
+    perform('Move right');
+    await tester.pumpAndSettle();
+    expect(controller.items.last.id, 'photo');
+    perform('Remove file');
+    await tester.pumpAndSettle();
+    expect(controller.items.single.id, 'fallback');
+    expect(find.text('custom thumbnail'), findsNothing);
+  });
+
+  testWidgets('file reorder actions retain names during upload and retry', (
+    tester,
+  ) async {
+    final controller = SeedAttachmentController(
+      items: [
+        for (final id in ['one', 'two'])
+          SeedAttachmentItem(
+            id: id,
+            type: SeedAttachmentType.file,
+            name: '$id.pdf',
+            status: SeedAttachmentStatus.error,
+          ),
+      ],
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      seedAppCentered(
+        SeedAttachmentField(
+          controller: controller,
+          maxCount: 2,
+          reorderable: true,
+          onRetry: (item, active) => active.updateStatus(
+            item.id,
+            SeedAttachmentStatus.uploading,
+            progress: .4,
+          ),
+        ),
+      ),
+    );
+
+    SemanticsNode file(String name) =>
+        _semanticsNodes(tester).singleWhere((node) => node.label == name);
+    void perform(String name, String action) {
+      final node = file(name);
+      final id = _customActionId(action);
+      expect(node.getSemanticsData().customSemanticsActionIds, contains(id));
+      node.owner!.performAction(node.id, SemanticsAction.customAction, id);
+    }
+
+    expect(find.text('one.pdf'), findsNothing);
+    expect(find.bySemanticsLabel('one.pdf'), findsOneWidget);
+    expect(find.bySemanticsLabel('two.pdf'), findsOneWidget);
+    perform('one.pdf', 'Move right');
+    await tester.pumpAndSettle();
+    expect(controller.items.map((item) => item.id), ['two', 'one']);
+    perform('one.pdf', 'Retry');
+    await tester.pump();
+    expect(controller.items.last.status, SeedAttachmentStatus.uploading);
+    expect(find.byType(SeedProgressCircle), findsOneWidget);
+    final progress = _semanticsNodes(tester)
+        .singleWhere((node) => node.label == 'Uploading attachment');
+    expect(progress.value, '40');
+    expect(progress.getSemanticsData().customSemanticsActionIds, isEmpty);
+    expect(
+      file('one.pdf').getSemanticsData().customSemanticsActionIds,
+      contains(_customActionId('Move left')),
+    );
+    expect(find.bySemanticsLabel('two.pdf'), findsOneWidget);
+    controller.updateStatus('one', SeedAttachmentStatus.completed);
+    await tester.pumpAndSettle();
+    expect(find.text('one.pdf'), findsOneWidget);
+    expect(find.bySemanticsLabel('one.pdf'), findsOneWidget);
+    perform('two.pdf', 'Remove file');
+    await tester.pumpAndSettle();
+    expect(controller.items.single.id, 'one');
+  });
+
+  testWidgets('custom file previews yield to progress and retry', (
+    tester,
+  ) async {
+    final controller = SeedAttachmentController(
+      items: const [
+        SeedAttachmentItem(id: 'doc', type: SeedAttachmentType.file),
+      ],
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      seedAppCentered(
+        SeedAttachmentField(
+          controller: controller,
+          tileBuilder: (_, item) => Center(child: Text(item.id)),
+          onRetry: (item, active) =>
+              active.updateStatus(item.id, SeedAttachmentStatus.completed),
+        ),
+      ),
+    );
+    expect(find.text('doc'), findsOneWidget);
+    controller.updateStatus('doc', SeedAttachmentStatus.uploading);
+    await tester.pump();
+    expect(find.text('doc'), findsNothing);
+    expect(find.byType(SeedProgressCircle), findsOneWidget);
+    controller.updateStatus('doc', SeedAttachmentStatus.error);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.refresh));
+    await tester.pumpAndSettle();
+    expect(find.text('doc'), findsOneWidget);
+  });
+
   testWidgets('custom lists keep the semantics supplied by their builder', (
     tester,
   ) async {
@@ -165,6 +343,7 @@ void main() {
         SeedAttachmentDisplayField(
           entries: [photo],
           previewSemanticLabelBuilder: (_) => throw StateError('Custom list'),
+          tileBuilder: (_, item) => throw StateError('Custom list'),
           itemBuilder: (_, controller) =>
               SeedAttachmentInput(items: controller.items, showTrigger: false),
         ),

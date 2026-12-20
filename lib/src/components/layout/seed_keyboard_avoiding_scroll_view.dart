@@ -10,6 +10,15 @@ import '../input/seed_segmented_text_input.dart';
 import '../input/seed_text_field.dart';
 import '../input/seed_text_input.dart';
 
+/// Motion used when revealing the active form input.
+enum SeedKeyboardAvoidingScrollBehavior {
+  /// Animate to the target unless reduced motion is enabled.
+  smooth,
+
+  /// Jump to the target without changing descendant animations.
+  instant,
+}
+
 /// A bounded vertical form viewport with an optional keyboard-avoiding footer.
 ///
 /// Give this widget a finite width and height, for example in a scaffold body,
@@ -23,6 +32,7 @@ class SeedKeyboardAvoidingScrollView extends StatefulWidget {
     required this.content,
     this.footer,
     this.keyboardGap = 24,
+    this.scrollBehavior = SeedKeyboardAvoidingScrollBehavior.smooth,
   }) : assert(keyboardGap >= 0 && keyboardGap < double.infinity);
 
   /// Form content in the vertical scroll viewport.
@@ -33,6 +43,9 @@ class SeedKeyboardAvoidingScrollView extends StatefulWidget {
 
   /// Minimum bottom clearance for an input that fits while the IME is open.
   final double keyboardGap;
+
+  /// How to reveal the focused input. Defaults to smooth scrolling.
+  final SeedKeyboardAvoidingScrollBehavior scrollBehavior;
 
   @override
   State<SeedKeyboardAvoidingScrollView> createState() =>
@@ -46,7 +59,8 @@ class _SeedKeyboardAvoidingScrollViewState
   final _contentKey = GlobalKey();
   final _controller = ScrollController();
   bool _checkScheduled = false;
-  bool _keyboardVisible = false;
+  double _gap = 0;
+  bool _userScrolling = false;
   double _overlap = 0;
   double _inheritedKeyboardTop = double.infinity;
   (FocusNode, Rect, double)? _lastReveal;
@@ -89,95 +103,131 @@ class _SeedKeyboardAvoidingScrollViewState
         ? (view.physicalSize.height - view.viewInsets.bottom) /
               view.devicePixelRatio
         : _inheritedKeyboardTop;
-    final keyboardVisible = keyboardTop.isFinite;
-    // Measure where the root actually ends. Scaffold and other ancestors can
-    // already have moved that edge, even if the view still reports the IME.
-    final overlap = keyboardVisible
-        ? (root.size.height - root.globalToLocal(Offset(0, keyboardTop)).dy)
-              .clamp(0.0, root.size.height)
+    final position = _controller.hasClients ? _controller.position : null;
+    final focus = FocusManager.instance.primaryFocus;
+    final focusContext = focus?.context;
+    final editor = focusContext?.findAncestorStateOfType<EditableTextState>();
+    final activePosition =
+        position != null &&
+            editor != null &&
+            editor.widget.focusNode == focus &&
+            !editor.widget.readOnly &&
+            Scrollable.maybeOf(editor.context, axis: Axis.vertical)?.position ==
+                position
+        ? position
+        : null;
+
+    // A footer follows the keyboard even when the editor is outside the form.
+    // Count any clearance already supplied by a smaller parent towards the gap.
+    final avoid =
+        keyboardTop.isFinite &&
+        (activePosition != null || widget.footer != null);
+    final covered = avoid
+        ? root.size.height - root.globalToLocal(Offset(0, keyboardTop)).dy
         : 0.0;
-    if (_keyboardVisible != keyboardVisible || _overlap != overlap) {
+    final overlap = covered.clamp(0.0, root.size.height);
+    final gap = avoid
+        ? (widget.keyboardGap + math.min(covered, 0.0)).clamp(
+            0.0,
+            widget.keyboardGap,
+          )
+        : 0.0;
+    if (_gap != gap || _overlap != overlap) {
       _lastReveal = null;
       setState(() {
-        _keyboardVisible = keyboardVisible;
+        _gap = gap;
         _overlap = overlap;
       });
       return;
     }
-    _revealFocusedInput();
-    if (keyboardVisible) {
-      // Observe existing frames while open so parent layout, focus, and an
-      // auto-resizing input can change without rebuilding this widget.
+    if (activePosition != null && focus != null && focusContext != null) {
+      if (!_userScrolling) {
+        _revealFocusedInput(activePosition, focus, focusContext);
+      }
+    } else {
+      _lastReveal = null;
+    }
+    if (avoid) {
+      // Observe existing frames for parent layout and auto-resizing inputs.
       _scheduleCheck();
     }
   }
 
-  void _revealFocusedInput() {
-    if (!_controller.hasClients) return;
-    final position = _controller.position;
-    final focus = FocusManager.instance.primaryFocus;
-    final focusContext = focus?.context;
+  void _revealFocusedInput(
+    ScrollPosition position,
+    FocusNode focus,
+    BuildContext focusContext,
+  ) {
     final contentContext = _contentKey.currentContext;
     if (!position.hasContentDimensions ||
-        focus == null ||
-        focusContext == null ||
         contentContext == null ||
-        position.viewportDimension <= 0 ||
-        Scrollable.maybeOf(focusContext, axis: Axis.vertical)?.position !=
-            position) {
+        position.viewportDimension <= 0) {
       _lastReveal = null;
       return;
     }
 
     RenderBox? target;
-    var editable = false;
+    RenderBox? control;
+    Rect? targetRect;
     focusContext.visitAncestorElements((element) {
       if (element == contentContext) return false;
       final parent = element.widget;
-      if (parent is EditableText && parent.focusNode == focus) {
-        editable = !parent.readOnly;
-      }
-      if (editable &&
-          (parent is EditableText ||
-              parent is TextField ||
-              parent is SeedTextInput ||
-              parent is SeedTextField ||
-              parent is SeedSegmentedTextInput ||
-              parent is SeedField)) {
+      final isField = parent is SeedTextField || parent is SeedField;
+      if (parent is EditableText ||
+          parent is TextField ||
+          parent is SeedTextInput ||
+          parent is SeedSegmentedTextInput ||
+          isField) {
         final box = element.findRenderObject();
-        if (box is RenderBox &&
-            box.hasSize &&
-            box.size.height <= position.viewportDimension) {
+        if (box is! RenderBox || !box.hasSize) return true;
+        if (!isField) control = box;
+        if (box.size.height <= position.viewportDimension) {
           target = box;
+          targetRect = Offset.zero & box.size;
+        } else if (isField && control != null) {
+          // Exclude the label first. For a growing textarea taller than the
+          // viewport, follow the field bottom including its error message.
+          final top = control!.localToGlobal(Offset.zero, ancestor: box).dy;
+          final height = box.size.height;
+          if (top >= 0 && top <= height) {
+            target = box;
+            targetRect = Rect.fromLTRB(
+              0,
+              height - top <= position.viewportDimension ? top : height,
+              box.size.width,
+              height,
+            );
+          }
         }
       }
       return true;
     });
     final box = target;
-    if (box == null) {
+    final rect = targetRect;
+    if (box == null || rect == null) {
       _lastReveal = null;
       return;
     }
 
-    // Content-local bounds stay stable as the user scrolls. Reveal only when
-    // the focus, input layout, or usable viewport changes.
+    // Content-local bounds stay stable as the user scrolls.
     final bounds = MatrixUtils.transformRect(
       box.getTransformTo(contentContext.findRenderObject()),
-      Offset.zero & box.size,
+      rect,
     );
     final signature = (focus, bounds, position.viewportDimension);
     if (signature == _lastReveal) return;
     _lastReveal = signature;
 
     final viewport = RenderAbstractViewport.of(box);
-    final top = viewport.getOffsetToReveal(box, 0).offset;
-    final bottom = viewport.getOffsetToReveal(box, 1).offset;
+    final top = viewport.getOffsetToReveal(box, 0, rect: rect).offset;
+    final bottom = viewport.getOffsetToReveal(box, 1, rect: rect).offset;
     final offset = position.pixels
         .clamp(math.min(top, bottom), top)
         .clamp(position.minScrollExtent, position.maxScrollExtent)
         .toDouble();
     if ((offset - position.pixels).abs() < precisionErrorTolerance) return;
-    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+    if (widget.scrollBehavior == SeedKeyboardAvoidingScrollBehavior.instant ||
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
       position.jumpTo(offset);
     } else {
       position.animateTo(
@@ -209,13 +259,28 @@ class _SeedKeyboardAvoidingScrollViewState
               children: [
                 Expanded(
                   child: Padding(
-                    padding: EdgeInsets.only(
-                      bottom: _keyboardVisible ? widget.keyboardGap : 0,
-                    ),
-                    child: SingleChildScrollView(
-                      controller: _controller,
-                      primary: false,
-                      child: SizedBox(key: _contentKey, child: widget.content),
+                    padding: EdgeInsets.only(bottom: _gap),
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: (notification) {
+                        if (notification.depth != 0) return false;
+                        if (notification is ScrollStartNotification &&
+                            notification.dragDetails != null) {
+                          _userScrolling = true;
+                        } else if (notification is ScrollEndNotification &&
+                            _userScrolling) {
+                          _userScrolling = false;
+                          _scheduleCheck();
+                        }
+                        return false;
+                      },
+                      child: SingleChildScrollView(
+                        controller: _controller,
+                        primary: false,
+                        child: SizedBox(
+                          key: _contentKey,
+                          child: widget.content,
+                        ),
+                      ),
                     ),
                   ),
                 ),

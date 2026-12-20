@@ -346,6 +346,10 @@ void main() {
       final iconRect = tester.getRect(find.byKey(icon));
       final textRect = tester.getRect(find.byKey(text));
       final avatarRect = tester.getRect(find.byKey(avatar));
+      expect(
+        find.ancestor(of: find.byKey(icon), matching: find.byType(ClipOval)),
+        findsOneWidget,
+      );
       expect(iconRect.size, const Size.square(48));
       expect(textRect.size, const Size.square(48));
       expect(avatarRect.size, const Size.square(36));
@@ -427,6 +431,17 @@ void main() {
         for (final child in [
           avatar,
           SeedAvatarStack(children: [avatar]),
+          SeedAvatarStack(
+            children: [GestureDetector(onTap: () {}, child: avatar)],
+          ),
+          SeedAvatarStack(
+            children: [InkWell(onTap: () {}, child: avatar)],
+          ),
+          SeedAvatarStack(
+            children: [
+              SeedAvatarStackItem(child: Builder(builder: (_) => avatar)),
+            ],
+          ),
         ]) {
           await tester.pumpWidget(
             seedAppCentered(RepaintBoundary(key: boundaryKey, child: child)),
@@ -454,6 +469,72 @@ void main() {
   });
 
   group('Image loading', () {
+    testWidgets(
+      'badge changes preserve image status and the independent cutout',
+      (tester) async {
+        final events = <SeedAvatarImageLoadingStatus>[];
+        const key = ValueKey('cutout');
+        for (final (badge, mask) in [
+          (false, false),
+          (true, false),
+          (true, true),
+          (false, true),
+          (false, false),
+        ]) {
+          await tester.pumpWidget(
+            seedAppCentered(
+              RepaintBoundary(
+                key: key,
+                child: SeedAvatar(
+                  onLoadingStatusChange: events.add,
+                  placeholder: const ColoredBox(
+                    color: Color(0xffff0000),
+                    child: SizedBox.expand(),
+                  ),
+                  badge: badge ? const SizedBox.expand() : null,
+                  badgeMask: mask ? SeedAvatarBadgeMask.circle : null,
+                ),
+              ),
+            ),
+          );
+          expect(events, [SeedAvatarImageLoadingStatus.error]);
+          expect(await _pixels(tester, find.byKey(key), [(36, 36)]), [
+            mask ? 0 : 0xff0000ff,
+          ]);
+        }
+      },
+    );
+
+    testWidgets('a transparent custom fallback leaves the background visible', (
+      tester,
+    ) async {
+      const key = ValueKey('transparent');
+      await tester.pumpWidget(
+        seedAppCentered(
+          const RepaintBoundary(
+            key: key,
+            child: SeedAvatar(placeholder: SizedBox.expand()),
+          ),
+        ),
+      );
+      expect(await _pixels(tester, find.byKey(key), [(24, 24)]), [0]);
+    });
+
+    testWidgets('an empty image description marks a loaded avatar decorative', (
+      tester,
+    ) async {
+      final image = _ControlledAvatarImage();
+      final pixel = await _pixel(tester);
+      addTearDown(pixel.dispose);
+      await tester.pumpWidget(
+        seedAppCentered(SeedAvatar(image: image, semanticLabel: '')),
+      );
+      image.stream.emit(pixel);
+      await tester.pump();
+      expect(find.byType(RawImage), findsOneWidget);
+      expect(_imageLabels(tester), isEmpty);
+    });
+
     testWidgets('avatar keeps its placeholder after a delivered error', (
       tester,
     ) async {

@@ -32,6 +32,61 @@ void main() {
       ),
     );
 
+    testWidgets('completed collapse resets manually opened groups', (
+      tester,
+    ) async {
+      await tester.pumpWidget(fontApp(nav()));
+      await tester.tap(find.text('Parent'));
+      await tester.pumpAndSettle();
+      expect(find.text('Child'), findsOneWidget);
+      await tester.pumpWidget(fontApp(nav(collapsed: true)));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(fontApp(nav()));
+      await tester.pumpAndSettle();
+      expect(find.text('Child'), findsNothing);
+    });
+
+    testWidgets(
+      'collapsed transparent navigation keeps a custom header and empty group',
+      (tester) async {
+        var taps = 0;
+        await tester.pumpWidget(
+          fontApp(
+            SeedSideNavigation(
+              collapsed: true,
+              tone: SeedSideNavTone.transparent,
+              header: GestureDetector(
+                onTap: () => taps++,
+                child: const Icon(Icons.work),
+              ),
+              groups: const [
+                SeedSideNavGroup(
+                  items: [
+                    SeedSideNavItem(
+                      id: 'empty',
+                      label: 'Empty',
+                      icon: Icons.star,
+                      subItems: [],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.tap(find.byIcon(Icons.work));
+        expect(taps, 1);
+        expect(find.byType(SeedScrollFog), findsNothing);
+        expect(
+          tester.widget<ShaderMask>(find.byType(ShaderMask)).blendMode,
+          BlendMode.dstIn,
+        );
+        await tester.tap(find.byIcon(Icons.star));
+        await tester.pumpAndSettle();
+        expect(find.text('Empty'), findsOneWidget);
+      },
+    );
+
     testWidgets('sub items animate open and leave the tree when closed', (
       tester,
     ) async {
@@ -1009,6 +1064,189 @@ void main() {
       );
     });
 
+    testWidgets('footer sees the actual width transition in both directions', (
+      tester,
+    ) async {
+      late SeedSideNavigationContextValue state;
+      final footer = Builder(
+        builder: (context) {
+          state = SeedSideNavigationProvider.of(context);
+          return const SizedBox(height: 32);
+        },
+      );
+      Future<void> show(
+        bool collapsed, {
+        bool reduce = false,
+        double width = 240,
+      }) => tester.pumpWidget(
+        app(
+          MediaQuery(
+            data: MediaQueryData(disableAnimations: reduce),
+            child: Row(
+              children: [
+                SeedSideNavigation(
+                  groups: groups,
+                  collapsed: collapsed,
+                  width: width,
+                  footer: footer,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      double measured() =>
+          tester.getSize(find.byType(SeedSideNavigation)).width;
+      await show(true);
+      expect(state.collapsed, isTrue);
+      expect(state.transitioning, isFalse);
+      expect(measured(), 56);
+      await show(false);
+      expect(state.collapsed, isFalse);
+      expect(state.transitioning, isTrue);
+      await tester.pump(const Duration(milliseconds: 100));
+      final mid = measured();
+      expect(mid, inExclusiveRange(56, 240));
+      await show(true);
+      expect(state.collapsed, isTrue);
+      expect(state.transitioning, isTrue);
+      expect(measured(), mid);
+      await tester.pumpAndSettle();
+      expect(state.transitioning, isFalse);
+      expect(measured(), 56);
+
+      // Reverse before the next animation tick, already at the destination.
+      await show(false);
+      await show(true);
+      expect(state.transitioning, isFalse);
+      expect(measured(), 56);
+      await show(false, width: 56);
+      expect(state.transitioning, isFalse);
+      await show(false, reduce: true);
+      expect(measured(), 240);
+      await show(true);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(state.transitioning, isTrue);
+      await show(true, reduce: true);
+      expect(state.transitioning, isFalse);
+      expect(measured(), 56);
+      await show(true);
+      expect(state.transitioning, isFalse);
+    });
+
+    testWidgets('the provider tracks participating roots after layout', (
+      tester,
+    ) async {
+      late SeedSideNavigationContextValue state;
+      final sibling = Builder(
+        builder: (context) {
+          state = SeedSideNavigationProvider.of(context);
+          return const SizedBox();
+        },
+      );
+      Future<void> show(bool collapsed, {int count = 1, bool? override}) async {
+        await tester.pumpWidget(
+          app(
+            SeedSideNavigationProvider(
+              collapsed: collapsed,
+              child: Row(
+                children: [
+                  sibling,
+                  for (var i = 0; i < count; i++)
+                    SeedSideNavigation(
+                      groups: groups,
+                      collapsed: override,
+                      semanticsLabel: 'Navigation $i',
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+      }
+
+      await show(false, count: 0);
+      await show(true, count: 0);
+      expect(state.transitioning, isFalse);
+      await show(true, count: 2);
+      expect(find.bySemanticsLabel('Navigation 0'), findsOneWidget);
+      expect(find.bySemanticsLabel('Navigation 1'), findsOneWidget);
+      expect(state.transitioning, isFalse);
+      await show(false, count: 2);
+      expect(state.transitioning, isTrue);
+      await tester.pump(const Duration(milliseconds: 70));
+      await show(false);
+      expect(state.transitioning, isTrue);
+      await show(false, count: 0);
+      expect(state.transitioning, isFalse);
+      await show(true, override: false);
+      await show(false, override: true);
+      expect(state.transitioning, isFalse);
+      await tester.pumpAndSettle();
+      await show(true);
+      await show(false);
+      expect(state.transitioning, isTrue);
+      await tester.pumpAndSettle();
+      expect(state.transitioning, isFalse);
+      state.toggle();
+      await tester.pumpAndSettle();
+      expect(state.collapsed, isFalse);
+      expect(state.transitioning, isFalse);
+    });
+
+    testWidgets('narrow items contain long badges and keep their actions', (
+      tester,
+    ) async {
+      var taps = 0;
+      for (final width in [56.0, 92.0, 240.0]) {
+        await tester.pumpWidget(
+          app(
+            Row(
+              children: [
+                SeedSideNavigation(
+                  width: width,
+                  groups: [
+                    SeedSideNavGroup(
+                      items: [
+                        SeedSideNavItem(
+                          id: 'parent',
+                          label: 'Inbox',
+                          badge: '9999999999999999999999999999',
+                          icon: Icons.home,
+                          defaultOpen: true,
+                          subItems: [
+                            SeedSideNavSubItem(
+                              id: 'child',
+                              label: 'Unread',
+                              badge: '9999999999999999999999999999',
+                              onTap: () => taps++,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await tester.tap(
+          find
+              .ancestor(
+                of: find.text('Unread'),
+                matching: find.byType(SeedPressable),
+              )
+              .first,
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(taps, 3);
+    });
+
     testWidgets('the inset scrolls tall content by default', (tester) async {
       await tester.pumpWidget(
         app(
@@ -1169,6 +1407,91 @@ void main() {
     }
   });
 
+  testWidgets(
+    'Tab visits the sidebar in order above its fade before the content',
+    (tester) async {
+      const count = 18;
+      Widget button(String name) =>
+          TextButton(onPressed: () {}, child: Text(name));
+      await tester.pumpWidget(
+        seedAppCentered(
+          SizedBox(
+            height: 320,
+            child: Row(
+              children: [
+                SeedSideNavigation(
+                  header: button('Header'),
+                  footer: button('Footer'),
+                  groups: [
+                    for (var i = 0; i < count; i += 3)
+                      SeedSideNavGroup(
+                        items: [
+                          for (var j = i; j < i + 3; j++)
+                            SeedSideNavItem(id: '$j', label: 'Link $j'),
+                        ],
+                      ),
+                  ],
+                ),
+                button('Main'),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final view = find.byType(Scrollable);
+      final bounds = tester.getRect(view);
+      final position = tester.state<ScrollableState>(view).position;
+
+      Future<void> visit(String name, {bool reverse = false}) async {
+        if (reverse) {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        if (reverse) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.pumpAndSettle();
+        final focus = primaryFocus!;
+        final control = find.byElementPredicate(
+          (element) => element == focus.context,
+        );
+        expect(
+          find.descendant(of: control, matching: find.text(name)),
+          findsOneWidget,
+          reason: name,
+        );
+        if (name.startsWith('Link')) {
+          expect(
+            focus.rect.top,
+            greaterThanOrEqualTo(bounds.top),
+            reason: name,
+          );
+          expect(
+            focus.rect.bottom,
+            lessThanOrEqualTo(bounds.bottom - 24),
+            reason: name,
+          );
+        }
+      }
+
+      await visit('Header');
+      for (var i = 0; i < count; i++) {
+        await visit('Link $i');
+      }
+      await visit('Footer');
+      await visit('Main');
+      await visit('Footer', reverse: true);
+      position.jumpTo(0);
+      await tester.pumpAndSettle();
+      for (var i = count - 1; i >= 0; i--) {
+        await visit('Link $i', reverse: true);
+      }
+      await visit('Header', reverse: true);
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      await visit('Link 0');
+    },
+  );
+
   group('Scroll divider', () {
     testWidgets('the scroll divider clears when content shrinks to the top', (
       tester,
@@ -1194,7 +1517,7 @@ void main() {
 
       await tester.pumpWidget(sidebar(30));
       expect(divider, findsNothing);
-      await tester.drag(find.byType(ListView), const Offset(0, -180));
+      await tester.drag(find.byType(Scrollable), const Offset(0, -180));
       await tester.pumpAndSettle();
       expect(position().pixels, greaterThan(0));
       expect(divider, findsOneWidget);

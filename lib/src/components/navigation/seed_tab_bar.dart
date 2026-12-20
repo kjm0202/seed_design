@@ -25,9 +25,11 @@ class SeedTabBar extends StatefulWidget implements PreferredSizeWidget {
     this.controller,
     this.onTabSelected,
     this.variant = SeedTabsVariant.line,
+    this.tone = SeedTabsTone.layer,
     this.size,
     this.fill = true,
     this.showScrollFog = false,
+    this.scrollAlign,
     this.chipListPadding,
     this.extendSafeAreaX = false,
   });
@@ -44,6 +46,9 @@ class SeedTabBar extends StatefulWidget implements PreferredSizeWidget {
   /// Header appearance; defaults to [SeedTabsVariant.line].
   final SeedTabsVariant variant;
 
+  /// Background of the line tab strip. Chip tabs keep their own styling.
+  final SeedTabsTone tone;
+
   /// Header height; defaults to small for line and medium for chip tabs.
   final SeedTabsSize? size;
 
@@ -53,6 +58,9 @@ class SeedTabBar extends StatefulWidget implements PreferredSizeWidget {
   /// Adds fading edges to the chip header for [SeedTabsVariant.chipSolid] and
   /// [SeedTabsVariant.chipOutline]. Defaults to false.
   final bool showScrollFog;
+
+  /// Forwarded to [SeedTabs.scrollAlign]. Null keeps the 16dp reveal margin.
+  final SeedTabsScrollAlign? scrollAlign;
 
   /// Optional chip-strip inset; otherwise uses the standard 16-pixel inset.
   final EdgeInsetsGeometry? chipListPadding;
@@ -172,8 +180,10 @@ class _SeedTabBarState extends State<SeedTabBar> {
         },
         variant: widget.variant,
         size: widget.size,
+        tone: widget.tone,
         fill: widget.fill,
         showScrollFog: widget.showScrollFog,
+        scrollAlign: widget.scrollAlign,
         chipListPadding: widget.chipListPadding,
         extendSafeAreaX: widget.extendSafeAreaX,
       ),

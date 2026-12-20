@@ -3,6 +3,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
+class _CustomStop extends SeedSheetSnapPoint {
+  const _CustomStop() : super.fraction(.5);
+
+  @override
+  double resolve(double height) => super.resolve(height) / 2;
+}
+
 void main() {
   const small = SeedSheetSnapPoint.fraction(.1);
   const medium = SeedSheetSnapPoint.fraction(.5);
@@ -11,6 +18,164 @@ void main() {
     content: Text('Sheet body'),
     showCloseButton: false,
   );
+
+  testWidgets('snap layout honors a consumer override of resolve(height)', (
+    tester,
+  ) async {
+    final settled = <double>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SeedSnappingBottomSheet(
+            sheet: surface,
+            snapPoints: const [_CustomStop(), medium],
+            onSnapChange: (_, height) => settled.add(height),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(settled, [150.0]);
+  });
+
+  for (final handleOnly in [false, true]) {
+    testWidgets(
+      'snap callbacks follow rendered height and skip interrupted stops ($handleOnly)',
+      (tester) async {
+        final controller = SeedSheetController();
+        addTearDown(controller.dispose);
+        final active = <(int, double)>[];
+        final settled = <(int, double)>[];
+        final heights = <double>[];
+        final fades = <double>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SeedSnappingBottomSheet(
+                sheet: surface,
+                controller: controller,
+                handleOnly: handleOnly,
+                snapPoints: const [medium, large, small],
+                fadeFromIndex: 1,
+                onActiveSnapChange: (i, h) => active.add((i, h)),
+                onSnapChange: (i, h) => settled.add((i, h)),
+                onPositionChange: heights.add,
+                onFadeChanged: fades.add,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(active, [(0, 300.0)]);
+        expect(settled, active);
+        expect(heights, [300.0]);
+        expect(fades, [0]);
+        controller.snapTo(1);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(active.last, (1, 540.0));
+        expect(heights.last, inExclusiveRange(300, 540));
+        expect(fades.last, closeTo((heights.last - 300) / 240, .001));
+        controller.snapTo(2);
+        await tester.pumpAndSettle();
+        expect(heights.last, closeTo(60, .01));
+        expect(active.last, (2, 60.0));
+        expect(settled, [(0, 300.0), (2, 60.0)]);
+        expect(fades.last, 0);
+      },
+    );
+
+    testWidgets(
+      'fit stop measures changing content once and applies both limits ($handleOnly)',
+      (tester) async {
+        final height = ValueNotifier(40.0);
+        addTearDown(height.dispose);
+        final active = <int>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SeedSnappingBottomSheet(
+                handleOnly: handleOnly,
+                snapPoints: const [
+                  SeedSheetSnapPoint.fit(
+                    min: SeedSheetSnapPoint.pixels(160),
+                    max: medium,
+                  ),
+                  large,
+                ],
+                onActiveSnapChange: (i, h) => active.add(i),
+                sheet: SeedBottomSheet(
+                  showCloseButton: false,
+                  header: const SizedBox(height: 40),
+                  footer: const SizedBox(height: 20),
+                  content: ValueListenableBuilder(
+                    valueListenable: height,
+                    builder: (_, h, _) => SizedBox(height: h),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        for (final (body, expected) in [
+          (40.0, 160),
+          (150.0, 238),
+          (400.0, 300),
+          (42.0, 160),
+        ]) {
+          height.value = body;
+          await tester.pumpAndSettle();
+          expect(
+            tester.getSize(find.byType(SeedBottomSheet)).height,
+            closeTo(expected, .01),
+          );
+          expect(tester.binding.hasScheduledFrame, isFalse);
+        }
+        expect(active, [0]);
+      },
+    );
+  }
+
+  testWidgets('route reports visible heights through entrance and exit', (
+    tester,
+  ) async {
+    final positions = <double>[];
+    final settled = <double>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showSeedBottomSheet<void>(
+                context: context,
+                snapPoints: const [medium, large],
+                snapContentHeightFraction: 1,
+                onPositionChange: positions.add,
+                onSnapChange: (_, h) => settled.add(h),
+                child: surface,
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(positions.last, inExclusiveRange(0, 300));
+    expect(settled, isEmpty);
+    await tester.pumpAndSettle();
+    expect(positions.last, 300);
+    expect(settled, [300.0]);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(positions.last, inExclusiveRange(0, 300));
+    await tester.pumpAndSettle();
+    expect(settled, [300.0]);
+    expect(positions.last, 0);
+  });
 
   testWidgets('replaced controller reports the new stop after layout', (
     tester,
@@ -138,8 +303,8 @@ void main() {
     for (var i = 0; i < 8; i++) {
       await tester.pump(const Duration(milliseconds: 16));
     }
-    expect(fades, [.5]);
-    expect(opacity, .5);
+    expect(fades, [0]);
+    expect(opacity, 0);
     expect(builds, 2);
     expect(tester.binding.hasScheduledFrame, isFalse);
 
@@ -275,10 +440,10 @@ void main() {
     );
     expect(modal.fadeFromIndex, 2);
     final barrier = find.byType(AnimatedModalBarrier);
-    expect(
-      tester.widget<AnimatedModalBarrier>(barrier).color.value!.a,
-      closeTo(barrierColor.a * (.4 - .01) / (.8 - .01), .001),
-    );
+    // The middle point is the last transparent stop before index 2.
+    final route = ModalRoute.of(tester.element(find.byType(SeedBottomSheet)))!;
+    expect(route.barrierColor?.a, 0);
+    expect(barrier, findsNothing);
     controller.snapTo(2);
     await tester.pumpAndSettle();
     final scrollable = tester.widget<DraggableScrollableSheet>(

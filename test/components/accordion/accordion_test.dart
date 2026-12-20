@@ -10,6 +10,53 @@ import '../../support/seed_test_fonts.dart';
 import '../../support/seed_test_host.dart';
 
 void main() {
+  for (final variant in SeedAccordionVariant.values) {
+    testWidgets('$variant keeps touch feedback with a connected mouse', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        seedAppTopLeft(
+          SeedAccordionItem(
+            title: 'Hybrid',
+            expanded: false,
+            variant: variant,
+            content: const SizedBox(),
+          ),
+        ),
+      );
+      final mouse = await tester.createGesture(
+        kind: ui.PointerDeviceKind.mouse,
+      );
+      await mouse.addPointer(location: const Offset(790, 590));
+      addTearDown(mouse.removePointer);
+      final center = tester.getCenter(find.text('Hybrid'));
+      final surface = find.descendant(
+        of: find.byType(SeedAccordionItem),
+        matching: find.byType(AnimatedContainer),
+      );
+      AnimatedContainer highlight() =>
+          tester.widget<AnimatedContainer>(surface.first);
+      final touch = await tester.startGesture(center);
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(highlight().duration, SeedDuration.colorTransition);
+      expect(
+        (highlight().decoration! as BoxDecoration).color!.a,
+        greaterThan(0),
+      );
+      await touch.up();
+      await tester.pump();
+      expect(highlight().duration, SeedDuration.colorTransition);
+      expect((highlight().decoration! as BoxDecoration).color!.a, 0);
+      await tester.pumpAndSettle();
+      await mouse.moveTo(center);
+      await tester.pump();
+      expect(highlight().duration, Duration.zero);
+      await mouse.moveTo(const Offset(790, 590));
+      await tester.pump();
+      expect(highlight().duration, Duration.zero);
+    });
+  }
+
   testWidgets('separated accordion keeps its border visible at every corner', (
     tester,
   ) async {
@@ -22,9 +69,10 @@ void main() {
           body: Center(
             child: RepaintBoundary(
               key: boundaryKey,
-              child: const SizedBox(
+              child: Container(
+                color: theme.colorScheme.bg.layerDefault,
                 width: 200,
-                child: SeedAccordionItem(
+                child: const SeedAccordionItem(
                   variant: SeedAccordionVariant.separated,
                   title: 'Corners',
                   content: SizedBox(height: 40),
@@ -512,6 +560,21 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await tester.pump();
     expect(presses, 0);
+
+    // A late programmatic return is allowed, but cannot activate the button.
+    buttonFocus.requestFocus();
+    await tester.pumpAndSettle();
+    expect(buttonFocus.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(presses, 0);
+
+    await tester.pumpWidget(build(true));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(presses, 1);
   });
 
   group('title, description and suffix icon slots', () {

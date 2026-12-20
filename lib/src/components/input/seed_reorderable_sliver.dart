@@ -17,6 +17,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../foundations/motion/seed_motion.dart';
+
 /// A sliver list that allows the user to interactively reorder the list items.
 ///
 /// It is up to the application to wrap each child (or an internal part of the
@@ -299,6 +301,18 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
             widget.itemId(index) == null ||
             !(widget.canReorderItem?.call(index) ?? true))) {
       cancelReorder();
+    } else if (index != null && _dragInfo != null) {
+      // The overlay is outside this subtree. Refresh its copy even when
+      // only the upload status changed and the pointer has stopped moving.
+      final drag = _dragInfo!;
+      drag.child = widget
+          .itemBuilder(context, index, _moveActions(index))
+          .child;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(_dragInfo, drag)) {
+          _overlayEntry?.markNeedsBuild();
+        }
+      });
     }
 
     if (widget.autoScrollerVelocityScalar !=
@@ -475,8 +489,17 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
   void _dragEnd(_DragInfo item) {
     if (!identical(_dragInfo, item)) return;
     _autoScroller?.stopAutoScroll();
+    // Validate before calling out, including in-place edits before rebuild.
+    // Commit at pointer up. A parent update can dispose the returning proxy.
+    if (_dragOrderChanged() ||
+        !(widget.canReorderItem?.call(item.index) ?? true)) {
+      cancelReorder();
+      return;
+    }
+    final destination = _insertIndex!;
     if (_disableAnimations) {
-      widget.onReorderEnd?.call(_insertIndex!);
+      widget.onReorderEnd?.call(destination);
+      _handleReorderItem(item.index, destination);
       _dropCompleted();
       return;
     }
@@ -516,21 +539,12 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
         }
       }
     });
-    widget.onReorderEnd?.call(_insertIndex!);
+    widget.onReorderEnd?.call(destination);
+    _handleReorderItem(item.index, destination);
     item._proxyAnimation!.reverse();
   }
 
   void _dropCompleted() {
-    final int oldIndex = _dragIndex!;
-    final int newIndex = _insertIndex!;
-
-    // A consumer can mutate its list before the next widget update, including
-    // when reduced motion commits directly in the pointer-up handler.
-    if (!_dragOrderChanged() &&
-        (widget.canReorderItem?.call(oldIndex) ?? true)) {
-      _handleReorderItem(oldIndex, newIndex);
-    }
-
     setState(() {
       _dragReset();
     });
@@ -599,69 +613,28 @@ class SeedSliverReorderableListState extends State<SeedSliverReorderableList>
     );
     final double proxyItemEnd = proxyItemStart + gapExtent;
 
-    // Find the new index for inserting the item being dragged.
-    int newIndex = _insertIndex!;
-    for (final _ReorderableItemState item in _items.values) {
-      if ((_reverse && item.index == _dragIndex!) || !item.mounted) {
-        continue;
-      }
-
-      final Rect geometry = item.targetGeometry();
-      final double itemStart = _scrollDirection == Axis.vertical
-          ? geometry.top
-          : geometry.left;
-      final double itemExtent = _scrollDirection == Axis.vertical
-          ? geometry.height
-          : geometry.width;
-      final double itemEnd = itemStart + itemExtent;
-      final double itemMiddle = itemStart + itemExtent / 2;
-
-      if (_reverse) {
-        if (itemEnd >= proxyItemEnd && proxyItemEnd >= itemMiddle) {
-          // The start of the proxy is in the beginning half of the item, so
-          // we should swap the item with the gap and we are done looking for
-          // the new index.
-          newIndex = item.index;
-          break;
-        } else if (itemMiddle >= proxyItemStart &&
-            proxyItemStart >= itemStart) {
-          // The end of the proxy is in the ending half of the item, so
-          // we should swap the item with the gap and we are done looking for
-          // the new index.
-          newIndex = item.index + 1;
-          break;
-        } else if (itemStart > proxyItemEnd && newIndex < (item.index + 1)) {
-          newIndex = item.index + 1;
-        } else if (proxyItemStart > itemEnd && newIndex > item.index) {
-          newIndex = item.index;
-        }
-      } else {
-        if (item.index == _dragIndex!) {
-          // If end of the proxy is not in ending half of item,
-          // we don't process, because it's original dragged item.
-          if (itemMiddle <= proxyItemEnd && proxyItemEnd <= itemEnd) {
-            newIndex = _dragIndex!;
-          }
-        } else if (itemStart <= proxyItemStart &&
-            proxyItemStart <= itemMiddle) {
-          // The start of the proxy is in the beginning half of the item, so
-          // we should swap the item with the gap and we are done looking for
-          // the new index.
-          newIndex = item.index;
-          break;
-        } else if (itemMiddle <= proxyItemEnd && proxyItemEnd <= itemEnd) {
-          // The end of the proxy is in the ending half of the item, so
-          // we should swap the item with the gap and we are done looking for
-          // the new index.
-          newIndex = item.index + 1;
-          break;
-        } else if (itemEnd < proxyItemStart && newIndex < (item.index + 1)) {
-          newIndex = item.index + 1;
-        } else if (proxyItemEnd < itemStart && newIndex > item.index) {
-          newIndex = item.index;
-        }
+    // Compare against the original slots, independent of gap animations.
+    // A coalesced pointer event can cross a whole tile in one update. Testing
+    // only for overlap with its near half misses that crossing.
+    final origin = _dragIndex!;
+    var lower = 0;
+    var upper = widget.itemCount;
+    for (final item in _items.values) {
+      if (!item.mounted || item.index == origin) continue;
+      final middle = _offsetExtent(
+        item.slotGeometry().center,
+        _scrollDirection,
+      );
+      final forward = item.index > origin;
+      final edge = forward != _reverse ? proxyItemEnd : proxyItemStart;
+      final after = _reverse ? edge < middle : edge > middle;
+      if (after || (edge == middle && forward)) {
+        if (item.index >= lower) lower = item.index + 1;
+      } else if (item.index < upper) {
+        upper = item.index;
       }
     }
+    final newIndex = origin.clamp(lower, upper);
 
     if (newIndex != _insertIndex) {
       _insertIndex = newIndex;
@@ -987,11 +960,11 @@ class _ReorderableItemState extends State<_ReorderableItem> {
     rebuild();
   }
 
-  Rect targetGeometry() {
+  Rect targetGeometry() => slotGeometry().shift(_targetOffset);
+
+  Rect slotGeometry() {
     final itemRenderBox = context.findRenderObject()! as RenderBox;
-    final Offset itemPosition =
-        itemRenderBox.localToGlobal(Offset.zero) + _targetOffset;
-    return itemPosition & itemRenderBox.size;
+    return itemRenderBox.localToGlobal(Offset.zero) & itemRenderBox.size;
   }
 
   void rebuild() {
@@ -1202,7 +1175,7 @@ class _DragInfo extends Drag {
     _proxyAnimation =
         AnimationController(
             vsync: tickerProvider,
-            duration: const Duration(milliseconds: 250),
+            duration: SeedDuration.pressedScale,
           )
           ..addStatusListener((AnimationStatus status) {
             if (status.isDismissed) {

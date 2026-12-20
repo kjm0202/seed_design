@@ -57,6 +57,10 @@ class SeedSelectBox extends StatefulWidget {
   /// Optional leading graphic.
   final Widget? prefix;
 
+  /// Decorative glyph for [SeedSelectBoxControl.checkmark] in all states.
+  /// Defaults to a check. Selection changes its inherited icon color.
+  final Widget? checkmarkIcon;
+
   /// Custom content region within the card.
   final Widget? customContent;
   final bool? _selected;
@@ -75,6 +79,10 @@ class SeedSelectBox extends StatefulWidget {
   /// A controlled card remains operable when this is omitted.
   ValueChanged<bool>? get onCheckedChange => onSelected;
 
+  /// Called before a selection proposal, including reactivation of a selected
+  /// radio card. Disabled, read-only and arrow navigation events are excluded.
+  final VoidCallback? onPressed;
+
   /// Identifier for radio-mode selection within [SeedSelectBoxGroup].
   final Object? value;
 
@@ -90,11 +98,14 @@ class SeedSelectBox extends StatefulWidget {
   /// Allows focus while suppressing changes to selection; defaults to false.
   final bool readOnly;
 
-  /// Displays an indeterminate selection mark.
+  /// Exposes mixed check semantics independently of the checked glyph color.
   final bool indeterminate;
 
   /// Marks the control invalid for accessible form semantics.
   final bool invalid;
+
+  /// Whether assistive technology should announce a required checkbox.
+  final bool required;
 
   /// Additional leading label and trailing decoration.
   final Widget? label, suffix;
@@ -124,12 +135,14 @@ class SeedSelectBox extends StatefulWidget {
     required this.title,
     this.description,
     this.prefix,
+    this.checkmarkIcon,
     this.customContent,
     bool? checked,
     @Deprecated('Use checked instead.') bool? selected,
     bool? defaultChecked,
     @Deprecated('Use defaultChecked instead.') bool? defaultSelected,
     this.value,
+    this.onPressed,
     ValueChanged<bool>? onCheckedChange,
     @Deprecated('Use onCheckedChange instead.') ValueChanged<bool>? onSelected,
     SeedSelectBoxControl? control,
@@ -138,6 +151,7 @@ class SeedSelectBox extends StatefulWidget {
     this.readOnly = false,
     this.indeterminate = false,
     this.invalid = false,
+    this.required = false,
     this.label,
     this.suffix,
     this.footer,
@@ -227,14 +241,6 @@ class _SeedSelectBoxState extends State<SeedSelectBox> {
     final colors = context.seedColor;
     final typography = context.seedTypography;
 
-    final Color strokeColor = !enabled
-        ? colors.stroke.neutralWeak
-        : (effectiveSelected
-              ? colors.stroke.neutralContrast
-              : colors.stroke.neutralWeak);
-
-    final Color bgColor = colors.bg.transparent;
-
     final TextStyle titleStyle = typography.t5Medium.copyWith(
       color: enabled ? colors.fg.neutral : colors.fg.disabled,
     );
@@ -258,7 +264,10 @@ class _SeedSelectBoxState extends State<SeedSelectBox> {
         effectiveFooterVisibility != SeedSelectBoxFooterVisibility.always;
 
     // React's stroke is an overlay; the padding is measured from the outer edge.
-    final strokeWidth = effectiveSelected ? 2.0 : 1.0;
+    final horizontal = effectiveLayout == SeedSelectBoxLayout.horizontal;
+    final padding = horizontal
+        ? const EdgeInsets.fromLTRB(20, 16, 16, 16)
+        : const EdgeInsets.symmetric(horizontal: 16, vertical: 20);
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
 
     final prefixWidget = widget.prefix != null
@@ -271,25 +280,136 @@ class _SeedSelectBoxState extends State<SeedSelectBox> {
           )
         : null;
 
-    final bodyColumn = Padding(
-      padding: const EdgeInsets.only(right: SeedDimension.x1),
+    final bodyColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DefaultTextStyle.merge(
+          style: titleStyle,
+          child: widget.label ?? Text(widget.title),
+        ),
+        if (widget.description != null) ...[
+          const SizedBox(height: SeedDimension.x0_5),
+          Text(widget.description!, style: descStyle),
+        ],
+      ],
+    );
+
+    final duration = disableAnimations
+        ? Duration.zero
+        : SeedDuration.colorTransition;
+    final footer = !isFooterCollapsible
+        ? widget.footer
+        : AnimatedOpacity(
+            opacity: isFooterOpen ? 1.0 : 0.0,
+            duration: disableAnimations
+                ? Duration.zero
+                : (isFooterOpen
+                      ? SeedDuration.d6
+                      : const Duration(milliseconds: 400)),
+            curve: SeedCurves.easing,
+            child: TweenAnimationBuilder<double>(
+              tween: Tween(end: isFooterOpen ? 1 : 0),
+              duration: disableAnimations
+                  ? Duration.zero
+                  : (isFooterOpen
+                        ? const Duration(milliseconds: 400)
+                        : SeedDuration.d6),
+              curve: SeedCurves.easing,
+              builder: (context, heightFactor, child) => ClipRect(
+                child: Align(
+                  alignment: AlignmentDirectional.topStart,
+                  widthFactor: 1,
+                  heightFactor: heightFactor,
+                  child: TickerMode(
+                    enabled: isFooterOpen || heightFactor > 0,
+                    child: child!,
+                  ),
+                ),
+              ),
+              child: ExcludeFocus(
+                excluding: !isFooterOpen,
+                child: IgnorePointer(
+                  ignoring: !isFooterOpen,
+                  child: ExcludeSemantics(
+                    excluding: !isFooterOpen,
+                    child: widget.footer,
+                  ),
+                ),
+              ),
+            ),
+          );
+    Widget content(bool isPressed) => SeedContentScale(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        // Split extra grid height above and below the horizontal
+        // trigger, keeping the footer at the bottom even in a
+        // shrink-wrapped column with an unbounded maximum height.
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          DefaultTextStyle.merge(
-            style: titleStyle,
-            child: widget.label ?? Text(widget.title),
+          if (horizontal) const SizedBox.shrink(),
+          Padding(
+            padding: padding,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: horizontal
+                      ? CrossAxisAlignment.center
+                      : CrossAxisAlignment.start,
+                  children: [
+                    if (horizontal) ...[
+                      if (prefixWidget != null) ...[
+                        prefixWidget,
+                        const SizedBox(width: SeedDimension.x3),
+                      ],
+                      Expanded(child: bodyColumn),
+                    ] else
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (prefixWidget != null) ...[
+                              prefixWidget,
+                              const SizedBox(height: SeedDimension.x2_5),
+                            ],
+                            bodyColumn,
+                          ],
+                        ),
+                      ),
+                    if (widget.suffix != null) ...[
+                      const SizedBox(width: SeedDimension.x1_5),
+                      widget.suffix!,
+                    ],
+                    if (effectiveControl != SeedSelectBoxControl.none) ...[
+                      const SizedBox(width: SeedDimension.x1_5),
+                      _buildControlMark(
+                        colors,
+                        enabled: enabled,
+                        selected: effectiveSelected,
+                        isPressed: isPressed,
+                        control: effectiveControl,
+                        duration: duration,
+                      ),
+                    ],
+                  ],
+                ),
+                if (widget.customContent != null) ...[
+                  const SizedBox(height: SeedDimension.x3),
+                  widget.customContent!,
+                ],
+              ],
+            ),
           ),
-          if (widget.description != null) ...[
-            const SizedBox(height: SeedDimension.x0_5),
-            Text(widget.description!, style: descStyle),
-          ],
+          footer ?? const SizedBox.shrink(),
         ],
       ),
     );
-
     return SeedPressable(
-      semanticsValidationResult: widget.invalid
+      semanticsValidationResult:
+          widget.invalid || (inRadioGroup && group.invalid)
           ? SemanticsValidationResult.invalid
           : SemanticsValidationResult.none,
       semanticsReadOnly: readOnly,
@@ -306,6 +426,7 @@ class _SeedSelectBoxState extends State<SeedSelectBox> {
       enableScale: false,
       onTap: () {
         if (!canChangeSelection) return;
+        widget.onPressed?.call();
         if (inRadioGroup) {
           selectRadio();
           return;
@@ -316,126 +437,41 @@ class _SeedSelectBoxState extends State<SeedSelectBox> {
         }
         widget.onSelected?.call(next);
       },
-      builder: (context, isPressed) => Container(
-        padding: effectiveLayout == SeedSelectBoxLayout.horizontal
-            ? EdgeInsets.fromLTRB(
-                20 - strokeWidth,
-                16 - strokeWidth,
-                16 - strokeWidth,
-                16 - strokeWidth,
-              )
-            : EdgeInsets.symmetric(
-                horizontal: 16 - strokeWidth,
-                vertical: 20 - strokeWidth,
+      builder: (context, isPressed) => Semantics(
+        isRequired: widget.required && !inRadioGroup ? true : null,
+        child: AnimatedContainer(
+          duration: duration,
+          curve: SeedCurves.easing,
+          decoration: BoxDecoration(
+            color: isPressed && enabled
+                ? colors.bg.transparentPressed
+                : colors.bg.transparent,
+            borderRadius: SeedBorderRadius.r3,
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: AnimatedContainer(
+            duration: disableAnimations ? Duration.zero : SeedDuration.d2,
+            curve: SeedCurves.easing,
+            foregroundDecoration: BoxDecoration(
+              borderRadius: SeedBorderRadius.r3,
+              border: Border.all(
+                color: enabled && effectiveSelected
+                    ? colors.stroke.neutralContrast
+                    : colors.stroke.neutralContrast.withValues(alpha: 0),
+                width: 2,
               ),
-        decoration: BoxDecoration(
-          color: isPressed ? colors.bg.transparentPressed : bgColor,
-          borderRadius: SeedBorderRadius.r3,
-          border: Border.all(color: strokeColor, width: strokeWidth),
-        ),
-        child: SeedContentScale(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                crossAxisAlignment:
-                    effectiveLayout == SeedSelectBoxLayout.horizontal
-                    ? CrossAxisAlignment.center
-                    : CrossAxisAlignment.start,
-                children: [
-                  if (effectiveLayout == SeedSelectBoxLayout.horizontal) ...[
-                    if (prefixWidget != null) ...[
-                      prefixWidget,
-                      const SizedBox(width: SeedDimension.x3),
-                    ],
-                    Expanded(child: bodyColumn),
-                  ] else
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (prefixWidget != null) ...[
-                            prefixWidget,
-                            const SizedBox(height: SeedDimension.x2_5),
-                          ],
-                          bodyColumn,
-                        ],
-                      ),
-                    ),
-                  if (widget.suffix != null) ...[
-                    widget.suffix!,
-                    const SizedBox(width: 8),
-                  ],
-                  if (effectiveControl != SeedSelectBoxControl.none) ...[
-                    const SizedBox(width: SeedDimension.x1_5),
-                    _buildControlMark(
-                      colors,
-                      enabled: enabled,
-                      selected: effectiveSelected,
-                      isPressed: isPressed,
-                      control: effectiveControl,
-                      indeterminate: !inRadioGroup && widget.indeterminate,
-                    ),
-                  ],
-                ],
+            ),
+            child: DecoratedBox(
+              position: DecorationPosition.foreground,
+              decoration: BoxDecoration(
+                borderRadius: SeedBorderRadius.r3,
+                border: Border.all(
+                  color: colors.stroke.neutralWeak,
+                  width: !enabled && effectiveSelected ? 2 : 1,
+                ),
               ),
-              if (widget.footer != null)
-                if (effectiveFooterVisibility ==
-                    SeedSelectBoxFooterVisibility.always)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: widget.footer,
-                  )
-                else
-                  AnimatedOpacity(
-                    opacity: isFooterOpen ? 1.0 : 0.0,
-                    duration: disableAnimations
-                        ? Duration.zero
-                        : (isFooterOpen
-                              ? SeedDuration.d6
-                              : const Duration(milliseconds: 400)),
-                    curve: SeedCurves.easing,
-                    child: TweenAnimationBuilder<double>(
-                      tween: Tween(end: isFooterOpen ? 1 : 0),
-                      duration: disableAnimations
-                          ? Duration.zero
-                          : (isFooterOpen
-                                ? const Duration(milliseconds: 400)
-                                : SeedDuration.d6),
-                      curve: SeedCurves.easing,
-                      builder: (context, heightFactor, child) => ClipRect(
-                        child: Align(
-                          alignment: AlignmentDirectional.topStart,
-                          widthFactor: 1,
-                          heightFactor: heightFactor,
-                          child: TickerMode(
-                            enabled: isFooterOpen || heightFactor > 0,
-                            child: child!,
-                          ),
-                        ),
-                      ),
-                      child: ExcludeFocus(
-                        excluding: !isFooterOpen,
-                        child: IgnorePointer(
-                          ignoring: !isFooterOpen,
-                          child: ExcludeSemantics(
-                            excluding: !isFooterOpen,
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 12),
-                              child: widget.footer,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              if (widget.customContent != null) ...[
-                const SizedBox(height: SeedDimension.x3),
-                widget.customContent!,
-              ],
-            ],
+              child: content(isPressed),
+            ),
           ),
         ),
       ),
@@ -448,12 +484,13 @@ class _SeedSelectBoxState extends State<SeedSelectBox> {
     required bool selected,
     required bool isPressed,
     required SeedSelectBoxControl control,
-    required bool indeterminate,
+    required Duration duration,
   }) {
     if (control == SeedSelectBoxControl.checkmark) {
+      final icon = widget.checkmarkIcon;
       final Color iconColor = !enabled
           ? colors.fg.disabled
-          : (selected || indeterminate
+          : (selected
                 ? colors.fg.neutral
                 : (isPressed
                       ? colors.fg.neutralSubtle
@@ -461,10 +498,25 @@ class _SeedSelectBoxState extends State<SeedSelectBox> {
       return SizedBox.square(
         dimension: 20,
         child: Center(
-          child: Icon(
-            indeterminate ? Icons.remove_rounded : Icons.check_rounded,
-            size: 15.0,
-            color: iconColor,
+          child: TweenAnimationBuilder<Color?>(
+            duration: duration,
+            curve: SeedCurves.easing,
+            tween: ColorTween(end: iconColor),
+            builder: (context, color, _) => icon == null
+                ? Icon(Icons.check_rounded, size: 15, color: color)
+                : SizedBox.square(
+                    dimension: 15,
+                    child: ExcludeFocus(
+                      child: IgnorePointer(
+                        child: ExcludeSemantics(
+                          child: IconTheme(
+                            data: IconThemeData(size: 15, color: color),
+                            child: icon,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
           ),
         ),
       );
@@ -472,7 +524,9 @@ class _SeedSelectBoxState extends State<SeedSelectBox> {
       final disabledMark = colors.isDark
           ? SeedPalette.gray300Dark
           : SeedPalette.gray300Light;
-      return Container(
+      return AnimatedContainer(
+        duration: duration,
+        curve: SeedCurves.easing,
         width: 20.0,
         height: 20.0,
         decoration: BoxDecoration(
@@ -480,14 +534,17 @@ class _SeedSelectBoxState extends State<SeedSelectBox> {
           color: !enabled && !selected
               ? disabledMark
               : selected && enabled
-              ? colors.bg.neutralSolid
-              : colors.bg.transparent,
-          border: Border.all(
-            color: selected
-                ? (enabled ? colors.stroke.neutralContrast : disabledMark)
-                : colors.stroke.neutralWeak,
-            width: selected && enabled ? 0 : 1,
-          ),
+              ? (isPressed
+                    ? colors.bg.neutralSolidPressed
+                    : colors.bg.neutralSolid)
+              : (isPressed && enabled
+                    ? colors.bg.transparentPressed
+                    : colors.bg.transparent),
+          border: selected && enabled
+              ? null
+              : Border.all(
+                  color: selected ? disabledMark : colors.stroke.neutralWeak,
+                ),
         ),
         alignment: Alignment.center,
         child: selected

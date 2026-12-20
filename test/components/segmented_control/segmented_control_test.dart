@@ -37,7 +37,246 @@ SeedSideNavigation navigation({String? selectedId, VoidCallback? onParent}) =>
     );
 
 void main() {
-  testWidgets('four segments retain 86px minimum and scroll at 240px', (
+  testWidgets('segment icons follow state and Space selects a focused radio', (
+    tester,
+  ) async {
+    final changes = <int>[];
+    await tester.pumpWidget(
+      _host(
+        SizedBox(
+          width: 320,
+          child: SeedSegmentedControl<int>(
+            segments: const [
+              SeedSegment(value: 0, label: 'Home', child: Icon(Icons.home)),
+              SeedSegment(value: 1, label: 'Chat', child: Icon(Icons.chat)),
+              SeedSegment(
+                value: 2,
+                label: 'Map',
+                child: Icon(Icons.map),
+                enabled: false,
+              ),
+            ],
+            onValueChange: changes.add,
+          ),
+        ),
+      ),
+    );
+    final targets = find.byType(SeedPressable);
+    final colors = tester.element(targets.first).seedColor.fg;
+    Color? iconColor(IconData icon) =>
+        IconTheme.of(tester.element(find.byIcon(icon))).color;
+    expect(iconColor(Icons.home), colors.neutral);
+    expect(iconColor(Icons.chat), colors.neutralSubtle);
+    expect(iconColor(Icons.map), colors.disabled);
+    tester.widget<SeedPressable>(targets.at(1)).focusNode!.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(changes, isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(changes, [1]);
+    expect(iconColor(Icons.home), colors.neutralSubtle);
+    expect(iconColor(Icons.chat), colors.neutral);
+  });
+
+  testWidgets('a word can use the pill insets before it wraps', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        const SizedBox(
+          width: 300,
+          child: SeedSegmentedControl<int>(
+            segments: [
+              SeedSegment(value: 0, label: 'A'),
+              SeedSegment(value: 1, label: 'ABCD'),
+              SeedSegment(value: 2, label: 'Z'),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(
+      tester.getSize(find.text('ABCD')).height,
+      tester.getSize(find.text('A')).height,
+    );
+    expect(tester.getSize(find.byType(SeedSegmentedControl<int>)).height, 42);
+  });
+
+  testWidgets(
+    'five controlled segments expose labels and preserve repeated presses',
+    (tester) async {
+      final calls = <String>[];
+      await tester.pumpWidget(
+        _host(
+          SizedBox(
+            width: 288,
+            child: SeedSegmentedControl<int>(
+              value: 0,
+              onValueChange: (next) => calls.add('select $next'),
+              segments: [
+                SeedSegment(
+                  value: 0,
+                  label: 'Marinara',
+                  child: const Icon(Icons.home),
+                  onPressed: () => calls.add('home'),
+                ),
+                const SeedSegment(value: 1, label: 'Alfredo', enabled: false),
+                const SeedSegment(value: 2, label: 'Pesto', enabled: false),
+                const SeedSegment(value: 3, label: 'Carbonara'),
+                SeedSegment(
+                  value: 4,
+                  label: 'Bolognese',
+                  onPressed: () => calls.add('last'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      final first = find.byType(SeedPressable).first;
+      expect(tester.getSemantics(first).label, 'Marinara');
+      final disabled = tester.widget<SeedPressable>(
+        find.byType(SeedPressable).at(1),
+      );
+      expect(disabled.disabledMouseCursor, SystemMouseCursors.forbidden);
+      await tester.tap(first);
+      await tester.tap(find.text('Alfredo'));
+      await tester.tap(find.text('Bolognese'));
+      await tester.tap(find.text('Bolognese'));
+      await tester.pumpAndSettle();
+      expect(calls, ['home', 'select 4', 'last', 'select 4', 'last']);
+      expect(
+        tester.getSemantics(first).flagsCollection.isChecked,
+        CheckedState.isTrue,
+      );
+      expect(tester.getSize(first).width, 56);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('moving focus between visible segments keeps the page offset', (
+    tester,
+  ) async {
+    final page = ScrollController(initialScrollOffset: 30);
+    addTearDown(page.dispose);
+    final changes = <int>[];
+    await tester.pumpWidget(
+      _host(
+        SizedBox(
+          height: 240,
+          child: ListView(
+            controller: page,
+            children: [
+              const SizedBox(height: 120),
+              SeedSegmentedControl<int>(
+                segments: const [
+                  SeedSegment(value: 0, label: 'Regular'),
+                  SeedSegment(value: 1, label: 'Medium'),
+                  SeedSegment(value: 2, label: 'Bold'),
+                ],
+                onValueChange: changes.add,
+              ),
+              const SizedBox(height: 400),
+            ],
+          ),
+        ),
+      ),
+    );
+    final targets = find.byType(SeedPressable);
+    tester.widget<SeedPressable>(targets.first).focusNode!.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(changes, [1]);
+    expect(
+      tester.widget<SeedPressable>(targets.at(1)).focusNode!.hasPrimaryFocus,
+      isTrue,
+    );
+    expect(page.offset, 30);
+    await tester.tap(targets.last);
+    await tester.pumpAndSettle();
+    expect(changes, [1, 2]);
+    expect(page.offset, 30);
+  });
+
+  testWidgets('RTL arrow wrap reveals the entire segment and focus ring', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        const SizedBox(
+          width: 160,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SeedSegmentedControl<int>(
+              segments: [
+                SeedSegment(value: 0, label: 'A'),
+                SeedSegment(value: 1, label: 'B'),
+                SeedSegment(value: 2, label: 'C'),
+              ],
+            ),
+          ),
+        ),
+        direction: TextDirection.rtl,
+      ),
+    );
+    final targets = find.byType(SeedPressable);
+    final viewport = tester.getRect(find.byType(SingleChildScrollView));
+    expect(tester.getRect(targets.last).right, lessThan(viewport.left));
+    tester.widget<SeedPressable>(targets.first).focusNode!.requestFocus();
+    await tester.pump();
+    for (final (key, target) in [
+      (LogicalKeyboardKey.arrowRight, targets.last),
+      (LogicalKeyboardKey.arrowLeft, targets.first),
+    ]) {
+      await tester.sendKeyEvent(key);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SeedPressable>(target).focusNode!.hasPrimaryFocus,
+        isTrue,
+      );
+      final ring = tester.getRect(target).inflate(4);
+      expect(ring.left, greaterThanOrEqualTo(viewport.left));
+      expect(ring.right, lessThanOrEqualTo(viewport.right));
+    }
+  });
+
+  testWidgets('horizontal scroll parent fits the widest text in equal tracks', (
+    tester,
+  ) async {
+    const long = 'Long sorting label';
+    await tester.pumpWidget(
+      _host(
+        const SizedBox(
+          width: 150,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SeedSegmentedControl<int>(
+              segments: [
+                SeedSegment(value: 0, label: 'A'),
+                SeedSegment(value: 1, label: long),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    final targets = find.byType(SeedPressable);
+    final width = tester.getSize(targets.first).width;
+    expect(width, greaterThan(86));
+    expect(tester.getSize(targets.last).width, width);
+    final paragraph = tester.renderObject<RenderParagraph>(find.text(long));
+    expect(paragraph.size.height, tester.getSize(find.text('A')).height);
+    await tester.ensureVisible(find.text(long));
+    await tester.tap(find.text(long));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(targets.last).flagsCollection.isChecked,
+      CheckedState.isTrue,
+    );
+  });
+
+  testWidgets('four segments share 240px evenly without scrolling', (
     tester,
   ) async {
     var selected = 0;
@@ -62,27 +301,38 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(
-      tester.getSize(find.byType(SeedSegmentedControl<int>)).height,
-      greaterThanOrEqualTo(42),
-    );
+    final control = find.byType(SeedSegmentedControl<int>);
+    expect(tester.getSize(control).height, greaterThanOrEqualTo(42));
 
     final targets = find.descendant(
-      of: find.byType(SeedSegmentedControl<int>),
+      of: control,
       matching: find.byType(SeedPressable),
     );
     expect(targets, findsNWidgets(4));
-    for (final target in targets.evaluate()) {
-      expect(
-        tester.getSize(find.byElementPredicate((e) => e == target)).width,
-        greaterThanOrEqualTo(86),
-      );
+    final bounds = tester.getRect(control);
+    final segments = [
+      for (var i = 0; i < 4; i++) tester.getRect(targets.at(i)),
+    ];
+    expect(segments.first.left, greaterThanOrEqualTo(bounds.left));
+    expect(segments.last.right, lessThanOrEqualTo(bounds.right));
+    for (var i = 0; i < segments.length; i++) {
+      expect(segments[i].width, 58);
+      if (i > 0) expect(segments[i].topLeft, segments[i - 1].topRight);
     }
 
-    await tester.ensureVisible(find.text('Fourth'));
     await tester.tap(find.text('Fourth'));
     await tester.pumpAndSettle();
     expect(selected, 3);
+    for (var i = 0; i < segments.length; i++) {
+      expect(tester.getRect(targets.at(i)), segments[i]);
+    }
+    final indicator = find
+        .descendant(
+          of: find.byType(AnimatedPositioned),
+          matching: find.byType(Container),
+        )
+        .first;
+    expect(tester.getRect(indicator), tester.getRect(targets.last));
     expect(tester.takeException(), isNull);
   });
 
@@ -174,7 +424,7 @@ void main() {
       for (final segment in segments.evaluate()) {
         final elementFinder = find.byElementPredicate((e) => e == segment);
         expect(tester.getSize(elementFinder).height, greaterThan(34));
-        expect(tester.getSize(elementFinder).width, greaterThanOrEqualTo(86));
+        expect(tester.getSize(elementFinder).width, 58);
       }
       expect(find.byType(SeedNotificationBadge), findsNWidgets(2));
     },
@@ -210,7 +460,7 @@ void main() {
   );
 
   testWidgets(
-    'RTL narrow scroll starts at reading-order first item and arrows expose last',
+    'RTL narrow control keeps first and last visible during arrow navigation',
     (tester) async {
       var selected = 0;
       await tester.pumpWidget(
@@ -620,7 +870,7 @@ void main() {
   });
 
   group('Segment constraints', () {
-    for (final count in [0, 1, 5]) {
+    for (final count in [0, 1]) {
       testWidgets('rejects $count segments at the widget boundary', (
         tester,
       ) async {

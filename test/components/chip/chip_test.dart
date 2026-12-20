@@ -1,6 +1,8 @@
 import 'dart:ui' show CheckedState;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
@@ -8,6 +10,312 @@ import 'package:seed_design/seed_design.dart';
 import '../../support/seed_test_host.dart';
 
 void main() {
+  testWidgets('toggle uses Space while a button chip accepts Enter', (
+    tester,
+  ) async {
+    final events = <String>[];
+    await tester.pumpWidget(
+      seedAppCentered(
+        Column(
+          children: [
+            SeedChip(
+              label: 'Toggle',
+              onCheckedChange: (value) => events.add('$value'),
+            ),
+            SeedChip(label: 'Button', onPressed: () => events.add('button')),
+          ],
+        ),
+      ),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter);
+    expect(events, isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(events, ['true', 'button']);
+  });
+
+  testWidgets('required changes preserve prefix state and delete focus', (
+    tester,
+  ) async {
+    var deletes = 0;
+    Future<void> show(bool required) async {
+      await tester.pumpWidget(
+        seedAppCentered(
+          SeedChip(
+            label: 'Tag',
+            semanticsLabel: 'Named tag',
+            checked: true,
+            required: required,
+            prefix: StatefulBuilder(
+              builder: (_, _) => const SizedBox.square(dimension: 8),
+            ),
+            onDeleted: () => deletes++,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await show(false);
+    final prefix = tester.state(
+      find.descendant(
+        of: find.byType(SeedChip),
+        matching: find.byType(StatefulBuilder),
+      ),
+    );
+    for (var i = 0; i < 2; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+    }
+    final deleteFocus = FocusManager.instance.primaryFocus;
+    for (final required in [true, false]) {
+      await show(required);
+      expect(
+        tester.state(
+          find.descendant(
+            of: find.byType(SeedChip),
+            matching: find.byType(StatefulBuilder),
+          ),
+        ),
+        same(prefix),
+      );
+      expect(FocusManager.instance.primaryFocus, same(deleteFocus));
+      expect(
+        tester
+            .getSemantics(find.byType(SeedPressable).first)
+            .flagsCollection
+            .isRequired
+            .toBoolOrNull(),
+        required ? true : null,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+    }
+    expect(deletes, 2);
+  });
+
+  testWidgets('mixed semantics preserve the underlying checked proposal', (
+    tester,
+  ) async {
+    final changes = <bool>[];
+    for (final checked in [true, false]) {
+      await tester.pumpWidget(
+        seedAppCentered(
+          SeedChip(
+            label: 'Partial',
+            semanticsLabel: 'Partial selection',
+            checked: checked,
+            indeterminate: true,
+            required: true,
+            onCheckedChange: changes.add,
+          ),
+        ),
+      );
+      final node = tester.getSemantics(find.byType(SeedPressable));
+      expect(node.label, 'Partial selection');
+      expect(node.flagsCollection.isChecked, CheckedState.mixed);
+      expect(node.flagsCollection.isRequired.toBoolOrNull(), true);
+      await tester.tap(find.text('Partial'));
+      await tester.pumpAndSettle();
+    }
+    expect(changes, [false, true]);
+  });
+
+  testWidgets(
+    'equal nullable chip values retain separate focus nodes by occurrence',
+    (tester) async {
+      final presses = <String>[];
+      Future<void> show(List<String> labels) async {
+        await tester.pumpWidget(
+          seedAppCentered(
+            SeedChipRadioGroup<Object?>(
+              value: 1,
+              options: [
+                for (final label in labels)
+                  SeedChipOption<Object?>(
+                    value: label == 'One'
+                        ? 1
+                        : label == 'Text'
+                        ? '1'
+                        : null,
+                    label: label,
+                    onPressed: () => presses.add(label),
+                  ),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      List<FocusNode> nodes() => tester
+          .widgetList<SeedChip>(find.byType(SeedChip))
+          .map((chip) => chip.focusNode!)
+          .toList();
+      await show(['One', 'First', 'Text', 'Second']);
+      final before = nodes();
+      expect(before.toSet(), hasLength(4));
+      before.last.requestFocus();
+      await tester.pumpAndSettle();
+      await show(['First', 'Second', 'Text', 'One']);
+      expect(nodes(), [before[1], before[3], before[2], before[0]]);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      expect(presses, ['Second']);
+    },
+  );
+
+  testWidgets('disabled fieldset blocks chip and radio presses', (
+    tester,
+  ) async {
+    var taps = 0;
+    await tester.pumpWidget(
+      seedAppCentered(
+        SeedFieldset(
+          enabled: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SeedChip(
+                label: 'Toggle',
+                defaultChecked: false,
+                onPressed: () => taps++,
+              ),
+              SeedChipRadioGroup<int>(
+                options: const [
+                  SeedChipOption(value: 0, label: 'Zero'),
+                  SeedChipOption(value: 1, label: 'One'),
+                ],
+                onValueChange: (_) => taps++,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Toggle'));
+    await tester.tap(find.text('One'));
+    expect(taps, 0);
+    expect(
+      tester
+          .getSemantics(find.byType(SeedChipRadioGroup<int>))
+          .flagsCollection
+          .isEnabled
+          .toBoolOrNull(),
+      false,
+    );
+  });
+  testWidgets('horizontal scrolling allows a full single line chip label', (
+    tester,
+  ) async {
+    const text = 'A chip label longer than its viewport';
+    await tester.pumpWidget(
+      seedAppSized(
+        const SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: SeedChip(label: text),
+        ),
+        width: 120,
+      ),
+    );
+    expect(tester.getSize(find.text(text)).width, greaterThan(120));
+    expect(tester.getSemantics(find.byType(SeedChip)).label, text);
+  });
+
+  testWidgets(
+    'controlled toggle falls back to onPressed without changing state',
+    (tester) async {
+      var taps = 0;
+      await tester.pumpWidget(
+        seedAppCentered(
+          SeedChip(
+            label: 'Agree',
+            checked: true,
+            required: true,
+            invalid: true,
+            onPressed: () => taps++,
+          ),
+        ),
+      );
+      await tester.tap(find.text('Agree'));
+      await tester.pump();
+      expect(taps, 1);
+      final data = tester
+          .getSemantics(find.byType(SeedPressable))
+          .getSemanticsData();
+      expect(data.flagsCollection.isRequired.toBoolOrNull(), true);
+      expect(data.validationResult, SemanticsValidationResult.invalid);
+      expect(
+        tester
+            .getSemantics(find.byType(SeedPressable))
+            .flagsCollection
+            .isChecked,
+        CheckedState.isTrue,
+      );
+    },
+  );
+
+  testWidgets(
+    'icon radio items keep their name and report repeat presses independently',
+    (tester) async {
+      final calls = <String>[];
+      Future<void> show(bool enabled) => tester.pumpWidget(
+        seedAppCentered(
+          SeedChipRadioGroup<int>(
+            value: 1,
+            semanticsLabel: 'Timer',
+            enabled: enabled,
+            invalid: true,
+            onValueChange: (value) => calls.add('select $value'),
+            options: [
+              SeedChipOption.iconOnly(
+                value: 1,
+                icon: const Icon(Icons.timer),
+                semanticsLabel: 'Three seconds',
+                onPressed: () => calls.add('timer'),
+              ),
+              SeedChipOption(
+                value: 2,
+                label: 'Ten',
+                suffix: const Icon(Icons.arrow_forward),
+                onPressed: () => calls.add('ten'),
+              ),
+            ],
+          ),
+        ),
+      );
+      await show(true);
+      final timer = find.bySemanticsLabel('Three seconds');
+      final node = tester.getSemantics(timer);
+      expect(node.flagsCollection.isInMutuallyExclusiveGroup, true);
+      expect(node.flagsCollection.isChecked, CheckedState.isTrue);
+      expect(tester.getSize(find.byType(SeedChip).first).aspectRatio, 1);
+      await tester.tap(timer);
+      await tester.tap(find.byIcon(Icons.arrow_forward));
+      await tester.tap(find.text('Ten'));
+      await tester.pump();
+      expect(calls, ['timer', 'ten', 'select 2', 'ten', 'select 2']);
+      expect(
+        tester.getSemantics(timer).flagsCollection.isChecked,
+        CheckedState.isTrue,
+      );
+      await show(false);
+      final group = tester
+          .getSemantics(find.byType(SeedChipRadioGroup<int>))
+          .getSemanticsData();
+      expect(group.flagsCollection.isEnabled.toBoolOrNull(), false);
+      expect(group.hint, kIsWeb ? 'Disabled' : '');
+      expect(group.validationResult, SemanticsValidationResult.invalid);
+      await tester.tap(find.text('Ten'));
+      expect(calls, hasLength(5));
+    },
+  );
+
   group('Layout', () {
     for (final direction in TextDirection.values) {
       for (final variant in [

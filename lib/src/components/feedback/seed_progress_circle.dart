@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' show SemanticsRole, clampDouble;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../../foundations/colors/seed_palette.dart';
@@ -30,6 +31,12 @@ class SeedProgressCircle extends StatelessWidget {
   /// Changes between determinate values animate over 300 ms.
   final double? value;
 
+  /// Lower bound for accessibility only. [value] remains a fraction.
+  final double minValue;
+
+  /// Upper bound for accessibility only. Must exceed [minValue].
+  final double maxValue;
+
   /// Foreground stroke override; null resolves from [tone].
   final Color? color;
 
@@ -46,7 +53,7 @@ class SeedProgressCircle extends StatelessWidget {
   final String? semanticsLabel;
 
   /// A numeric or percentage value for the native progress-bar semantics.
-  /// When omitted, announces the percentage derived from [value], or
+  /// When omitted, maps [value] to [minValue]–[maxValue] (default 0–100), or
   /// `loading...` for indeterminate progress, as in SEED React.
   final String? semanticsValue;
 
@@ -58,13 +65,41 @@ class SeedProgressCircle extends StatelessWidget {
     super.key,
     this.size = 40.0,
     this.value,
+    this.minValue = 0,
+    this.maxValue = 100,
     this.color,
     this.trackColor,
     this.tone = SeedProgressCircleTone.neutral,
     this.semanticsLabel,
     this.semanticsValue,
     double? strokeWidth,
-  }) : strokeWidth = strokeWidth ?? size / 8;
+  }) : assert(
+         minValue > double.negativeInfinity &&
+             minValue < maxValue &&
+             maxValue < double.infinity,
+       ),
+       strokeWidth = strokeWidth ?? size / 8;
+
+  static String _number(double number) {
+    final text = number.toString();
+    return text.endsWith('.0') ? text.substring(0, text.length - 2) : text;
+  }
+
+  String _currentValue(double progress) {
+    if (progress == 0) return _number(minValue);
+    if (progress == 1) return _number(maxValue);
+    final range = maxValue - minValue;
+    final current = range.isFinite
+        ? minValue + progress * range
+        : (1 - progress) * minValue + progress * maxValue;
+    // Remove multiplication noise without rounding up to completion.
+    final rounded = double.parse(current.toStringAsPrecision(15));
+    return _number(
+      rounded > minValue && rounded < maxValue
+          ? rounded
+          : clampDouble(current, minValue, maxValue),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -88,25 +123,25 @@ class SeedProgressCircle extends StatelessWidget {
                   : SeedPalette.carrot200Light)
             : tone == SeedProgressCircleTone.staticWhite
             ? SeedPalette.staticWhiteAlpha300
-            : (colors.isDark
-                  ? SeedPalette.gray200Dark
-                  : SeedPalette.gray200Light));
+            : colors.bg.neutralWeakAlpha);
 
     return SizedBox(
       width: size,
       height: size,
       child: Semantics(
         label: semanticsLabel,
-        role: progress == null
-            ? SemanticsRole.loadingSpinner
-            : SemanticsRole.progressBar,
-        minValue: progress == null ? null : '0',
-        maxValue: progress == null ? null : '100',
-        // The Web engine has no ARIA role for loadingSpinner yet. Keep a
-        // textual loading state instead of leaving an unnamed, empty node.
+        // Flutter requires numeric progress for progressBar. On the web,
+        // loadingSpinner would leave the announcement on a generic element.
+        role: progress != null
+            ? SemanticsRole.progressBar
+            : kIsWeb
+            ? SemanticsRole.status
+            : SemanticsRole.loadingSpinner,
+        minValue: progress == null ? null : _number(minValue),
+        maxValue: progress == null ? null : _number(maxValue),
         value:
             semanticsValue ??
-            (progress == null ? 'loading...' : '${(progress * 100).round()}'),
+            (progress == null ? 'loading...' : _currentValue(progress)),
         child: _ProgressCirclePaint(
           progress: progress,
           color: effectiveColor,

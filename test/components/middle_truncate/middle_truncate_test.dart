@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,32 @@ void main() {
   setUpAll(loadSeedTestFonts);
 
   group('Text fitting', () {
+    testWidgets('normal wrapping collapses line breaks before fitting', (
+      tester,
+    ) async {
+      final reports = <bool>[];
+      const original = 'A \r\n\t B';
+      Widget host(double width) => seedAppCentered(
+        SizedBox(
+          width: width,
+          child: SeedMiddleTruncate(
+            original,
+            // Keep A… narrower than A B even with proportional glyphs.
+            style: _fittingStyle.copyWith(wordSpacing: 12),
+            onTruncate: reports.add,
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(host(60));
+      expect(_truncatedText(tester), 'A B');
+      expect(find.bySemanticsLabel(original), findsOneWidget);
+      expect(reports, [false]);
+      await tester.pumpWidget(host(25));
+      expect(_truncatedText(tester), 'A…');
+      expect(reports, [false, true]);
+    });
+
     testWidgets('text that fits is unchanged and reported as not truncated', (
       tester,
     ) async {
@@ -151,7 +178,7 @@ void main() {
               original,
               end: 4,
               maxLines: maxLines,
-              style: _ahemStyle,
+              style: _fittingStyle,
               onTruncate: reports.add,
             ),
           ],
@@ -175,13 +202,13 @@ void main() {
     testWidgets('keeps the suffix inside the clip with softWrap off', (
       tester,
     ) async {
-      const name = 'abcdefghijklmnopqrstuvwxyz.pdf';
+      const name = 'abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz.pdf';
       final reports = <bool>[];
       Widget host(bool softWrap, {String text = name}) => seedAppCentered(
         SizedBox(
           width: 100,
           child: DefaultTextStyle(
-            style: _ahemStyle,
+            style: _fittingStyle,
             softWrap: softWrap,
             child: SeedMiddleTruncate(
               text,
@@ -195,6 +222,8 @@ void main() {
 
       await tester.pumpWidget(host(true));
       final wrapped = _truncatedText(tester);
+      expect(wrapped, endsWith('….pdf'));
+      expect(reports, [true]);
       final wrappedBox = _suffixBoxes(tester, '.pdf').last;
       expect(_paragraph(tester).softWrap, isTrue);
       expect(wrappedBox.right, lessThanOrEqualTo(100));
@@ -339,7 +368,7 @@ void main() {
           ),
           child: const SizedBox(
             width: 100,
-            child: SeedMiddleTruncate(name, end: 4, style: _ahemStyle),
+            child: SeedMiddleTruncate(name, end: 4, style: _fittingStyle),
           ),
         ),
       );
@@ -400,7 +429,28 @@ void main() {
       tester,
     ) async {
       var fitCalls = 0;
-      final scaler = _CountingTextScaler(() => fitCalls++);
+      final measuring = <TextPainter>{};
+      final scaler = _CountingTextScaler(() {
+        if (measuring.isNotEmpty) fitCalls++;
+      });
+      void trackMeasurement(ObjectEvent event) {
+        final object = event.object;
+        if (object is! TextPainter) return;
+        // The two-line fitter tries several candidates with one painter.
+        // RenderParagraph already supplies its text at construction.
+        if (event is ObjectCreated &&
+            identical(object.textScaler, scaler) &&
+            object.maxLines == 2 &&
+            object.text == null) {
+          measuring.add(object);
+        } else if (event is ObjectDisposed) {
+          measuring.remove(object);
+        }
+      }
+
+      final allocations = FlutterMemoryAllocations.instance;
+      allocations.addListener(trackMeasurement);
+      addTearDown(() => allocations.removeListener(trackMeasurement));
       final upload = ValueNotifier<double>(0);
       addTearDown(upload.dispose);
       final name = '${List.filled(36, 'report-part-').join()}.pdf';
@@ -433,6 +483,7 @@ void main() {
       final initial = _truncatedText(tester);
       expect(initial, endsWith('….pdf'));
       expect(fitCalls, greaterThan(1));
+      expect(measuring, isEmpty);
       for (final progress in [0.25, 0.5, 0.75]) {
         fitCalls = 0;
         upload.value = progress;
@@ -452,6 +503,7 @@ void main() {
       });
       await tester.pump();
       expect(fitCalls, greaterThan(1));
+      expect(measuring, isEmpty);
       expect(_truncatedText(tester), initial);
     });
   });
@@ -465,7 +517,11 @@ String _onlyText(WidgetTester tester) =>
 Widget _at(double width, Widget child) =>
     fontApp(SizedBox(width: width, child: child));
 
-const _ahemStyle = TextStyle(inherit: false, fontFamily: 'Ahem', fontSize: 12);
+const _fittingStyle = TextStyle(
+  inherit: false,
+  fontFamily: seedTestFontFamily,
+  fontSize: 12,
+);
 
 final _text = find.descendant(
   of: find.byType(SeedMiddleTruncate),
@@ -493,18 +549,13 @@ List<Rect> _suffixBoxes(WidgetTester tester, String suffix) {
 }
 
 class _CountingTextScaler extends TextScaler {
-  const _CountingTextScaler(this.onFit);
+  const _CountingTextScaler(this.onScale);
 
-  final VoidCallback onFit;
+  final VoidCallback onScale;
 
   @override
   double scale(double fontSize) {
-    // Count candidate measurements separately from the rendered Text.
-    if (StackTrace.current.toString().contains(
-      '_SeedMiddleTruncateState._fit',
-    )) {
-      onFit();
-    }
+    onScale();
     return fontSize;
   }
 

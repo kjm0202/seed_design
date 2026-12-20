@@ -2,6 +2,7 @@ import '../../localization/seed_localizations.dart';
 
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -17,6 +18,7 @@ import '../button/seed_button.dart';
 import 'seed_anchored_overlay.dart';
 import 'seed_dialog_barrier_animation.dart';
 import 'seed_dialog_safe_area.dart';
+import 'seed_overlay_escape_layer.dart';
 import '../layout/seed_scroll_area.dart';
 
 void _closeSeedDialog(
@@ -39,6 +41,8 @@ void _closeSeedDialog(
 /// Supply exactly one of [child] or [builder]. [useRootNavigator] defaults to
 /// true; [routeSettings], [requestFocus], [anchorPoint],
 /// [traversalEdgeBehavior], and [useSafeArea] configure the Flutter route.
+/// Tab and Shift+Tab stay in the dialog unless [traversalEdgeBehavior]
+/// explicitly selects another policy.
 /// [barrierDismissible] and [closeOnEscape] independently control outside-tap
 /// and Escape dismissal, both enabled by default. [barrierLabel] provides an
 /// accessible scrim label; [barrierColor] defaults to the theme overlay color.
@@ -75,7 +79,8 @@ Future<T?> showSeedDialog<T>({
     useSafeArea: useSafeArea,
     requestFocus: requestFocus ?? navigator.widget.requestFocus,
     anchorPoint: anchorPoint,
-    traversalEdgeBehavior: traversalEdgeBehavior,
+    traversalEdgeBehavior:
+        traversalEdgeBehavior ?? TraversalEdgeBehavior.closedLoop,
     barrierLabel: barrierLabel,
     barrierColor: barrierColor ?? context.seedColor.bg.overlay,
     dismissible: barrierDismissible,
@@ -87,6 +92,8 @@ Future<T?> showSeedDialog<T>({
 }
 
 class _SeedDialogRoute<T> extends DialogRoute<T> {
+  final _children = <VoidCallback>{};
+
   _SeedDialogRoute({
     required super.context,
     required WidgetBuilder contentBuilder,
@@ -110,6 +117,7 @@ class _SeedDialogRoute<T> extends DialogRoute<T> {
            final dialog = CallbackShortcuts(
              bindings: {
                const SingleActivator(LogicalKeyboardKey.escape): () {
+                 if (SeedOverlayEscapeLayer.handleInRoute(routeContext)) return;
                  if (closeOnEscape) {
                    (ModalRoute.of(routeContext)! as _SeedDialogRoute<T>)
                        .dismiss(SeedOverlayDismissReason.escapeKey);
@@ -120,7 +128,11 @@ class _SeedDialogRoute<T> extends DialogRoute<T> {
                // Holds initial focus without being a Tab stop of its own.
                skipTraversal: true,
                autofocus: requestFocus ?? true,
-               child: Builder(builder: contentBuilder),
+               child: SeedModalParent(
+                 children: (ModalRoute.of(routeContext)! as _SeedDialogRoute<T>)
+                     ._children,
+                 child: Builder(builder: contentBuilder),
+               ),
              ),
            );
            return useSafeArea ? SeedDialogSafeArea(child: dialog) : dialog;
@@ -132,22 +144,39 @@ class _SeedDialogRoute<T> extends DialogRoute<T> {
   late final _barrierAnimation = createSeedDialogBarrierAnimation(animation!);
 
   @override
+  void didComplete(T? result) {
+    super.didComplete(result);
+    // Navigator is locked during didComplete.
+    Future.microtask(() {
+      for (final close in _children.toList()) {
+        close();
+      }
+    });
+  }
+
+  @override
   void dispose() {
     _barrierAnimation.dispose();
     super.dispose();
   }
 
   void dismiss(SeedOverlayDismissReason reason, [Object? result]) {
+    if (!isActive || animation?.status == AnimationStatus.reverse) return;
     this.reason = reason;
-    navigator?.pop(result);
+    if (isCurrent) {
+      navigator?.pop(result);
+    } else {
+      navigator?.removeRoute<T>(this, result as T?);
+    }
   }
 
   Future<void> _dismissFromBarrier() async {
-    if (!isCurrent) return;
+    if (!isCurrent || SeedOverlayEscapeLayer.hasPanelAbove(this)) return;
     // Follow Navigator.maybePop for this route so the dismissal reason can be
     // set synchronously with the accepted pop, after any legacy async veto.
     // ignore: deprecated_member_use
     if (await willPop() == RoutePopDisposition.doNotPop || !isCurrent) return;
+    if (SeedOverlayEscapeLayer.hasPanelAbove(this)) return;
     switch (popDisposition) {
       case RoutePopDisposition.bubble:
         return;
@@ -195,7 +224,13 @@ class _SeedDialogRoute<T> extends DialogRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) => FadeTransition(
-    opacity: animation,
+    opacity: animation.drive(
+      CurveTween(
+        curve: animation.status == AnimationStatus.reverse
+            ? SeedCurves.exit.flipped
+            : SeedCurves.enterExpressive,
+      ),
+    ),
     child: ScaleTransition(
       scale: animation.status == AnimationStatus.reverse
           ? const AlwaysStoppedAnimation(1.0)
@@ -247,6 +282,33 @@ Future<bool?> showSeedAlertDialog({
     ),
   );
 }
+
+// Flutter Web maps a self-named dialog to aria-label, but a descendant
+// naming the route to aria-describedby. Native routes keep their headings.
+String? _webDialogText(String? text) =>
+    kIsWeb && text != null && text.trim().isNotEmpty ? text : null;
+
+// A compound header can still render the supplied title. Do not announce
+// fallback copy that was replaced by an unrelated custom header.
+bool _containsTitle(Widget widget, String title) => switch (widget) {
+  Text() =>
+    (widget.semanticsLabel ?? widget.data ?? widget.textSpan?.toPlainText()) ==
+        title,
+  Flex() => widget.children.any((child) => _containsTitle(child, title)),
+  Wrap() => widget.children.any((child) => _containsTitle(child, title)),
+  Padding(:final child?) ||
+  Flexible(:final child) ||
+  Align(:final child?) => _containsTitle(child, title),
+  _ => false,
+};
+
+String? _webDialogName(Widget? header, String? title) =>
+    _webDialogText(switch (header) {
+      null => title,
+      Text() => header.semanticsLabel ?? header.data,
+      Widget() =>
+        kIsWeb && title != null && _containsTitle(header, title) ? title : null,
+    });
 
 /// Composable confirmation/alert dialog content, with optional action slots.
 ///
@@ -311,8 +373,12 @@ class SeedAlertDialog extends StatelessWidget {
         ? SeedLocalizations.label(context, SeedLabel.cancel)
         : _cancelText;
 
+    final name = _webDialogName(header, title);
     return Semantics(
       role: SemanticsRole.alertDialog,
+      namesRoute: name != null,
+      label: name,
+      hint: _webDialogText(description),
       scopesRoute: true,
       explicitChildNodes: true,
       child: Center(
@@ -337,7 +403,7 @@ class SeedAlertDialog extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Semantics(
-                      namesRoute: true,
+                      namesRoute: !kIsWeb,
                       headingLevel: 2,
                       child:
                           header ??
@@ -577,7 +643,11 @@ class SeedDialog extends StatelessWidget {
             fogOnlyWhenScrollable: true,
             focusableWhenScrollable: true,
             fogSize: 48,
-            showScrolledDivider: true,
+            showScrolledDivider:
+                header != null ||
+                title != null ||
+                description != null ||
+                showCloseButton,
             child: content,
           )
         : identical(_bodyPadding, _defaultBodyPadding)
@@ -602,6 +672,7 @@ class SeedDialog extends StatelessWidget {
       );
     }
 
+    final name = _webDialogName(header, title);
     return SeedDialogSafeArea(
       child: Padding(
         padding: mediaQuery.viewInsets,
@@ -634,7 +705,7 @@ class SeedDialog extends StatelessWidget {
                           children: [
                             if (title != null)
                               Semantics(
-                                namesRoute: true,
+                                namesRoute: !kIsWeb,
                                 header: true,
                                 child: Text(
                                   title!,
@@ -715,6 +786,9 @@ class SeedDialog extends StatelessWidget {
                 scopesRoute: true,
                 explicitChildNodes: true,
                 role: SemanticsRole.dialog,
+                namesRoute: name != null,
+                label: name,
+                hint: header == null ? _webDialogText(description) : null,
                 child: Container(
                   width: width,
                   constraints: BoxConstraints(
@@ -853,7 +927,11 @@ class _DefaultDialogBodyPadding extends EdgeInsets {
 }
 
 /// Keeps the responsive Dialog's configuration while preserving its body state.
-SeedDialog seedDialogWithBody(SeedDialog dialog, Widget content) {
+SeedDialog seedDialogWithBody(
+  SeedDialog dialog,
+  Widget content, {
+  bool asSheet = false,
+}) {
   final padding = dialog.bodyPadding;
   final usesDefaultPadding =
       identical(dialog._bodyPadding, _defaultBodyPadding) &&
@@ -869,11 +947,15 @@ SeedDialog seedDialogWithBody(SeedDialog dialog, Widget content) {
     secondaryAction: dialog.secondaryAction,
     primaryAction: dialog.primaryAction,
     showCloseButton: dialog.showCloseButton,
-    maxWidth: dialog.maxWidth,
+    maxWidth: dialog._hasCustomMaxWidth ? dialog.maxWidth : null,
     size: dialog.size,
     maxHeight: dialog.maxHeight,
     scrollBody: dialog.scrollBody,
     showScrollFog: dialog.showScrollFog,
-    bodyPadding: usesDefaultPadding ? _defaultBodyPadding : padding,
+    bodyPadding: usesDefaultPadding
+        ? (asSheet
+              ? const EdgeInsets.symmetric(horizontal: 16)
+              : _defaultBodyPadding)
+        : padding,
   );
 }

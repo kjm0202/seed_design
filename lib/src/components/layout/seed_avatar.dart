@@ -137,7 +137,7 @@ class SeedAvatar extends StatelessWidget {
   /// Content shown for missing, pending, or failed [image] loads.
   final Widget? placeholder;
 
-  /// Accessible description of the loaded [image].
+  /// Accessible description of the loaded [image]. An empty string marks it decorative.
   final String? semanticLabel;
 
   /// Reports changes for the current [image] after the frame is built.
@@ -165,7 +165,7 @@ class SeedAvatar extends StatelessWidget {
   /// Position of [badge]; defaults to [Alignment.bottomRight].
   final AlignmentGeometry badgeAlignment;
 
-  /// Optional cutout behind [badge] so the avatar does not visually overlap it.
+  /// Optional cutout at the badge position, even when [badge] is absent.
   final SeedAvatarBadgeMask? badgeMask;
 
   /// Overrides the official badge dimensions, subject to the avatar's bounds
@@ -222,10 +222,6 @@ class SeedAvatar extends StatelessWidget {
       child: Container(
         width: diameter,
         height: diameter,
-        decoration: BoxDecoration(
-          color: colors.bg.neutralWeak,
-          borderRadius: effectiveRadius,
-        ),
         foregroundDecoration: BoxDecoration(
           borderRadius: effectiveRadius,
           border: Border.all(color: colors.stroke.neutralSubtle),
@@ -242,46 +238,45 @@ class SeedAvatar extends StatelessWidget {
       ),
     );
 
-    if (badge != null && size != SeedAvatarSize.size20) {
-      final (tokenSize, tokenOffset, maskSize, maskOffset) =
-          size._badgeGeometry;
-      final layout = _SeedAvatarBadgeLayout(
-        avatarDiameter: diameter,
-        badgeExtent: badgeSize ?? tokenSize,
-        alignment: badgeAlignment.resolve(Directionality.of(context)),
-        outset: badgeSize == null ? tokenOffset + tokenSize - diameter : 0.0,
-      );
-      final padding = badgeSize == null && badgeMaskPadding == 2
-          ? tokenOffset - maskOffset
-          : badgeMaskPadding;
-      assert(
-        badgeSize != null ||
-            maskSize == tokenSize + (tokenOffset - maskOffset) * 2,
-      );
-      return SizedBox.square(
-        dimension: diameter,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            if (badgeMask != null)
-              ClipPath(
-                clipper: _SeedAvatarMask(badgeMask!, layout, padding),
-                child: avatarBody,
-              )
-            else
-              avatarBody,
+    // Keep the image mounted across badge and cutout changes.
+    final supportsBadge = size != SeedAvatarSize.size20;
+    final mask = supportsBadge ? badgeMask : null;
+    final direction = Directionality.maybeOf(context) ?? TextDirection.ltr;
+    final (tokenSize, tokenOffset, maskSize, maskOffset) = size._badgeGeometry;
+    final layout = _SeedAvatarBadgeLayout(
+      avatarDiameter: diameter,
+      badgeExtent: badgeSize ?? tokenSize,
+      alignment: badgeAlignment.resolve(direction),
+      outset: badgeSize == null ? tokenOffset + tokenSize - diameter : 0.0,
+    );
+    final padding = badgeSize == null && badgeMaskPadding == 2
+        ? tokenOffset - maskOffset
+        : badgeMaskPadding;
+    assert(maskSize == tokenSize + (tokenOffset - maskOffset) * 2);
+    return SizedBox.square(
+      dimension: diameter,
+      child: Stack(
+        textDirection: direction,
+        fit: StackFit.expand,
+        clipBehavior: Clip.none,
+        children: [
+          ClipPath(
+            clipBehavior: mask == null ? Clip.none : Clip.antiAlias,
+            clipper: mask == null
+                ? null
+                : _SeedAvatarMask(mask, layout, padding),
+            child: avatarBody,
+          ),
+          if (supportsBadge && badge != null)
             Positioned.fill(
               child: CustomSingleChildLayout(
                 delegate: layout,
-                child: Center(child: badge!),
+                child: Center(child: badge),
               ),
             ),
-          ],
-        ),
-      );
-    }
-
-    return avatarBody;
+        ],
+      ),
+    );
   }
 }
 
@@ -353,6 +348,7 @@ class _SeedAvatarImageState extends State<_SeedAvatarImage> {
         height: widget.diameter,
         fit: BoxFit.cover,
         semanticLabel: widget.semanticLabel,
+        excludeFromSemantics: widget.semanticLabel == '',
         frameBuilder: (context, child, frame, synchronous) {
           final loaded = synchronous || frame != null;
           _report(

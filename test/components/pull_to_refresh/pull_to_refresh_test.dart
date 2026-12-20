@@ -25,6 +25,223 @@ Future<TestGesture> startPull(
 Widget _pullList() => ListView(children: const [SizedBox(height: 1200)]);
 
 void main() {
+  testWidgets('first retreat rebases the pull and reports one zero move', (
+    tester,
+  ) async {
+    final events = <(String, double?, double?, double)>[];
+    ValueChanged<SeedPullToRefreshDetails> observe(String phase) => (details) {
+      events.add((
+        phase,
+        details.originY,
+        details.positionY,
+        details.displacement,
+      ));
+    };
+    await tester.pumpWidget(
+      seedApp(
+        SeedPullToRefresh(
+          onPullStart: observe('start'),
+          onPullMove: observe('move'),
+          onPullEnd: observe('end'),
+          child: _pullList(),
+        ),
+      ),
+    );
+    final drag = await startPull(tester);
+    await drag.moveBy(const Offset(0, -10));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(events, [
+      ('start', 130, 130, 0),
+      ('move', 120, 120, 0),
+      ('end', 120, 120, 0),
+    ]);
+  });
+
+  testWidgets('a replacement list cannot inherit a loading pull at the top', (
+    tester,
+  ) async {
+    final pending = Completer<void>();
+    final replacement = ScrollController(initialScrollOffset: 100);
+    addTearDown(replacement.dispose);
+    var starts = 0;
+    Widget host(ScrollController? controller) => seedApp(
+      SeedPullToRefresh(
+        onRefresh: () => pending.future,
+        onPullStart: (_) => starts++,
+        child: ListView(
+          key: ObjectKey(controller),
+          controller: controller,
+          children: const [SizedBox(height: 1400)],
+        ),
+      ),
+    );
+    await tester.pumpWidget(host(null));
+    final drag = await startPull(tester);
+    await drag.moveBy(const Offset(0, 160));
+    await drag.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpWidget(host(replacement));
+    expect(replacement.offset, 100);
+    final held = await tester.startGesture(const Offset(200, 150));
+    pending.complete();
+    await tester.pump();
+    await held.moveBy(const Offset(0, 5));
+    await tester.pump();
+    // The new list can consume up to the five pixels of ordinary scrolling.
+    // It must not jump to the old list's edge or arm a second refresh.
+    expect(replacement.offset, inInclusiveRange(95, 100));
+    expect(starts, 1);
+    await held.cancel();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('pull callbacks can observe a ready release without loading', (
+    tester,
+  ) async {
+    final events = <String>[];
+    final values = <double?>[];
+    await tester.pumpWidget(
+      seedApp(
+        SeedPullToRefresh(
+          onPullStart: (_) => events.add('start'),
+          onReady: () => events.add('ready'),
+          onPullEnd: (_) => events.add('end'),
+          indicatorBuilder: (value) {
+            values.add(value);
+            return const SizedBox.square(dimension: 24);
+          },
+          child: _pullList(),
+        ),
+      ),
+    );
+    final drag = await startPull(tester);
+    await drag.moveBy(const Offset(0, 160));
+    await tester.pump();
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(events, ['start', 'ready', 'end']);
+    expect(values, isNot(contains(null)));
+    expect(values.last, 0);
+  });
+
+  testWidgets('re-enabling a held pull still requires the scroll top', (
+    tester,
+  ) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    var starts = 0;
+    Future<void> show(bool enabled) => tester.pumpWidget(
+      seedApp(
+        SeedPullToRefresh(
+          enabled: enabled,
+          onRefresh: () async {},
+          onPullStart: (_) => starts++,
+          child: ListView(
+            controller: controller,
+            children: const [SizedBox(height: 1400)],
+          ),
+        ),
+      ),
+    );
+    await show(true);
+    final drag = await startPull(tester);
+    await drag.moveBy(const Offset(0, 160));
+    await tester.pump();
+    expect(starts, 1);
+    await show(false);
+    await drag.moveBy(const Offset(0, -100));
+    await tester.pump();
+    expect(controller.offset, greaterThan(10));
+    await show(true);
+    await drag.moveBy(const Offset(0, 10));
+    await tester.pump();
+    expect(starts, 1);
+    await drag.cancel();
+    await tester.pumpAndSettle();
+  });
+
+  for (final away in [false, true]) {
+    testWidgets(
+      'held contact after loading uses original Y and current scroll top (away: $away)',
+      (tester) async {
+        final controller = ScrollController();
+        addTearDown(controller.dispose);
+        final pending = Completer<void>();
+        final starts = <double?>[];
+        await tester.pumpWidget(
+          seedApp(
+            SeedPullToRefresh(
+              onRefresh: () => pending.future,
+              onPullStart: (details) => starts.add(details.originY),
+              child: ListView(
+                controller: controller,
+                children: const [SizedBox(height: 1400)],
+              ),
+            ),
+          ),
+        );
+        final drag = await startPull(tester);
+        await drag.moveBy(const Offset(0, 160));
+        await drag.up();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        if (away) controller.jumpTo(100);
+        final held = await tester.startGesture(const Offset(200, 150));
+        if (!away) await held.moveBy(const Offset(0, 80));
+        await tester.pump();
+        pending.complete();
+        await tester.pump();
+        await held.moveBy(Offset(0, away ? 5 : -10));
+        await tester.pump();
+        expect(starts.length, away ? 1 : 2);
+        if (!away) expect(starts.last, 220);
+        await held.cancel();
+        await tester.pumpAndSettle();
+      },
+    );
+  }
+
+  testWidgets(
+    'direct pull motion and loading opacity survive threshold changes',
+    (tester) async {
+      final pending = Completer<void>();
+      Future<void> show(double threshold) => tester.pumpWidget(
+        seedApp(
+          SeedPullToRefresh(
+            threshold: threshold,
+            onRefresh: () => pending.future,
+            child: _pullList(),
+          ),
+        ),
+      );
+      await show(88);
+      final drag = await startPull(tester);
+      await drag.moveBy(const Offset(0, 60));
+      await tester.pump();
+      final circle = find.byType(SeedProgressCircle);
+      expect(MediaQuery.disableAnimationsOf(tester.element(circle)), isTrue);
+      await show(176);
+      expect(indicator(tester).value, closeTo(45 / 88, .001));
+      await show(88);
+      await drag.moveBy(const Offset(0, 100));
+      await tester.pump();
+      expect(indicator(tester).value, 1);
+      await drag.up();
+      await tester.pump();
+      await show(176);
+      expect(indicator(tester).value, isNull);
+      expect(MediaQuery.disableAnimationsOf(tester.element(circle)), isFalse);
+      final opacity = find
+          .ancestor(of: circle, matching: find.byType(Opacity))
+          .first;
+      expect(tester.widget<Opacity>(opacity).opacity, 1);
+      pending.complete();
+      await tester.pumpAndSettle();
+    },
+  );
+
   for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
     for (final bouncing in [false, true]) {
       testWidgets('$kind (bouncing=$bouncing) only loads on ready release', (
@@ -1202,6 +1419,48 @@ void main() {
     // displacement <= 0 instead of returning to idle or forgetting the origin.
     // These tests isolate that contract from a previous dispose/late-up repair.
 
+    testWidgets('touch at the slop boundary counts toward a ready release', (
+      tester,
+    ) async {
+      final starts = <SeedPullToRefreshDetails>[];
+      final moves = <SeedPullToRefreshDetails>[];
+      final completion = Completer<void>();
+      var refreshes = 0;
+      await tester.pumpWidget(
+        seedApp(
+          SeedPullToRefresh(
+            onPullStart: starts.add,
+            onPullMove: moves.add,
+            onRefresh: () {
+              refreshes++;
+              return completion.future;
+            },
+            child: _pullList(),
+          ),
+        ),
+      );
+
+      final restingY = tester.getTopLeft(find.byType(ListView)).dy;
+      const down = Offset(180, 76);
+      final gesture = await tester.startGesture(down);
+      for (final dy in <double>[8, 18, 29, 43, 58, 74, 91, 110, 130, 139]) {
+        await gesture.moveTo(down.translate(0, dy));
+        await tester.pump();
+      }
+      expect(starts.single.originY, down.dy + 18);
+      expect(moves.last.displacement, 90.75);
+      expect(tester.getTopLeft(find.byType(ListView)).dy, restingY + 90.75);
+      expect(refreshes, 0);
+      await gesture.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 550));
+      expect(refreshes, 1);
+      expect(indicator(tester).value, isNull);
+      expect(tester.getTopLeft(find.byType(ListView)).dy, restingY + 88);
+      completion.complete();
+      await tester.pumpAndSettle();
+    });
+
     for (final size in [const Size(390, 844), const Size(800, 800)]) {
       testWidgets('88px boundary and same-contact ready retreat $size', (
         tester,
@@ -1415,7 +1674,7 @@ void main() {
 
         final down = tester.getCenter(find.byKey(allowed));
         final first = await tester.startGesture(down);
-        for (final offset in [4.0, 12.0, kTouchSlop]) {
+        for (final offset in [4.0, 12.0, kTouchSlop - 1]) {
           await first.moveTo(down.translate(0, offset));
           await tester.pump();
           expect(starts, isEmpty);
@@ -1955,14 +2214,14 @@ void main() {
     tester,
   ) async {
     const indicator = Key('custom pull indicator');
-    final events = <String>[];
+    final events = <Object>[];
     final pending = Completer<void>();
     await tester.pumpWidget(
       seedApp(
         SeedPullToRefresh(
           onPullStart: (_) => events.add('start'),
-          onPullMove: (details) => events.add('move:${details.displacement}'),
-          onPullEnd: (details) => events.add('end:${details.displacement}'),
+          onPullMove: (details) => events.add(('move', details.displacement)),
+          onPullEnd: (details) => events.add(('end', details.displacement)),
           onReady: () => events.add('ready'),
           onRefresh: () {
             events.add('refresh');
@@ -2006,10 +2265,10 @@ void main() {
     expect(find.text('Loading'), findsOneWidget);
     expect(events, [
       'start',
-      'move:45.0',
-      'move:105.0',
+      ('move', 45.0),
+      ('move', 105.0),
       'ready',
-      'end:105.0',
+      ('end', 105.0),
       'refresh',
     ]);
     pending.complete();

@@ -51,13 +51,13 @@ class SeedFooterLinkText extends StatelessWidget {
     final colors = context.seedColor;
     return SeedPressable(
       semanticButton: false,
+      semanticsLinkUrl: uri,
       enableScale: false,
       onTap: onTap,
       // Contribute the link properties to the pressable's action node.
       builder: (context, engaged) => Semantics(
         label: label,
-        link: true,
-        linkUrl: uri,
+        link: uri == null,
         excludeSemantics: true,
         child: AnimatedDefaultTextStyle(
           duration: MediaQuery.disableAnimationsOf(context)
@@ -73,12 +73,13 @@ class SeedFooterLinkText extends StatelessWidget {
                         ? (large ? colors.fg.neutralSubtle : colors.fg.neutral)
                         : (large ? colors.fg.neutral : colors.fg.neutralMuted),
                   ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
+          child: Wrap(
+            spacing: SeedDimension.x1,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            runAlignment: WrapAlignment.center,
             children: [
-              Flexible(child: Text(label)),
-              if (suffixIcon != null) ...[
-                const SizedBox(width: SeedDimension.x1),
+              Text(label),
+              if (suffixIcon != null)
                 IconTheme(
                   data: IconThemeData(
                     size: large ? 14 : 12,
@@ -86,7 +87,6 @@ class SeedFooterLinkText extends StatelessWidget {
                   ),
                   child: suffixIcon!,
                 ),
-              ],
             ],
           ),
         ),

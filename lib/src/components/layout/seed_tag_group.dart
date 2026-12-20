@@ -152,23 +152,53 @@ class SeedTagGroup extends StatelessWidget {
     Widget tag(SeedTagItem item) {
       final itemStyle = style(item);
       final itemIconSize = iconSizeFor(item.size ?? size);
-      final customLabel = item.labelWidget;
+      Widget? customLabel = item.labelWidget;
+      if (customLabel is Text || customLabel is RichText) {
+        if (truncate && customLabel is RichText) {
+          customLabel = RichText(
+            key: customLabel.key,
+            text: customLabel.text,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            textAlign: customLabel.textAlign,
+            textDirection: customLabel.textDirection,
+            textScaler: customLabel.textScaler,
+            locale: customLabel.locale,
+            strutStyle: customLabel.strutStyle,
+            textWidthBasis: customLabel.textWidthBasis,
+            textHeightBehavior: customLabel.textHeightBehavior,
+            hyphens: customLabel.hyphens,
+            selectionRegistrar: customLabel.selectionRegistrar,
+            selectionColor: customLabel.selectionColor,
+          );
+        } else if (truncate) {
+          customLabel = DefaultTextStyle.merge(
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            child: customLabel!,
+          );
+        }
+        if (item.semanticsLabel != null) {
+          customLabel = ExcludeSemantics(child: customLabel!);
+        }
+      }
       final content = Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (item.icon != null) ...[
             IconTheme(
               data: IconThemeData(color: itemStyle.color, size: itemIconSize),
-              child: item.icon!,
+              child: item.icon is Icon
+                  ? ExcludeSemantics(child: item.icon!)
+                  : item.icon!,
             ),
             const SizedBox(width: 2),
           ],
           Flexible(
             child:
-                (item.semanticsLabel != null &&
-                        (customLabel is Text || customLabel is RichText)
-                    ? ExcludeSemantics(child: customLabel)
-                    : customLabel) ??
+                customLabel ??
                 ExcludeSemantics(
                   child: Text(
                     item.label,
@@ -182,7 +212,9 @@ class SeedTagGroup extends StatelessWidget {
             const SizedBox(width: 2),
             IconTheme(
               data: IconThemeData(color: itemStyle.color, size: itemIconSize),
-              child: item.suffix!,
+              child: item.suffix is Icon
+                  ? ExcludeSemantics(child: item.suffix!)
+                  : item.suffix!,
             ),
           ],
         ],

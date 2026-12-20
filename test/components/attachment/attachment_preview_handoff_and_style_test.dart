@@ -15,6 +15,64 @@ Widget _host(Widget child, {bool dark = false}) => MaterialApp(
 Finder _tile(String id) => find.byKey(ValueKey(id));
 
 void main() {
+  testWidgets('removing a preceding item preserves keyboard removal by id', (
+    tester,
+  ) async {
+    final removed = <String>[];
+    Future<void> show(String ids) => tester.pumpWidget(
+      _host(
+        SeedAttachmentInput(
+          items: [for (final id in ids.split('')) SeedAttachmentItem(id: id)],
+          showTrigger: false,
+          onRemove: (item) => removed.add(item.id),
+        ),
+      ),
+    );
+    await show('abc');
+    for (var i = 0; i < 2; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    await show('bc');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(removed, ['b']);
+  });
+
+  testWidgets('the active count is subtle only while empty', (tester) async {
+    final fg = SeedThemeData.light().colorScheme.fg;
+    for (final empty in [true, false]) {
+      await tester.pumpWidget(
+        _host(
+          SeedAttachmentInput(
+            items: [if (!empty) const SeedAttachmentItem(id: 'one')],
+            maxCount: 5,
+            onAdd: () {},
+          ),
+        ),
+      );
+      final text = tester.widget<Text>(find.text(empty ? '0/5' : '1/5'));
+      final spans = (text.textSpan! as TextSpan).children!;
+      expect(spans.first.style!.color, empty ? fg.neutralSubtle : fg.neutral);
+      expect(spans.last.style!.color, fg.neutralSubtle);
+    }
+  });
+
+  testWidgets('long cover text uses a single ellipsized line', (tester) async {
+    const label = '이 게시물의 대표 이미지입니다';
+    await tester.pumpWidget(
+      _host(
+        const SeedAttachmentDisplayField(
+          representativeLabel: label,
+          entries: [SeedAttachmentItem(id: 'one', isRepresentative: true)],
+        ),
+      ),
+    );
+    final text = tester.widget<Text>(find.text(label));
+    expect(text.maxLines, 1);
+    expect(text.overflow, TextOverflow.ellipsis);
+  });
+
   for (final dark in [false, true]) {
     testWidgets('add trigger keeps its stroke with dark=$dark', (tester) async {
       for (final mode in ['enabled', 'disabled', 'readOnly', 'full', 'noAdd']) {
@@ -82,6 +140,7 @@ void main() {
   for (final (id, action) in [
     ('a', 'drop'),
     ('b', 'drop'),
+    ('b', 'drop after c'),
     ('c', 'drop at start'),
     ('b', 'drop with reduced motion'),
     ('a', 'cancel'),
@@ -111,6 +170,9 @@ void main() {
                 update = setState;
                 return SeedAttachmentInput(
                   items: items,
+                  tileBuilder: action == 'drop after c'
+                      ? (_, item) => Center(child: Text(item.id))
+                      : null,
                   showTrigger: false,
                   onReorder: (from, to) => setState(() {
                     moves.add((from, to, items[from].id));
@@ -139,7 +201,11 @@ void main() {
 
       final start = tester.getCenter(_tile(id));
       final input = tester.getRect(find.byType(SeedAttachmentInput));
-      final end = action == 'drop at start' ? input.left + 1 : input.right - 1;
+      final end = switch (action) {
+        'drop at start' => input.left + 1,
+        'drop after c' => tester.getCenter(_tile('c')).dx,
+        _ => input.right - 1,
+      };
       final mouse = await tester.startGesture(
         start,
         kind: PointerDeviceKind.mouse,
@@ -160,6 +226,9 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
       expect(moves, isEmpty);
 
+      if (action == 'drop after c') {
+        expect(find.text('b'), findsOneWidget);
+      }
       if (action == 'parent accepts the preview order during drag') {
         update(() => items = [items[1], items[2], items[0], items[3]]);
         await tester.pump();
@@ -175,11 +244,18 @@ void main() {
       final expectedOrder = switch (action) {
         'cancel' => 'abcd',
         'drop at start' => 'cabd',
+        'drop after c' => 'acbd',
         'parent accepts the preview order during drag' => 'bcad',
         _ => id == 'a' ? 'bcda' : 'acdb',
       };
       if (action == 'drop at start') {
         expect(moves, [(2, 0, id)]);
+      } else if (action == 'drop after c') {
+        expect(moves, [(1, 3, 'b')]);
+        expect(
+          tester.takeAnnouncements().last.message,
+          'Moved Image 2 to position 3.',
+        );
       } else if (action.startsWith('drop')) {
         expect(moves, [(id == 'a' ? 0 : 1, 4, id)]);
       } else {

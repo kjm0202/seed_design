@@ -291,6 +291,54 @@ void main() {
   });
 
   group('required and invalid', () {
+    for (final display in [true, false]) {
+      final name = display ? 'AttachmentDisplayField' : 'AttachmentField';
+      testWidgets('$name separates required semantics from the label mark', (
+        tester,
+      ) async {
+        Future<void> check({
+          String? label = 'Photos',
+          bool? required,
+          bool showMark = false,
+        }) async {
+          await tester.pumpWidget(
+            koreanAppCompact(
+              display
+                  ? SeedAttachmentDisplayField(
+                      label: label,
+                      required: required,
+                      showRequiredIndicator: showMark,
+                    )
+                  : SeedAttachmentField(
+                      label: label,
+                      required: required,
+                      showRequiredIndicator: showMark,
+                    ),
+            ),
+          );
+          final data = tester
+              .getSemantics(find.byKey(const ValueKey('field-input')))
+              .getSemanticsData();
+          expect(
+            data.flagsCollection.isRequired.toBoolOrNull() == true,
+            required ?? showMark,
+          );
+          expect(data.validationResult, SemanticsValidationResult.none);
+          expect(
+            find.text('*'),
+            showMark && label != null ? findsOneWidget : findsNothing,
+          );
+        }
+
+        await check(required: true);
+        await check(required: false, showMark: true);
+        await check(showMark: true);
+        await check();
+        await check(label: null, required: true);
+        await check(label: null, showMark: true);
+      });
+    }
+
     testWidgets(
       'Attachment explicitly exposes required and independent invalid state',
       (tester) async {
@@ -590,6 +638,17 @@ void main() {
             ),
           ),
         );
+        final actions = tester.widgetList<SeedPressable>(
+          find.descendant(
+            of: find.byKey(const ValueKey('failed')),
+            matching: find.byType(SeedPressable),
+          ),
+        );
+        expect(actions.map((button) => button.focusRingInside), [true, true]);
+        expect(
+          actions.map((button) => button.focusBorderRadius),
+          unorderedEquals([SeedBorderRadius.r3, SeedBorderRadius.full]),
+        );
         final node = tester.getSemantics(find.byKey(const ValueKey('failed')));
         for (final label in ['Move right', 'Retry', 'Remove file']) {
           expect(
@@ -643,7 +702,18 @@ void main() {
           );
           final button = find.bySemanticsLabel('Remove file');
           if (readOnly) {
-            expect(button, findsNothing);
+            expect(button, findsOneWidget);
+            expect(
+              tester
+                  .getSemantics(button)
+                  .getSemanticsData()
+                  .hasAction(SemanticsAction.tap),
+              isFalse,
+            );
+            expect(
+              tester.widget<Icon>(find.byIcon(Icons.close_rounded)).color,
+              const SeedColorScheme.light().fg.disabled,
+            );
           } else {
             final node = tester.getSemantics(button);
             expect(

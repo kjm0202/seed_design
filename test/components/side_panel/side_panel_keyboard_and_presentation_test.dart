@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,7 +8,7 @@ import 'package:seed_design/seed_design.dart';
 import '../../support/seed_test_host.dart';
 
 const _footer = ValueKey('side-panel-footer');
-const _panelTitle = 'Audit panel';
+const _panelTitle = 'Settings panel';
 
 Widget _trigger(BuildContext context, bool open, VoidCallback toggle) =>
     TextButton(onPressed: toggle, child: const Text('Open panel'));
@@ -22,6 +23,313 @@ void _wideViewport(WidgetTester tester) {
 }
 
 void main() {
+  testWidgets('traversal across the pinned footer reveals the body controls', (
+    tester,
+  ) async {
+    _wideViewport(tester);
+    final first = FocusNode();
+    final last = FocusNode();
+    final save = FocusNode();
+    addTearDown(first.dispose);
+    addTearDown(last.dispose);
+    addTearDown(save.dispose);
+    Widget button(FocusNode focus, String label) =>
+        TextButton(focusNode: focus, onPressed: () {}, child: Text(label));
+    await tester.pumpWidget(
+      seedAppCentered(
+        SeedSidePanel(
+          title: 'Details',
+          body: Column(
+            children: [
+              button(first, 'First'),
+              const SizedBox(height: 1200),
+              button(last, 'Last'),
+            ],
+          ),
+          footer: button(save, 'Save'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final scroll = find.descendant(
+      of: find.byType(SeedScrollArea),
+      matching: find.byType(Scrollable),
+    );
+    final position = tester.state<ScrollableState>(scroll).position;
+    final footer = tester.getRect(find.text('Save'));
+    Future<void> tab({bool reverse = false}) async {
+      if (reverse) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      if (reverse) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.text('Save')), footer);
+    }
+
+    save.requestFocus();
+    await tester.pumpAndSettle();
+    expect(position.pixels, 0);
+    await tab(reverse: true);
+    expect(last.hasPrimaryFocus, isTrue);
+    void expectLastAboveFog() {
+      expect(find.text('Last').hitTestable(), findsOneWidget);
+      expect(
+        tester.getBottomLeft(find.text('Last')).dy,
+        lessThanOrEqualTo(tester.getTopLeft(find.byType(SeedScrollFog)).dy),
+      );
+    }
+
+    expectLastAboveFog();
+    await tab(reverse: true);
+    expect(first.hasPrimaryFocus, isTrue);
+    expect(find.text('First').hitTestable(), findsOneWidget);
+    await tab();
+    expect(last.hasPrimaryFocus, isTrue);
+    expectLastAboveFog();
+    await tab();
+    expect(save.hasPrimaryFocus, isTrue);
+  });
+
+  testWidgets(
+    'tabbing across the pinned panel keeps the range ring above the fade',
+    (tester) async {
+      _wideViewport(tester);
+      final first = FocusNode();
+      addTearDown(first.dispose);
+      await tester.pumpWidget(
+        seedAppCentered(
+          SeedSidePanel(
+            title: 'Budget',
+            body: Column(
+              children: [
+                TextButton(
+                  focusNode: first,
+                  onPressed: () {},
+                  child: const Text('First'),
+                ),
+                const SizedBox(height: 900),
+                const SeedSlider.range(defaultValues: RangeValues(20, 60)),
+                const SizedBox(height: 200),
+              ],
+            ),
+          ),
+        ),
+      );
+      first.requestFocus();
+      await tester.pumpAndSettle();
+      final track = find.byType(RangeSlider);
+      final fade = tester.getTopLeft(find.byType(SeedScrollFog)).dy;
+      final scroll = tester
+          .state<ScrollableState>(find.byType(Scrollable).last)
+          .position;
+      scroll.jumpTo(tester.getTopLeft(track).dy - fade);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(track).dy, closeTo(fade, 0.01));
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(find.text('20'), findsOneWidget);
+      expect(tester.getBottomLeft(track).dy + 1, lessThanOrEqualTo(fade));
+    },
+  );
+
+  testWidgets('panel fade does not scroll a nested viewport on Tab', (
+    tester,
+  ) async {
+    _wideViewport(tester);
+    final inner = ScrollController();
+    final first = FocusNode();
+    final target = FocusNode();
+    addTearDown(inner.dispose);
+    addTearDown(first.dispose);
+    addTearDown(target.dispose);
+    await tester.pumpWidget(
+      seedAppCentered(
+        SeedSidePanel(
+          title: 'Settings',
+          body: Column(
+            children: [
+              SizedBox(
+                height: 128,
+                child: SingleChildScrollView(
+                  controller: inner,
+                  child: Column(
+                    children: [
+                      Focus(
+                        focusNode: first,
+                        child: const SizedBox(width: 80, height: 80),
+                      ),
+                      Focus(
+                        focusNode: target,
+                        child: const SizedBox(width: 80, height: 40),
+                      ),
+                      const SizedBox(height: 200),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 900),
+            ],
+          ),
+        ),
+      ),
+    );
+    first.requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(target.hasPrimaryFocus, isTrue);
+    expect(inner.offset, 0);
+  });
+
+  testWidgets('panel keeps a clicked control under the mouse', (tester) async {
+    _wideViewport(tester);
+    final focus = FocusNode();
+    addTearDown(focus.dispose);
+    const key = ValueKey('panel-mouse-control');
+    await tester.pumpWidget(
+      seedAppCentered(
+        SeedSidePanel(
+          title: 'Settings',
+          body: Column(
+            children: [
+              const SizedBox(height: 900),
+              Focus(
+                focusNode: focus,
+                child: Listener(
+                  key: key,
+                  behavior: HitTestBehavior.opaque,
+                  onPointerDown: (_) => focus.requestFocus(),
+                  child: const SizedBox(width: 80, height: 40),
+                ),
+              ),
+              const SizedBox(height: 200),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final control = find.byKey(key);
+    final fade = tester.getTopLeft(find.byType(SeedScrollFog)).dy;
+    final scroll = tester
+        .state<ScrollableState>(find.byType(Scrollable).last)
+        .position;
+    scroll.jumpTo(tester.getCenter(control).dy - fade);
+    await tester.pumpAndSettle();
+    final center = tester.getCenter(control);
+    final mouse = await tester.startGesture(
+      center,
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pumpAndSettle();
+    expect(focus.hasPrimaryFocus, isTrue);
+    expect(tester.getCenter(control), center);
+    await mouse.up();
+  });
+
+  for (final helper in [true, false]) {
+    testWidgets(
+      'persistent panel owns Escape and shields its dialog backdrop (helper=$helper)',
+      (tester) async {
+        _wideViewport(tester);
+        final trigger = FocusNode();
+        addTearDown(trigger.dispose);
+        final dialog = SeedDialog(
+          title: 'Parent',
+          content: SeedSidePanelTrigger(
+            modal: false,
+            triggerBuilder: (_, open, toggle) => TextButton(
+              focusNode: trigger,
+              onPressed: toggle,
+              child: const Text('Show panel'),
+            ),
+            builder: (_) => const SeedSidePanel(
+              title: 'Child',
+              width: 240,
+              body: SizedBox(),
+            ),
+          ),
+        );
+        await tester.pumpWidget(
+          seedApp(
+            helper
+                ? Builder(
+                    builder: (context) => _trigger(
+                      context,
+                      false,
+                      () =>
+                          showSeedDialog<void>(context: context, child: dialog),
+                    ),
+                  )
+                : SeedDialogTrigger(
+                    triggerBuilder: _trigger,
+                    builder: (_) => dialog,
+                  ),
+          ),
+        );
+        await tester.tap(find.text('Open panel'));
+        await tester.pumpAndSettle();
+        trigger.requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.text('Child'), findsOneWidget);
+        expect(trigger.hasFocus, isFalse);
+        expect(
+          Focus.of(tester.element(find.byType(SeedSidePanel))).hasFocus,
+          isTrue,
+        );
+        await tester.tapAt(const Offset(4, 4));
+        await tester.pumpAndSettle();
+        expect(find.text('Parent'), findsOneWidget);
+        expect(find.text('Child'), findsOneWidget);
+        trigger.requestFocus();
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.text('Child'), findsNothing);
+        expect(find.text('Parent'), findsOneWidget);
+        expect(trigger.hasPrimaryFocus, isTrue);
+      },
+    );
+  }
+
+  for (final modal in [true, false]) {
+    testWidgets(
+      'panel exit lasts 300ms and reports completion (modal=$modal)',
+      (tester) async {
+        _wideViewport(tester);
+        final transitions = <bool>[];
+        final controller = SeedOverlayController();
+        addTearDown(controller.dispose);
+        await tester.pumpWidget(
+          seedApp(
+            SeedSidePanelTrigger(
+              controller: controller,
+              sidePanelModal: modal,
+              onAnimationEnd: transitions.add,
+              triggerBuilder: _trigger,
+              builder: _panel,
+            ),
+          ),
+        );
+        controller.open();
+        await tester.pumpAndSettle();
+        expect(
+          find.byType(AnimatedModalBarrier),
+          modal ? findsOneWidget : findsNothing,
+        );
+        expect(transitions, [true]);
+        controller.close();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 225));
+        expect(find.byType(SeedSidePanel), findsOneWidget);
+        expect(transitions, [true]);
+        await tester.pumpAndSettle();
+        expect(transitions, [true, false]);
+      },
+    );
+  }
+
   for (final entry in ['responsive trigger', 'persistent trigger', 'helper']) {
     testWidgets('$entry keeps its fixed footer above the keyboard', (
       tester,
@@ -174,11 +482,7 @@ void main() {
         final curves = <CurvedAnimation>[];
         void recordAllocation(ObjectEvent event) {
           final object = event.object;
-          if (event is ObjectCreated &&
-              object is CurvedAnimation &&
-              StackTrace.current.toString().contains(
-                'seed_modal_trigger.dart:',
-              )) {
+          if (event is ObjectCreated && object is CurvedAnimation) {
             curves.add(object);
           }
         }
@@ -195,16 +499,33 @@ void main() {
             ),
           );
           final panel = find.byType(SeedSidePanel);
+          final slideParents = <Animation<double>>{};
           for (var i = 0; i < 4; i++) {
             await tester.tap(find.text('Open panel'));
             await tester.pumpAndSettle();
             expect(panel, findsOneWidget);
             expect(tester.getRect(panel).right, 900);
+            // Keep each slide's animation chain through dismissal so a
+            // short-lived curve on the same controller is caught too.
+            final slide = tester.widget<SlideTransition>(
+              find
+                  .ancestor(of: panel, matching: find.byType(SlideTransition))
+                  .first,
+            );
+            Object animation = slide.position;
+            expect(animation, isA<AnimationWithParentMixin<double>>());
+            while (animation is AnimationWithParentMixin<double>) {
+              slideParents.add(animation.parent);
+              animation = animation.parent;
+            }
             await tester.tap(find.byIcon(Icons.close));
             await tester.pumpAndSettle();
             expect(panel, findsNothing);
           }
-          expect(curves, isEmpty);
+          expect(
+            curves.where((curve) => slideParents.contains(curve.parent)),
+            isEmpty,
+          );
         } finally {
           FlutterMemoryAllocations.instance.removeListener(recordAllocation);
         }
@@ -429,6 +750,10 @@ void main() {
     );
     lower.open();
     upper.open();
+    await tester.pumpAndSettle();
+    // Initial focus enters the new panel. Move back to the background
+    // explicitly to exercise Escape while neither panel has focus.
+    expect(focus.hasPrimaryFocus, isFalse);
     focus.requestFocus();
     await tester.pumpAndSettle();
     expect(focus.hasPrimaryFocus, isTrue);

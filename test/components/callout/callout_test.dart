@@ -9,6 +9,68 @@ import '../../support/seed_test_fonts.dart';
 import '../../support/seed_test_host.dart';
 
 void main() {
+  testWidgets('magic callout fits decorative icons and rounds its focus ring', (
+    tester,
+  ) async {
+    final manager = FocusManager.instance;
+    final previousStrategy = manager.highlightStrategy;
+    manager.highlightStrategy = FocusHighlightStrategy.alwaysTraditional;
+    addTearDown(() => manager.highlightStrategy = previousStrategy);
+    await tester.pumpWidget(
+      seedAppTopLeft(
+        SeedCallout(
+          description: 'Banner',
+          tone: SeedCalloutTone.magic,
+          onTap: () {},
+          prefixIcon: const Icon(
+            Icons.add,
+            size: 24,
+            semanticLabel: 'Decorative',
+          ),
+        ),
+      ),
+    );
+    final icon = find.byIcon(Icons.add);
+    expect(
+      tester.getSize(
+        find.ancestor(of: icon, matching: find.byType(FittedBox)).first,
+      ),
+      const Size.square(16),
+    );
+    expect(find.bySemanticsLabel(RegExp('Decorative')), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    final ring = tester.widget<AnimatedContainer>(
+      find.descendant(
+        of: find.byType(SeedCallout),
+        matching: find.byType(AnimatedContainer),
+      ),
+    );
+    final decoration = ring.foregroundDecoration! as BoxDecoration;
+    expect(decoration.borderRadius, BorderRadius.circular(10));
+    expect(
+      (decoration.border! as Border).top.color,
+      const SeedColorScheme.light().stroke.focusRing,
+    );
+    expect(ring.duration, const Duration(milliseconds: 150));
+    final gradient = tester
+        .widgetList<Container>(
+          find.descendant(
+            of: find.byType(SeedCallout),
+            matching: find.byType(Container),
+          ),
+        )
+        .map((c) => c.decoration)
+        .whereType<BoxDecoration>()
+        .map((d) => d.gradient)
+        .whereType<LinearGradient>()
+        .single;
+    expect(
+      (gradient.transform! as GradientRotation).radians,
+      closeTo(-0.0349066, 0.000001),
+    );
+  });
+
   group('inline action', () {
     testWidgets('navigation exposes one named link with its URI and tap', (
       tester,

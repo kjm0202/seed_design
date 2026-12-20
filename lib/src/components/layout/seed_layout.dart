@@ -1,9 +1,14 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show precisionErrorTolerance;
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../foundations/breakpoint/seed_breakpoint.dart';
+import '../../foundations/colors/seed_palette.dart';
+import '../../foundations/typography/seed_typography.dart';
 import '../../theme/seed_theme.dart';
+import 'seed_image_frame.dart' show SeedImageFrameIndicator;
 
 /// Selectable article content. Text locale and scaling remain native.
 class SeedArticle extends StatelessWidget {
@@ -44,13 +49,47 @@ class SeedAspectRatio extends StatelessWidget {
   /// Width / height. Defaults to 4 / 3, as in React.
   final double ratio;
 
-  /// Content clipped to the ratio's bounds.
+  /// Direct text is centered. An ordinary [Image] defaults to [BoxFit.cover].
+  /// Other content receives the full clipped bounds.
   final Widget? child;
+
+  Widget? _content() {
+    final value = child;
+    if (value is Text || value is SeedText) return Center(child: value);
+    // Keep custom Image subclasses, nine-patches and explicit fits intact.
+    if (value is Image &&
+        value.runtimeType == Image &&
+        value.fit == null &&
+        value.centerSlice == null) {
+      return Image(
+        key: value.key,
+        image: value.image,
+        frameBuilder: value.frameBuilder,
+        loadingBuilder: value.loadingBuilder,
+        errorBuilder: value.errorBuilder,
+        semanticLabel: value.semanticLabel,
+        excludeFromSemantics: value.excludeFromSemantics,
+        width: value.width,
+        height: value.height,
+        color: value.color,
+        opacity: value.opacity,
+        colorBlendMode: value.colorBlendMode,
+        fit: BoxFit.cover,
+        alignment: value.alignment,
+        repeat: value.repeat,
+        matchTextDirection: value.matchTextDirection,
+        gaplessPlayback: value.gaplessPlayback,
+        isAntiAlias: value.isAntiAlias,
+        filterQuality: value.filterQuality,
+      );
+    }
+    return value;
+  }
 
   @override
   Widget build(BuildContext context) => AspectRatio(
     aspectRatio: ratio,
-    child: ClipRect(child: child),
+    child: ClipRect(child: _content()),
   );
 }
 
@@ -101,6 +140,9 @@ enum SeedLayoutDensity {
 
 /// Centers page content within the official widths: low stays at 720 from the
 /// `md` breakpoint, medium grows to 1040 at `lg`, and high is unconstrained.
+///
+/// The enclosing page owns viewport height and scrolling. For a standalone
+/// scrollable body, place this widget inside a [SingleChildScrollView].
 class SeedLayoutContent extends StatelessWidget {
   /// Creates centered, breakpoint-limited page content.
   const SeedLayoutContent({
@@ -128,7 +170,11 @@ class SeedLayoutContent extends StatelessWidget {
       heightFactor: 1,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxWidth),
-        child: child,
+        child: Align(
+          alignment: AlignmentDirectional.topStart,
+          heightFactor: 1,
+          child: child,
+        ),
       ),
     );
   }
@@ -146,6 +192,7 @@ class SeedFlex extends StatelessWidget {
     this.direction = Axis.horizontal,
     this.gap = 0,
     this.wrap = false,
+    this.wrapReverse = false,
     this.mainAxisAlignment = MainAxisAlignment.start,
     this.crossAxisAlignment = CrossAxisAlignment.center,
     this.mainAxisSize = MainAxisSize.min,
@@ -164,6 +211,9 @@ class SeedFlex extends StatelessWidget {
   /// Uses multi-line wrapping when true; defaults to false.
   final bool wrap;
 
+  /// Stacks wrapped runs in reverse cross-axis order when [wrap] is true.
+  final bool wrapReverse;
+
   /// Main-axis distribution, defaulting to start.
   final MainAxisAlignment mainAxisAlignment;
 
@@ -177,35 +227,151 @@ class SeedFlex extends StatelessWidget {
   /// to [TextBaseline.alphabetic].
   final TextBaseline textBaseline;
   @override
-  Widget build(BuildContext context) => wrap
-      ? Wrap(
-          direction: direction,
-          spacing: gap,
-          runSpacing: gap,
-          alignment: switch (mainAxisAlignment) {
-            MainAxisAlignment.start => WrapAlignment.start,
-            MainAxisAlignment.end => WrapAlignment.end,
-            MainAxisAlignment.center => WrapAlignment.center,
-            MainAxisAlignment.spaceBetween => WrapAlignment.spaceBetween,
-            MainAxisAlignment.spaceAround => WrapAlignment.spaceAround,
-            MainAxisAlignment.spaceEvenly => WrapAlignment.spaceEvenly,
-          },
-          crossAxisAlignment: switch (crossAxisAlignment) {
-            CrossAxisAlignment.end => WrapCrossAlignment.end,
-            CrossAxisAlignment.center => WrapCrossAlignment.center,
-            _ => WrapCrossAlignment.start,
-          },
-          children: children,
-        )
-      : Flex(
-          direction: direction,
-          mainAxisSize: mainAxisSize,
-          spacing: gap,
-          mainAxisAlignment: mainAxisAlignment,
-          crossAxisAlignment: crossAxisAlignment,
-          textBaseline: textBaseline,
-          children: children,
-        );
+  Widget build(BuildContext context) {
+    if (!wrap) {
+      return Flex(
+        direction: direction,
+        mainAxisSize: mainAxisSize,
+        spacing: gap,
+        mainAxisAlignment: mainAxisAlignment,
+        crossAxisAlignment: crossAxisAlignment,
+        textBaseline: textBaseline,
+        children: children,
+      );
+    }
+    final horizontal = direction == Axis.horizontal;
+    final reading = Directionality.maybeOf(context);
+    final textDirection = !horizontal && wrapReverse
+        ? (reading == TextDirection.rtl ? TextDirection.ltr : TextDirection.rtl)
+        : reading;
+    final verticalDirection = horizontal && wrapReverse
+        ? VerticalDirection.up
+        : VerticalDirection.down;
+    final alignment = switch (mainAxisAlignment) {
+      MainAxisAlignment.start => WrapAlignment.start,
+      MainAxisAlignment.end => WrapAlignment.end,
+      MainAxisAlignment.center => WrapAlignment.center,
+      MainAxisAlignment.spaceBetween => WrapAlignment.spaceBetween,
+      MainAxisAlignment.spaceAround => WrapAlignment.spaceAround,
+      MainAxisAlignment.spaceEvenly => WrapAlignment.spaceEvenly,
+    };
+    final flipCrossAxis = horizontal
+        ? wrapReverse
+        : textDirection == TextDirection.rtl;
+    // Keep the same element when alignment changes so keyed children retain
+    // their state and focus across transitions to and from stretch.
+    return _SeedWrap(
+      stretch: crossAxisAlignment == CrossAxisAlignment.stretch,
+      textDirection: textDirection,
+      verticalDirection: verticalDirection,
+      direction: direction,
+      spacing: gap,
+      runSpacing: gap,
+      alignment: alignment,
+      crossAxisAlignment: switch (crossAxisAlignment) {
+        CrossAxisAlignment.end => WrapCrossAlignment.end,
+        CrossAxisAlignment.center => WrapCrossAlignment.center,
+        // Stretch from the physical origin of the run, even when flipped.
+        CrossAxisAlignment.stretch when flipCrossAxis => WrapCrossAlignment.end,
+        _ => WrapCrossAlignment.start,
+      },
+      children: children,
+    );
+  }
+}
+
+class _SeedWrap extends Wrap {
+  const _SeedWrap({
+    required this.stretch,
+    required super.direction,
+    required super.alignment,
+    required super.spacing,
+    required super.runSpacing,
+    required super.textDirection,
+    required super.verticalDirection,
+    required super.crossAxisAlignment,
+    required super.children,
+  });
+
+  final bool stretch;
+
+  @override
+  RenderWrap createRenderObject(BuildContext context) {
+    final render = _RenderSeedWrap();
+    updateRenderObject(context, render);
+    return render;
+  }
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderSeedWrap renderObject) {
+    super.updateRenderObject(context, renderObject);
+    renderObject.stretch = stretch;
+  }
+}
+
+class _RenderSeedWrap extends RenderWrap {
+  bool _stretch = false;
+  set stretch(bool value) {
+    if (_stretch == value) return;
+    _stretch = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    if (!_stretch) return;
+
+    // Adjacent runs can share an offset when one has zero cross extent.
+    // Match RenderWrap's line break test before stretching each completed run.
+    final horizontal = direction == Axis.horizontal;
+    final limit = horizontal ? constraints.maxWidth : constraints.maxHeight;
+    double crossSize(RenderBox child) =>
+        horizontal ? child.size.height : child.size.width;
+
+    var first = firstChild;
+    while (first != null) {
+      var used = horizontal ? first.size.width : first.size.height;
+      var target = crossSize(first);
+      var next = childAfter(first);
+      while (next != null) {
+        final main = horizontal ? next.size.width : next.size.height;
+        if (used + main + spacing - limit > precisionErrorTolerance) break;
+        used += main + spacing;
+        target = math.max(target, crossSize(next));
+        next = childAfter(next);
+      }
+      for (
+        RenderBox? child = first;
+        child != null && child != next;
+        child = childAfter(child)
+      ) {
+        if (crossSize(child) < target) {
+          final size = horizontal
+              ? Size(child.size.width, target)
+              : Size(target, child.size.height);
+          // Keep the cross axis open above the run minimum. A tight box is a
+          // relayout boundary and would hide changes to the natural size from
+          // the next run measurement, even with parentUsesSize.
+          child.layout(
+            BoxConstraints(
+              minWidth: size.width,
+              maxWidth: horizontal ? size.width : double.infinity,
+              minHeight: size.height,
+              maxHeight: horizontal ? double.infinity : size.height,
+            ),
+            parentUsesSize: true,
+          );
+          // A constraint-dependent child can choose a larger size when given
+          // a minimum. Keep it within the run measured by RenderWrap.
+          if (crossSize(child) > target) {
+            child.layout(BoxConstraints.tight(size), parentUsesSize: true);
+          }
+        }
+      }
+      first = next;
+    }
+  }
 }
 
 /// Horizontal [SeedFlex] shorthand; defaults to start and center alignment.
@@ -216,6 +382,7 @@ class SeedHStack extends SeedFlex {
     required super.children,
     super.gap,
     super.wrap,
+    super.wrapReverse,
     super.mainAxisAlignment,
     super.crossAxisAlignment,
     super.mainAxisSize,
@@ -231,6 +398,7 @@ class SeedVStack extends SeedFlex {
     required super.children,
     super.gap,
     super.wrap,
+    super.wrapReverse,
     super.mainAxisAlignment,
     super.crossAxisAlignment = CrossAxisAlignment.start,
     super.mainAxisSize,
@@ -266,18 +434,26 @@ class SeedFloat extends StatelessWidget {
 
 /// Equal-width actions that fill the row, as React's ResponsivePair does with
 /// `min-width: 50%` and `flex-grow`. If an action requests more than its share,
-/// each takes the full width and the order reverses (`flex-wrap: wrap-reverse`).
+/// each takes the full width and the order reverses by default.
 /// Actions extending past the available height are clipped at the pair's edge.
 class SeedResponsivePair extends MultiChildRenderObjectWidget {
-  /// Creates equal-share action slots, stacking in reverse order when needed.
-  const SeedResponsivePair({super.key, required super.children, this.gap = 8});
+  /// Creates equal-share action slots, stacking in reverse order by default.
+  const SeedResponsivePair({
+    super.key,
+    required super.children,
+    this.gap = 0,
+    this.wrapReverse = true,
+  });
 
-  /// Spacing between actions both horizontally and vertically (default 8).
+  /// Spacing between actions both horizontally and vertically (default 0).
   final double gap;
+
+  /// False keeps source order when stacked. Defaults to CSS wrap-reverse.
+  final bool wrapReverse;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderSeedResponsivePair(gap, Directionality.of(context));
+      _RenderSeedResponsivePair(gap, Directionality.of(context), wrapReverse);
 
   @override
   void updateRenderObject(
@@ -286,6 +462,7 @@ class SeedResponsivePair extends MultiChildRenderObjectWidget {
   ) => (renderObject as _RenderSeedResponsivePair).configure(
     gap,
     Directionality.of(context),
+    wrapReverse,
   );
 }
 
@@ -298,15 +475,17 @@ class _RenderSeedResponsivePair extends RenderBox
           RenderBox,
           _SeedResponsivePairParentData
         > {
-  _RenderSeedResponsivePair(this._gap, this._direction);
+  _RenderSeedResponsivePair(this._gap, this._direction, this._reverse);
+  bool _reverse;
   double _gap;
   TextDirection _direction;
   bool _hasVisualOverflow = false;
   final LayerHandle<ClipRectLayer> _clipRectLayer =
       LayerHandle<ClipRectLayer>();
 
-  void configure(double gap, TextDirection direction) {
-    if (_gap == gap && _direction == direction) return;
+  void configure(double gap, TextDirection direction, bool reverse) {
+    if (_gap == gap && _direction == direction && _reverse == reverse) return;
+    _reverse = reverse;
     _gap = gap;
     _direction = direction;
     markNeedsLayout();
@@ -360,17 +539,30 @@ class _RenderSeedResponsivePair extends RenderBox
 
     if (wrapped) {
       final slot = BoxConstraints.tightFor(width: width);
-      var y = 0.0;
-      for (var child = lastChild; child != null; child = childBefore(child)) {
-        final size = measure(child, slot);
-        position(child, Offset(0, y));
-        y += size.height + _gap;
+      var height = _totalGap;
+      for (var child = firstChild; child != null; child = childAfter(child)) {
+        height += measure(child, slot).height;
       }
-      return Size(width, y - _gap);
+      final extra = math.max(0.0, constraints.minHeight - height) / childCount;
+      if (!dry) {
+        var y = 0.0;
+        for (
+          var child = _reverse ? lastChild : firstChild;
+          child != null;
+          child = _reverse ? childBefore(child) : childAfter(child)
+        ) {
+          if (extra > 0) {
+            measure(child, slot.tighten(height: child.size.height + extra));
+          }
+          position(child, Offset(0, y));
+          y += child.size.height + _gap;
+        }
+      }
+      return Size(width, math.max(height, constraints.minHeight));
     }
 
     final slot = BoxConstraints.tightFor(width: share);
-    var height = 0.0;
+    var height = constraints.minHeight;
     for (var child = firstChild; child != null; child = childAfter(child)) {
       height = math.max(height, measure(child, slot).height);
     }
@@ -487,23 +679,44 @@ class SeedBox extends StatelessWidget {
     this.child,
     this.padding,
     this.margin,
+    this.bleed,
+    this.hideFrom,
     this.width,
     this.height,
     this.constraints,
     this.color,
     this.gradient,
+    this.boxShadow,
     this.border,
     this.borderRadius,
     this.alignment,
     this.safeArea = false,
     this.clipBehavior = Clip.none,
-  });
+  }) : assert(margin == null || bleed == null),
+       assert(hideFrom != SeedBreakpoint.base);
 
   /// Inner contents of the box.
   final Widget? child;
 
   /// Internal [padding] and external [margin] around the box.
   final EdgeInsetsGeometry? padding, margin;
+
+  /// Nonnegative insets to subtract from the decorated box's layout size.
+  ///
+  /// To cancel padding, pass the same insets to [padding] and [bleed].
+  /// For example, use `EdgeInsets.symmetric(horizontal: 16)` for both
+  /// inside a parent padded by 16 on each side. The surface extends into
+  /// the parent's padding while the content stays aligned. Ancestor clips
+  /// and hit-test bounds still apply. Cannot be combined with [margin].
+  final EdgeInsetsGeometry? bleed;
+
+  /// Hides the entire box from this viewport breakpoint upwards.
+  ///
+  /// Accepts [SeedBreakpoint.thresholds]. Unlike [SeedResponsive], this
+  /// reads the viewport even when the parent is a narrow column. The hidden
+  /// child keeps its state and the box takes the minimum size allowed by
+  /// its parent.
+  final SeedBreakpoint? hideFrom;
 
   /// Optional fixed [width] and [height] in logical pixels.
   final double? width, height;
@@ -516,6 +729,9 @@ class SeedBox extends StatelessWidget {
 
   /// Optional gradient background.
   final Gradient? gradient;
+
+  /// Shadow layers, such as `SeedShadows.s2`.
+  final List<BoxShadow>? boxShadow;
 
   /// Optional decoration border.
   final BoxBorder? border;
@@ -533,7 +749,9 @@ class SeedBox extends StatelessWidget {
   final Clip clipBehavior;
   @override
   Widget build(BuildContext context) {
-    final box = Container(
+    final threshold = hideFrom;
+    final visible = threshold == null || SeedBreakpoint.of(context) < threshold;
+    Widget box = Container(
       width: width,
       height: height,
       constraints: constraints,
@@ -543,14 +761,179 @@ class SeedBox extends StatelessWidget {
       decoration: BoxDecoration(
         color: color,
         gradient: gradient,
+        boxShadow: boxShadow,
         border: border,
         borderRadius: borderRadius,
       ),
       clipBehavior: clipBehavior,
       child: child,
     );
-    return safeArea ? SafeArea(child: box) : box;
+    if (threshold != null) {
+      box = Visibility(visible: visible, maintainState: true, child: box);
+    }
+    if (bleed != null) {
+      final insets = bleed!.resolve(Directionality.maybeOf(context));
+      assert(
+        insets.isNonNegative &&
+            insets.horizontal.isFinite &&
+            insets.vertical.isFinite,
+      );
+      box = _BoxBleed(insets: insets, child: box);
+    }
+    if (!safeArea) return box;
+    return SafeArea(
+      left: visible,
+      top: visible,
+      right: visible,
+      bottom: visible,
+      child: box,
+    );
   }
+}
+
+class _BoxBleed extends SingleChildRenderObjectWidget {
+  const _BoxBleed({required this.insets, required super.child});
+
+  final EdgeInsets insets;
+
+  @override
+  _RenderBoxBleed createRenderObject(BuildContext context) =>
+      _RenderBoxBleed(insets);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderBoxBleed renderObject) {
+    renderObject.insets = insets;
+  }
+}
+
+class _RenderBoxBleed extends RenderShiftedBox {
+  _RenderBoxBleed(this._insets) : super(null);
+
+  EdgeInsets _insets;
+
+  set insets(EdgeInsets value) {
+    if (value == _insets) return;
+    _insets = value;
+    markNeedsLayout();
+  }
+
+  BoxConstraints _expanded(BoxConstraints bounds) => BoxConstraints(
+    minWidth: bounds.minWidth + _insets.horizontal,
+    maxWidth: bounds.maxWidth + _insets.horizontal,
+    minHeight: bounds.minHeight + _insets.vertical,
+    maxHeight: bounds.maxHeight + _insets.vertical,
+  );
+
+  @override
+  double computeMinIntrinsicWidth(double height) => math.max(
+    0,
+    child!.getMinIntrinsicWidth(height + _insets.vertical) - _insets.horizontal,
+  );
+
+  @override
+  double computeMaxIntrinsicWidth(double height) => math.max(
+    0,
+    child!.getMaxIntrinsicWidth(height + _insets.vertical) - _insets.horizontal,
+  );
+
+  @override
+  double computeMinIntrinsicHeight(double width) => math.max(
+    0,
+    child!.getMinIntrinsicHeight(width + _insets.horizontal) - _insets.vertical,
+  );
+
+  @override
+  double computeMaxIntrinsicHeight(double width) => math.max(
+    0,
+    child!.getMaxIntrinsicHeight(width + _insets.horizontal) - _insets.vertical,
+  );
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.constrain(
+    _insets.deflateSize(child!.getDryLayout(_expanded(constraints))),
+  );
+
+  @override
+  double? computeDryBaseline(
+    BoxConstraints constraints,
+    TextBaseline baseline,
+  ) {
+    final distance = child!.getDryBaseline(_expanded(constraints), baseline);
+    return distance == null ? null : distance - _insets.top;
+  }
+
+  @override
+  void performLayout() {
+    final surface = child!;
+    surface.layout(_expanded(constraints), parentUsesSize: true);
+    size = constraints.constrain(_insets.deflateSize(surface.size));
+    (surface.parentData! as BoxParentData).offset = -_insets.topLeft;
+  }
+
+  @override
+  Rect get paintBounds => -_insets.topLeft & _insets.inflateSize(size);
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    // A padding ancestor can forward hits beyond our reported layout size.
+    if (!hitTestChildren(result, position: position)) return false;
+    result.add(BoxHitTestEntry(this, position));
+    return true;
+  }
+}
+
+/// Keeps [child] available to assistive technology without painting it.
+///
+/// Takes the minimum space allowed by the parent. Give [child] room to lay
+/// out normally so its semantics have nonempty bounds. Avoid tightly clipped
+/// or zero-sized parents. Pointer hits and keyboard focus are disabled, but
+/// semantic actions remain available. Use for supplemental content such as
+/// an accessible heading, never as the only way to perform a required action.
+class SeedVisuallyHidden extends StatelessWidget {
+  /// Hides [child] visually while keeping its semantics.
+  const SeedVisuallyHidden({super.key, required this.child});
+
+  /// The heading, control or other accessible content.
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => _HiddenLayout(
+    child: ExcludeFocus(child: Semantics(container: true, child: child)),
+  );
+}
+
+class _HiddenLayout extends SingleChildRenderObjectWidget {
+  const _HiddenLayout({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderHiddenLayout();
+}
+
+// Keep the semantics boundary on the naturally sized child. Offstage drops
+// the subtree and IgnorePointer removes its semantic tap actions.
+class _RenderHiddenLayout extends RenderPositionedBox {
+  _RenderHiddenLayout()
+    : super(alignment: Alignment.topLeft, widthFactor: 0, heightFactor: 0);
+
+  // A hidden heading must not increase the height of a baseline-aligned row.
+  @override
+  double? computeDistanceToActualBaseline(TextBaseline baseline) => null;
+
+  @override
+  double? computeDryBaseline(
+    BoxConstraints constraints,
+    TextBaseline baseline,
+  ) => null;
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) => false;
+
+  @override
+  bool paintsChild(RenderBox child) => false;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {}
 }
 
 /// Themed text with optional style overrides and native text selection.
@@ -579,10 +962,14 @@ class SeedText extends StatelessWidget {
   /// Base style; null uses the current SEED t5 regular typography.
   final TextStyle? style;
 
-  /// Foreground override; null uses the SEED neutral foreground.
+  /// Overrides the style color. Defaults to neutral, or static white inside
+  /// a [SeedImageFrameIndicator]. A custom [TextStyle.foreground] paint wins.
   final Color? color;
 
-  /// Optional [fontSize] in logical pixels and [lineHeight] as a height multiplier.
+  /// Logical pixel size and line height multiplier. With no explicit height
+  /// in [lineHeight] or [style], a supplied size matching a [SeedFontSize]
+  /// uses its paired [SeedLineHeight]. Other sizes use a multiplier of 1.
+  /// Use `lineHeight: 1` for a raw size that coincides with a token.
   final double? fontSize, lineHeight;
 
   /// Font weight override applied after [style].
@@ -591,7 +978,8 @@ class SeedText extends StatelessWidget {
   /// Text decoration override applied after [style].
   final TextDecoration? decoration;
 
-  /// Maximum number of displayed lines, if constrained.
+  /// Maximum number of displayed lines, if constrained. A single line
+  /// collapses spaces, tabs and line breaks as in CSS nowrap.
   final int? maxLines;
 
   /// Overflow override; defaults to ellipsis when [maxLines] is specified.
@@ -606,17 +994,57 @@ class SeedText extends StatelessWidget {
 
   /// Optional text shaping locale, independent of selection.
   final Locale? locale;
+
+  static final _singleLineWhitespace = RegExp(r'[ \t\r\n]+');
+  static final _lineHeights = <double, double>{
+    SeedFontSize.t1: SeedLineHeight.t1,
+    SeedFontSize.t2: SeedLineHeight.t2,
+    SeedFontSize.t3: SeedLineHeight.t3,
+    SeedFontSize.t4: SeedLineHeight.t4,
+    SeedFontSize.t5: SeedLineHeight.t5,
+    SeedFontSize.t6: SeedLineHeight.t6,
+    SeedFontSize.t7: SeedLineHeight.t7,
+    SeedFontSize.t8: SeedLineHeight.t8,
+    SeedFontSize.t9: SeedLineHeight.t9,
+    SeedFontSize.t10: SeedLineHeight.t10,
+    SeedFontSize.t11: SeedLineHeight.t11,
+    SeedFontSize.t12: SeedLineHeight.t12,
+    SeedFontSize.t13: SeedLineHeight.t13,
+    SeedFontSize.t14: SeedLineHeight.t14,
+  };
+
+  double? get _height {
+    final size = fontSize;
+    if (size == null || style?.height != null) return lineHeight;
+    final pixels = _lineHeights[size];
+    return lineHeight ?? (pixels == null ? 1.0 : pixels / size);
+  }
+
+  Color _defaultColor(BuildContext context) {
+    final inherited = DefaultTextStyle.of(context).style.color;
+    if (inherited == SeedPalette.staticWhite &&
+        context.findAncestorWidgetOfExactType<SeedImageFrameIndicator>() !=
+            null) {
+      return SeedPalette.staticWhite;
+    }
+    return context.seedColor.fg.neutral;
+  }
+
   @override
   Widget build(BuildContext context) {
     final effectiveStyle = (style ?? context.seedTypography.t5Regular).copyWith(
-      color: color ?? context.seedColor.fg.neutral,
+      color: color ?? style?.color ?? _defaultColor(context),
       fontSize: fontSize,
       fontWeight: fontWeight,
-      height: lineHeight,
+      height: _height,
       decoration: decoration,
     );
+    final display = maxLines == 1
+        ? data.replaceAll(_singleLineWhitespace, ' ')
+        : data;
     final text = Text(
-      data,
+      display,
+      semanticsLabel: display == data ? null : data,
       style: effectiveStyle,
       maxLines: maxLines,
       overflow: overflow ?? (maxLines != null ? TextOverflow.ellipsis : null),

@@ -3,7 +3,7 @@ import 'selection_mark_scale.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart'
-    show FlexParentData, RenderBox, RenderFlex;
+    show BoxHitTestResult, FlexParentData, RenderBox, RenderFlex;
 import 'package:flutter/semantics.dart' show SemanticsValidationResult;
 
 import '../../foundations/colors/seed_palette.dart';
@@ -40,6 +40,15 @@ enum SeedCheckboxSize {
 
 /// Checkbox mark graphic component of SEED Design System.
 class SeedCheckmark extends StatelessWidget {
+  /// Decorative replacement for the check glyph.
+  final Widget? checkedIcon;
+
+  /// Decorative unchecked glyph. Defaults to a check for ghost and no glyph for square.
+  final Widget? uncheckedIcon;
+
+  /// Decorative replacement for the mixed-state bar, taking precedence over [checkedIcon].
+  final Widget? indeterminateIcon;
+
   /// Mark state: true checked, false unchecked, null indeterminate.
   final bool? value;
 
@@ -69,6 +78,9 @@ class SeedCheckmark extends StatelessWidget {
   const SeedCheckmark({
     super.key,
     required this.value,
+    this.checkedIcon,
+    this.uncheckedIcon,
+    this.indeterminateIcon,
     SeedCheckboxVariant? variant,
     @Deprecated('Use variant instead.') SeedCheckboxShape? shape,
     this.size = SeedCheckboxSize.medium,
@@ -123,15 +135,26 @@ class SeedCheckmark extends StatelessWidget {
           : pressed
           ? colors.bg.transparentPressed
           : colors.bg.transparent;
-      iconColor = tone == SeedControlTone.brand
+      iconColor = !isActive
+          ? colors.fg.placeholder
+          : tone == SeedControlTone.brand
           ? colors.fg.onBrandSolid
           : colors.fg.onNeutralSolid;
     }
 
+    final icon = switch (value) {
+      true => checkedIcon,
+      false => uncheckedIcon,
+      null => indeterminateIcon,
+    };
+    final iconSize = variant == SeedCheckboxShape.ghost
+        ? (size == SeedCheckboxSize.medium ? 14.0 : 18.0)
+        : (size == SeedCheckboxSize.medium ? 12.0 : 14.0);
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : SeedDuration.colorTransition;
     return AnimatedContainer(
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : SeedDuration.colorTransition,
+      duration: duration,
       curve: SeedCurves.easing,
       width: size.markSize,
       height: size.markSize,
@@ -143,22 +166,38 @@ class SeedCheckmark extends StatelessWidget {
             : null,
       ),
       alignment: Alignment.center,
-      child: isIndeterminate
-          ? Container(
-              width: size.markSize * 0.5,
-              height: 2.0,
-              decoration: BoxDecoration(
-                color: iconColor,
-                borderRadius: SeedBorderRadius.full,
-              ),
-            )
-          : isChecked || variant == SeedCheckboxShape.ghost
-          ? Icon(
-              Icons.check_rounded,
-              size: variant == SeedCheckboxShape.ghost
-                  ? (size == SeedCheckboxSize.medium ? 14 : 18)
-                  : (size == SeedCheckboxSize.medium ? 12 : 14),
-              color: iconColor,
+      child: icon != null || isActive || variant == SeedCheckboxShape.ghost
+          ? TweenAnimationBuilder<Color?>(
+              tween: ColorTween(end: iconColor),
+              duration: duration,
+              curve: SeedCurves.easing,
+              builder: (context, color, _) {
+                if (icon != null) {
+                  return SizedBox.square(
+                    dimension: iconSize,
+                    child: ExcludeFocus(
+                      child: IgnorePointer(
+                        child: ExcludeSemantics(
+                          child: IconTheme(
+                            data: IconThemeData(size: iconSize, color: color),
+                            child: icon,
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }
+                return isIndeterminate
+                    ? Container(
+                        width: size.markSize * 0.5,
+                        height: 2.0,
+                        decoration: BoxDecoration(
+                          color: color,
+                          borderRadius: SeedBorderRadius.full,
+                        ),
+                      )
+                    : Icon(Icons.check_rounded, size: iconSize, color: color);
+              },
             )
           : null,
     );
@@ -187,6 +226,9 @@ class SeedCheckbox extends StatefulWidget {
     this.defaultChecked = false,
     this.onCheckedChange,
     this.indeterminate = false,
+    this.checkedIcon,
+    this.uncheckedIcon,
+    this.indeterminateIcon,
     @Deprecated('Use checked and indeterminate instead.')
     Object? value = _checkboxValueOmitted,
     @Deprecated('Use onCheckedChange instead.') this.onChanged,
@@ -220,6 +262,15 @@ class SeedCheckbox extends StatefulWidget {
        ),
        assert(onChanged == null || onCheckedChange == null),
        assert(!tristate || !identical(value, _checkboxValueOmitted));
+
+  /// Decorative replacement for the check glyph.
+  final Widget? checkedIcon;
+
+  /// Decorative unchecked glyph. Defaults to a check for ghost and no glyph for square.
+  final Widget? uncheckedIcon;
+
+  /// Decorative replacement for the mixed-state bar, taking precedence over [checkedIcon].
+  final Widget? indeterminateIcon;
 
   /// Parent-controlled checked flag; null selects internal state.
   final bool? checked;
@@ -308,6 +359,9 @@ class _SeedCheckboxState extends State<SeedCheckbox> {
               widget.onCheckedChange?.call(next);
               widget.onChanged?.call(next);
             },
+      checkedIcon: widget.checkedIcon,
+      uncheckedIcon: widget.uncheckedIcon,
+      indeterminateIcon: widget.indeterminateIcon,
       label: widget.label,
       customLabel: widget.customLabel,
       variant: widget.variant,
@@ -334,6 +388,7 @@ class _SeedCheckboxState extends State<SeedCheckbox> {
 /// Checkbox with label component of SEED Design System.
 class _SeedCheckboxControl extends StatelessWidget {
   final bool? value;
+  final Widget? checkedIcon, uncheckedIcon, indeterminateIcon;
   final ValueChanged<bool?>? onChanged;
   final String? label;
   final Widget? customLabel;
@@ -349,6 +404,9 @@ class _SeedCheckboxControl extends StatelessWidget {
   const _SeedCheckboxControl({
     super.key,
     required this.value,
+    this.checkedIcon,
+    this.uncheckedIcon,
+    this.indeterminateIcon,
     required this.onChanged,
     this.label,
     this.customLabel,
@@ -383,6 +441,7 @@ class _SeedCheckboxControl extends StatelessWidget {
     final colors = context.seedColor;
     final typography = context.seedTypography;
 
+    final interactive = enabled && onChanged != null;
     final TextStyle textStyle =
         (size == SeedCheckboxSize.medium
                 ? typography.t4Regular
@@ -391,9 +450,7 @@ class _SeedCheckboxControl extends StatelessWidget {
               fontWeight: weight == SeedLabelWeight.bold
                   ? FontWeight.bold
                   : FontWeight.normal,
-              color: enabled && onChanged != null
-                  ? colors.fg.neutral
-                  : colors.fg.disabled,
+              color: interactive ? colors.fg.neutral : colors.fg.disabled,
             );
 
     Widget mark(bool pressed, bool scalePressed) => SelectionMarkScale(
@@ -401,11 +458,13 @@ class _SeedCheckboxControl extends StatelessWidget {
       pressed: scalePressed,
       child: SeedCheckmark(
         value: value,
+        checkedIcon: checkedIcon,
+        uncheckedIcon: uncheckedIcon,
+        indeterminateIcon: indeterminateIcon,
         variant: variant,
         tone: tone,
         size: size,
-        enabled:
-            enabled && onChanged != null && SeedControlScope.enabledOf(context),
+        enabled: interactive,
         pressed: pressed,
       ),
     );
@@ -413,13 +472,13 @@ class _SeedCheckboxControl extends StatelessWidget {
     if (label == null && customLabel == null) {
       // The control lays out at its official size with a 44px touch target.
       return SeedTouchTarget(
-        visualSize: Size.square(size.markSize),
+        visualSize: Size(
+          size.markSize,
+          size == SeedCheckboxSize.medium ? SeedDimension.x8 : SeedDimension.x9,
+        ),
         targetSize: const Size.square(44),
         child: SeedPressable(
-          enabled:
-              enabled &&
-              onChanged != null &&
-              SeedControlScope.enabledOf(context),
+          enabled: interactive,
           enableScale: false,
           semanticButton: false,
           activateOnEnter: false,
@@ -443,8 +502,7 @@ class _SeedCheckboxControl extends StatelessWidget {
     }
 
     return SeedPressable(
-      enabled:
-          enabled && onChanged != null && SeedControlScope.enabledOf(context),
+      enabled: interactive,
       enableScale: false,
       semanticButton: false,
       activateOnEnter: false,
@@ -499,7 +557,12 @@ class _SeedCheckboxControl extends StatelessWidget {
                 focusedMark,
               const SizedBox(width: SeedDimension.x2),
               if (customLabel != null)
-                Flexible(child: _CheckboxLabelSlot(child: customLabel))
+                Flexible(
+                  child: DefaultTextStyle.merge(
+                    style: textStyle,
+                    child: _CheckboxLabelSlot(child: customLabel),
+                  ),
+                )
               else if (label != null)
                 Flexible(
                   child: Padding(
@@ -580,6 +643,23 @@ class _RenderCheckboxGroupColumn extends RenderFlex {
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: SeedDimension.x1,
       );
+
+  // Prefer the row under the pointer over a neighbour's expanded touch area.
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    for (var child = firstChild; child != null; child = childAfter(child)) {
+      final row = child;
+      final offset = (row.parentData! as FlexParentData).offset;
+      if ((offset & row.size).contains(position)) {
+        return result.addWithPaintOffset(
+          offset: offset,
+          position: position,
+          hitTest: (result, local) => row.hitTest(result, position: local),
+        );
+      }
+    }
+    return super.hitTestChildren(result, position: position);
+  }
 
   bool _stretch = false;
 

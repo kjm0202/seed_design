@@ -24,6 +24,69 @@ void main() {
   });
 
   group('Celsius precision', () {
+    testWidgets('a standalone Celsius reading uses the ambient text style', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        koreanAppCentered(
+          const DefaultTextStyle(
+            style: TextStyle(fontSize: 23),
+            child: SeedCelsius(value: 36.55),
+          ),
+        ),
+      );
+      expect(
+        tester
+            .renderObject<RenderParagraph>(find.text('36.55°C'))
+            .text
+            .style!
+            .fontSize,
+        23,
+      );
+    });
+
+    for (final dir in TextDirection.values) {
+      testWidgets(
+        'a fixed-width temperature starts at the leading edge in $dir',
+        (tester) async {
+          await tester.pumpWidget(
+            koreanAppCentered(
+              Directionality(
+                textDirection: dir,
+                child: const SizedBox(
+                  width: 200,
+                  child: SeedMannerTemp(temperature: 36.5),
+                ),
+              ),
+            ),
+          );
+          final text = tester.getRect(find.text('36.5°C'));
+          final bounds = tester.getRect(find.byType(SeedMannerTemp));
+          expect(
+            dir == TextDirection.ltr ? text.left : text.right,
+            dir == TextDirection.ltr ? bounds.left : bounds.right,
+          );
+        },
+      );
+    }
+
+    testWidgets('a fixed-width temperature badge centers its reading', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        koreanAppCentered(
+          const SizedBox(
+            width: 120,
+            child: SeedMannerTempBadge(temperature: 36.5),
+          ),
+        ),
+      );
+      expect(
+        tester.getCenter(find.text('36.5°C')),
+        tester.getCenter(find.byType(SeedMannerTempBadge)),
+      );
+    });
+
     testWidgets(
       'manner temperatures preserve Celsius precision with an emote',
       (tester) async {

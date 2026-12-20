@@ -6,6 +6,264 @@ import 'package:seed_design/seed_design.dart';
 import '../../support/seed_test_host.dart';
 
 void main() {
+  for (final mode in ['standalone', 'single', 'multiple', 'controlled']) {
+    testWidgets('$mode setOpen compares against the current expansion', (
+      tester,
+    ) async {
+      late SeedAccordionItemScope scope;
+      final changes = <bool>[];
+      final row = SeedAccordionItem(
+        value: 'a',
+        title: 'A',
+        initiallyExpanded: true,
+        onExpansionChanged: changes.add,
+        content: Builder(
+          builder: (context) {
+            scope = SeedAccordionItemScope.maybeOf(context)!;
+            return const Text('Body');
+          },
+        ),
+      );
+      await tester.pumpWidget(
+        seedAppSized(
+          mode == 'standalone'
+              ? row
+              : SeedAccordion(
+                  items: [row],
+                  defaultValues: const {'a'},
+                  values: mode == 'controlled' ? const {'a'} : null,
+                  multiple: mode == 'multiple' || mode == 'controlled',
+                ),
+        ),
+      );
+      final request = scope.setOpen;
+      request(false);
+      request(false);
+      request(true);
+      await tester.pumpAndSettle();
+      expect(changes, mode == 'controlled' ? [false, false] : [false, true]);
+      expect(scope.open, isTrue);
+      request(false);
+      await tester.pumpAndSettle();
+      request(true);
+      await tester.pumpAndSettle();
+      expect(scope.open, isTrue);
+      await tester.pumpWidget(const SizedBox());
+      request(false);
+      scope.toggle();
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('retained group actions follow current enabled items by ID', (
+    tester,
+  ) async {
+    final events = <String>[];
+    late SeedAccordionScope group;
+    Widget host(
+      List<String> ids, {
+      bool enabled = true,
+      bool disableB = false,
+    }) => seedAppSized(
+      SeedAccordion(
+        enabled: enabled,
+        items: [
+          for (final id in ids)
+            SeedAccordionItem(
+              value: id,
+              title: id,
+              enabled: id != 'b' || !disableB,
+              onExpansionChanged: (open) => events.add('$id $open'),
+              content: Builder(
+                builder: (context) {
+                  group = SeedAccordionScope.maybeOf(context)!;
+                  return const SizedBox();
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+    await tester.pumpWidget(host(['a', 'b']));
+    final saved = group;
+    await tester.pumpWidget(host(['b', 'a']));
+    saved.toggle('b');
+    await tester.pumpAndSettle();
+    expect(group.values, {'b'});
+    saved.toggle('b');
+    await tester.pumpAndSettle();
+    expect(group.values, isEmpty);
+    await tester.pumpWidget(host(['a', 'b'], disableB: true));
+    saved.toggle('b');
+    await tester.pumpWidget(host(['a', 'b'], enabled: false));
+    saved.toggle('a');
+    await tester.pumpWidget(host(['a']));
+    await tester.pumpAndSettle();
+    saved.toggle('b');
+    saved.focusLast();
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<SeedPressable>(find.byType(SeedPressable))
+          .focusNode!
+          .hasFocus,
+      isTrue,
+    );
+    await tester.pumpWidget(const SizedBox());
+    saved.toggle('a');
+    saved.focusFirst();
+    expect(events, ['b true', 'b false']);
+  });
+
+  testWidgets(
+    'an open panel eases to the reflowed height while keeping its top edge',
+    (tester) async {
+      const body = Key('body');
+      Widget host(double width) => seedAppTopLeft(
+        SizedBox(
+          width: width,
+          child: SeedAccordionItem(
+            title: 'Resize',
+            initiallyExpanded: true,
+            content: LayoutBuilder(
+              builder: (context, constraints) => SizedBox(
+                key: body,
+                height: constraints.maxWidth < 250 ? 120 : 40,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(host(300));
+      await tester.pumpAndSettle();
+      final row = find.byType(SeedAccordionItem);
+      final top = tester.getTopLeft(find.byKey(body)).dy;
+      final before = tester.getSize(row).height;
+      await tester.pumpWidget(host(200));
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(tester.getSize(row).height, inExclusiveRange(before, before + 80));
+      expect(tester.getTopLeft(find.byKey(body)).dy, top);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(row).height, before + 80);
+    },
+  );
+
+  testWidgets(
+    'panel content can read expansion, activate another item and navigate enabled headers',
+    (tester) async {
+      final last = FocusNode();
+      addTearDown(last.dispose);
+      late SeedAccordionScope group;
+      late SeedAccordionItemScope item;
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedAccordion(
+            defaultValues: const {'a'},
+            items: [
+              SeedAccordionItem(
+                value: 'a',
+                title: 'A',
+                content: Builder(
+                  builder: (context) {
+                    group = SeedAccordionScope.maybeOf(context)!;
+                    item = SeedAccordionItemScope.maybeOf(context)!;
+                    return const SizedBox(height: 20);
+                  },
+                ),
+              ),
+              const SeedAccordionItem(
+                value: 'b',
+                title: 'B',
+                enabled: false,
+                content: SizedBox(),
+              ),
+              SeedAccordionItem(
+                value: 'c',
+                title: 'C',
+                focusNode: last,
+                content: const SizedBox(),
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(item.open, isTrue);
+      group.focusNext('a');
+      await tester.pumpAndSettle();
+      expect(last.hasFocus, isTrue);
+      group.toggle('c');
+      await tester.pumpAndSettle();
+      expect(group.values, {'c'});
+      expect(item.open, isFalse);
+      item.setOpen(true);
+      await tester.pumpAndSettle();
+      expect(group.isOpen('a'), isTrue);
+    },
+  );
+
+  testWidgets('releasing controlled values uses the original defaults', (
+    tester,
+  ) async {
+    Widget host(Set<String>? values, String initial) => seedAppSized(
+      SeedAccordion(
+        values: values,
+        defaultValues: {initial},
+        items: const [
+          SeedAccordionItem(
+            value: 'a',
+            title: 'A',
+            content: SizedBox(height: 30),
+          ),
+          SeedAccordionItem(
+            value: 'b',
+            title: 'B',
+            content: SizedBox(height: 30),
+          ),
+        ],
+      ),
+    );
+    await tester.pumpWidget(host({}, 'a'));
+    await tester.pumpWidget(host({}, 'b'));
+    await tester.pumpWidget(host(null, 'b'));
+    await tester.pumpAndSettle();
+    final rows = find.byType(SeedAccordionItem);
+    expect(tester.widget<SeedAccordionItem>(rows.first).expanded, isTrue);
+    expect(tester.widget<SeedAccordionItem>(rows.last).expanded, isFalse);
+  });
+
+  testWidgets(
+    'empty description is omitted and collapse eases from the open height',
+    (tester) async {
+      await tester.pumpWidget(
+        seedAppSized(
+          const SeedAccordionItem(
+            title: 'Toggle',
+            description: '',
+            initiallyExpanded: true,
+            content: SizedBox(height: 100),
+          ),
+        ),
+      );
+      expect(find.text(''), findsNothing);
+      final row = find.byType(SeedAccordionItem);
+      final full = tester.getSize(row).height;
+      await tester.tap(find.text('Toggle'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      final progress = SeedCurves.easing.transform(0.5);
+      expect(tester.getSize(row).height, closeTo(full - 100 * progress, 0.1));
+      final rotation = find.descendant(
+        of: row,
+        matching: find.byType(RotationTransition),
+      );
+      expect(
+        tester.widget<RotationTransition>(rotation).turns.value,
+        closeTo((1 - progress) / 2, 0.001),
+      );
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets('Accordion End reveals the last header for keyboard use', (
     tester,
   ) async {

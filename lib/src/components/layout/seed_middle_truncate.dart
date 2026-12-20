@@ -7,6 +7,10 @@ import 'package:material_ui/material_ui.dart';
 /// `report-final-version.pdf` becomes `report-fi…on.pdf`. The text is fitted
 /// again whenever the available width, the text or the style changes.
 ///
+/// With a bounded width and normal wrapping, runs of spaces, tabs and
+/// line breaks render as a single space. Unbounded layouts and explicit
+/// no-wrap contexts retain hard line breaks.
+///
 /// Characters are counted as user-perceived characters (grapheme clusters),
 /// so an emoji or a combined Hangul syllable is never split.
 class SeedMiddleTruncate extends StatefulWidget {
@@ -104,11 +108,18 @@ class _SeedMiddleTruncateState extends State<SeedMiddleTruncate> {
     });
   }
 
+  static final _collapsibleWhitespace = RegExp(r'[ \t\r\n]+');
+
   _FitResult _fit(_FitInputs inputs) {
     final text = inputs.text;
     if (text.isEmpty || inputs.maxWidth <= 0) {
       return (text: text, truncated: false);
     }
+    // Collapse after slicing so end still counts original grapheme clusters.
+    String display(String candidate) =>
+        inputs.softWrap && inputs.maxWidth.isFinite
+        ? candidate.replaceAll(_collapsibleWhitespace, ' ')
+        : candidate;
     final painter = TextPainter(
       textDirection: inputs.textDirection,
       textScaler: inputs.textScaler,
@@ -119,7 +130,7 @@ class _SeedMiddleTruncateState extends State<SeedMiddleTruncate> {
       textHeightBehavior: inputs.textHeightBehavior,
     );
     // RenderParagraph lays out unwrapped text at its natural width, then clips
-    // any excess at the box boundary. Hard line breaks still count in both modes.
+    // any excess at the box boundary.
     final layoutWidth = inputs.softWrap ? inputs.maxWidth : double.infinity;
     bool fits(String candidate) {
       painter.text = TextSpan(text: candidate, style: inputs.style);
@@ -128,15 +139,16 @@ class _SeedMiddleTruncateState extends State<SeedMiddleTruncate> {
     }
 
     try {
-      if (fits(text)) {
-        return (text: text, truncated: false);
+      final full = display(text);
+      if (fits(full)) {
+        return (text: full, truncated: false);
       }
       final characters = text.characters.toList();
       final keep = inputs.end.abs().clamp(0, characters.length);
       final endPart = characters.sublist(characters.length - keep);
       final startPart = characters.sublist(0, characters.length - keep);
       String join(List<String> start, List<String> end) =>
-          '${start.join()}${inputs.ellipsis}${end.join()}';
+          display('${start.join()}${inputs.ellipsis}${end.join()}');
 
       // As in the official hook: when the ellipsis and the kept end alone
       // overflow, keep as much of the end as fits and drop the start.

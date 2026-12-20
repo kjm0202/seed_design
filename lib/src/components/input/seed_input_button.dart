@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'seed_field.dart';
 
-import '../../foundations/dimensions/seed_dimension.dart';
 import '../../foundations/feedback/seed_scale_feedback.dart';
 import '../../foundations/feedback/seed_control.dart';
 import '../../foundations/motion/seed_motion.dart';
@@ -174,10 +173,6 @@ class SeedInputButton extends StatelessWidget {
 
     final hasValue = valueChild != null || (value != null && value!.isNotEmpty);
 
-    final borderColor = isError
-        ? colors.stroke.criticalSolid
-        : colors.stroke.neutralWeak;
-
     final effectiveBg = enabled && !readOnly
         ? colors.bg.transparent
         : colors.bg.disabled;
@@ -193,11 +188,12 @@ class SeedInputButton extends StatelessWidget {
           color: enabled ? colors.fg.neutralSubtle : colors.fg.disabled,
         );
     // The official stroke is an overlay and never moves the content.
-    final double strokeWidth = isError ? 2 : 1;
+    final radius = isLarge ? SeedBorderRadius.r3 : SeedBorderRadius.r2;
 
     return Semantics(
       readOnly: readOnly ? true : null,
       child: SeedPressable(
+        focusBorderRadius: radius,
         focusNode: focusNode ?? field?.focusNode,
         enabled: enabled && !readOnly,
         disabledMouseCursor: enabled
@@ -209,10 +205,6 @@ class SeedInputButton extends StatelessWidget {
         builder: (context, isPressed) {
           final content = Row(
             children: [
-              if (prefixText != null) ...[
-                Text(prefixText!, style: affixStyle),
-                SizedBox(width: gap),
-              ],
               if (prefixIcon != null) ...[
                 IconTheme(
                   data: IconThemeData(
@@ -223,7 +215,11 @@ class SeedInputButton extends StatelessWidget {
                   ),
                   child: prefixIcon!,
                 ),
-                SizedBox(width: size == SeedInputButtonSize.large ? 10 : 8),
+                SizedBox(width: gap),
+              ],
+              if (prefixText != null) ...[
+                Text(prefixText!, style: affixStyle),
+                SizedBox(width: gap),
               ],
               Expanded(
                 child: _labelled(
@@ -248,7 +244,9 @@ class SeedInputButton extends StatelessWidget {
                   enabled &&
                   !readOnly &&
                   onClear != null) ...[
+                SizedBox(width: gap),
                 SeedPressable(
+                  focusBorderRadius: SeedBorderRadius.full,
                   semanticsLabel: SeedLocalizations.label(
                     context,
                     SeedLabel.clearSelection,
@@ -270,14 +268,12 @@ class SeedInputButton extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: SeedDimension.x1),
               ],
               if (suffixText != null) ...[
                 SizedBox(width: gap),
                 Text(suffixText!, style: affixStyle),
-                if (suffixIcon != null || showDefaultSuffix)
-                  SizedBox(width: gap),
               ],
+              if (suffixIcon != null || showDefaultSuffix) SizedBox(width: gap),
               IconTheme(
                 data: IconThemeData(
                   size: size == SeedInputButtonSize.large ? 20 : 16,
@@ -291,19 +287,34 @@ class SeedInputButton extends StatelessWidget {
               ),
             ],
           );
-          return AnimatedContainer(
-            duration: SeedDuration.colorTransition,
+          return TweenAnimationBuilder<Color?>(
+            tween: ColorTween(
+              end: isError
+                  ? colors.stroke.criticalSolid
+                  : colors.stroke.criticalSolid.withValues(alpha: 0),
+            ),
+            duration: SeedDuration.d2,
             curve: SeedCurves.easing,
-            constraints: BoxConstraints(minHeight: size.height),
-            padding: EdgeInsets.symmetric(
-              horizontal: size.paddingX - strokeWidth,
+            builder: (context, color, child) => DecoratedBox(
+              position: DecorationPosition.foreground,
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                border: Border.all(color: color!, width: 2),
+              ),
+              child: child,
             ),
-            decoration: BoxDecoration(
-              color: isPressed ? colors.bg.transparentPressed : effectiveBg,
-              borderRadius: isLarge ? SeedBorderRadius.r3 : SeedBorderRadius.r2,
-              border: Border.all(color: borderColor, width: strokeWidth),
+            child: AnimatedContainer(
+              duration: SeedDuration.colorTransition,
+              curve: SeedCurves.easing,
+              constraints: BoxConstraints(minHeight: size.height),
+              padding: EdgeInsets.symmetric(horizontal: size.paddingX - 1),
+              decoration: BoxDecoration(
+                color: isPressed ? colors.bg.transparentPressed : effectiveBg,
+                borderRadius: radius,
+                border: Border.all(color: colors.stroke.neutralWeak),
+              ),
+              child: contentScale ? SeedContentScale(child: content) : content,
             ),
-            child: contentScale ? SeedContentScale(child: content) : content,
           );
         },
       ),

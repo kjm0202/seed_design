@@ -6,6 +6,150 @@ import 'package:seed_design/seed_design.dart';
 import '../../support/seed_test_host.dart';
 
 void main() {
+  testWidgets('only primary keyboard focus outlines the scroll area', (
+    tester,
+  ) async {
+    final child = FocusNode();
+    addTearDown(child.dispose);
+    await tester.pumpWidget(
+      seedAppCentered(
+        SizedBox(
+          height: 100,
+          child: SeedScrollArea(
+            showFog: false,
+            focusableWhenScrollable: true,
+            child: Focus(
+              focusNode: child,
+              child: const SizedBox(width: 150, height: 300),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final outline = find.descendant(
+      of: find.byType(SeedScrollArea),
+      matching: find.byType(DecoratedBox),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(outline, findsOneWidget);
+    child.requestFocus();
+    await tester.pumpAndSettle();
+    expect(child.hasPrimaryFocus, isTrue);
+    expect(outline, findsNothing);
+  });
+
+  testWidgets('reports scroll directions at boundaries and after resize', (
+    tester,
+  ) async {
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    final changes = <SeedScrollVisibility>[];
+    Future<void> show(double height) => tester.pumpWidget(
+      seedAppCentered(
+        SizedBox(
+          height: height,
+          child: SeedScrollArea(
+            controller: controller,
+            onVisibilityChange: changes.add,
+            showFog: false,
+            child: const SizedBox(width: 200, height: 400),
+          ),
+        ),
+      ),
+    );
+    await show(100);
+    await tester.pumpAndSettle();
+    for (final offset in [150.0, 170.0, 300.0]) {
+      controller.jumpTo(offset);
+      await tester.pumpAndSettle();
+    }
+    await show(400);
+    await tester.pumpAndSettle();
+    expect(changes, [
+      (top: false, bottom: true, left: false, right: false),
+      (top: true, bottom: true, left: false, right: false),
+      (top: true, bottom: false, left: false, right: false),
+      (top: false, bottom: false, left: false, right: false),
+    ]);
+  });
+
+  for (final (axis, direction) in [
+    (Axis.vertical, TextDirection.ltr),
+    (Axis.horizontal, TextDirection.ltr),
+    (Axis.horizontal, TextDirection.rtl),
+  ]) {
+    testWidgets('reports content resize in one frame for $axis $direction', (
+      tester,
+    ) async {
+      final size = ValueNotifier<double>(400);
+      final controller = ScrollController();
+      addTearDown(size.dispose);
+      addTearDown(controller.dispose);
+      final changes = <SeedScrollVisibility>[];
+      await tester.pumpWidget(
+        seedAppCentered(
+          Directionality(
+            textDirection: direction,
+            child: SizedBox.square(
+              dimension: 100,
+              child: SeedScrollArea(
+                direction: axis,
+                controller: controller,
+                onVisibilityChange: changes.add,
+                showFog: false,
+                child: ValueListenableBuilder(
+                  valueListenable: size,
+                  builder: (_, value, _) => SizedBox.square(dimension: value),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final start = (
+        top: false,
+        bottom: axis == Axis.vertical,
+        left: axis == Axis.horizontal && direction == TextDirection.rtl,
+        right: axis == Axis.horizontal && direction == TextDirection.ltr,
+      );
+      const none = (top: false, bottom: false, left: false, right: false);
+      expect(changes, [start]);
+      size.value = 80;
+      await tester.pump();
+      expect(changes, [start, none]);
+      size.value = 400;
+      await tester.pump();
+      expect(changes, [start, none, start]);
+
+      controller.jumpTo(controller.position.maxScrollExtent);
+      await tester.pump();
+      final end = (
+        top: start.bottom,
+        bottom: false,
+        left: start.right,
+        right: start.left,
+      );
+      expect(changes, [start, none, start, end]);
+      size.value = 500;
+      await tester.pump();
+      final middle = (
+        top: axis == Axis.vertical,
+        bottom: axis == Axis.vertical,
+        left: axis == Axis.horizontal,
+        right: axis == Axis.horizontal,
+      );
+      expect(changes, [start, none, start, end, middle]);
+
+      controller.jumpTo(0);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(controller.hasClients, isFalse);
+      expect(changes, [start, none, start, end, middle]);
+    });
+  }
+
   for (final direction in TextDirection.values) {
     testWidgets('horizontal scroll follows $direction', (tester) async {
       final controller = ScrollController();

@@ -194,6 +194,102 @@ void main() {
     expect(proposals, ['b', 'b', 'b']);
   });
 
+  for (final isChip in [true, false]) {
+    final item = isChip ? 'chip' : 'segment';
+    testWidgets(
+      'reordering keeps the focused $item even after rejected selection',
+      (tester) async {
+        final presses = <int>[];
+        final changes = <int>[];
+        Future<void> show(
+          List<int> order, {
+          int? selected = 2,
+          int? disabled,
+        }) async {
+          await tester.pumpWidget(
+            seedAppCentered(
+              isChip
+                  ? SeedChipRadioGroup<int>(
+                      controlled: true,
+                      value: selected,
+                      onValueChange: changes.add,
+                      options: [
+                        for (final id in order)
+                          SeedChipOption(
+                            value: id,
+                            label: 'Item $id',
+                            enabled: id != disabled,
+                            onPressed: () => presses.add(id),
+                          ),
+                      ],
+                    )
+                  : Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: SeedSegmentedControl<int>(
+                        controlled: true,
+                        value: selected,
+                        onValueChange: changes.add,
+                        segments: [
+                          for (final id in order)
+                            SeedSegment(
+                              value: id,
+                              label: 'Item $id',
+                              enabled: id != disabled,
+                              onPressed: () => presses.add(id),
+                            ),
+                        ],
+                      ),
+                    ),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        await show([1, 2, 3]);
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        final second = FocusManager.instance.primaryFocus;
+        await show([2, 1, 3]);
+        expect(FocusManager.instance.primaryFocus, same(second));
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        expect(presses, [2]);
+        expect(changes, isEmpty);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+        expect(changes, [1]);
+        if (isChip) {
+          for (final key in [
+            LogicalKeyboardKey.enter,
+            LogicalKeyboardKey.numpadEnter,
+          ]) {
+            await tester.sendKeyEvent(key);
+            expect(presses, [2]);
+            expect(changes, [1]);
+          }
+        }
+        final first = FocusManager.instance.primaryFocus;
+        expect(first, isNot(same(second)));
+        await show([3, 2, 1]);
+        expect(FocusManager.instance.primaryFocus, same(first));
+        await show([3, 2, 1], selected: null);
+        expect(FocusManager.instance.primaryFocus, same(first));
+        await show([3, 2, 1], selected: 3);
+        expect(FocusManager.instance.primaryFocus, same(first));
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        expect(presses, [2, 1]);
+        expect(changes, [1, 1]);
+
+        await show([3, 2, 1], disabled: 1);
+        expect(FocusManager.instance.primaryFocus, same(second));
+        await show([3, 1]);
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        expect(presses, [2, 1, 3]);
+        expect(changes, [1, 1, 3]);
+      },
+    );
+  }
+
   testWidgets('segmented control supports an authoritative empty selection', (
     tester,
   ) async {

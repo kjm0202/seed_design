@@ -5,7 +5,7 @@ import 'package:flutter/semantics.dart' show SemanticsValidationResult;
 
 import '../../foundations/dimensions/seed_dimension.dart';
 import '../../theme/seed_theme.dart';
-import 'seed_required_indicator.dart';
+import 'seed_field_decorations.dart';
 
 /// Weight for [SeedField] label.
 /// The [medium] weight is the default; [bold] emphasizes labels.
@@ -32,6 +32,7 @@ class SeedFieldScope extends InheritedWidget {
     this.required = false,
     this.name,
     this.label,
+    this.hint,
     this.focusNode,
     this.registerFocusNode,
     this.unregisterFocusNode,
@@ -46,6 +47,7 @@ class SeedFieldScope extends InheritedWidget {
     required this.required,
     required this.name,
     required this.label,
+    required this.hint,
     required this.focusNode,
     required this.registerFocusNode,
     required this.unregisterFocusNode,
@@ -66,6 +68,9 @@ class SeedFieldScope extends InheritedWidget {
   /// Visible label inherited for input accessibility names.
   final String? label;
 
+  /// Description and error text announced by child editors.
+  final String? hint;
+
   /// Optional input focus target.
   final FocusNode? focusNode;
 
@@ -84,6 +89,7 @@ class SeedFieldScope extends InheritedWidget {
       required != oldWidget.required ||
       name != oldWidget.name ||
       label != oldWidget.label ||
+      hint != oldWidget.hint ||
       focusNode != oldWidget.focusNode ||
       registerFocusNode != oldWidget.registerFocusNode ||
       unregisterFocusNode != oldWidget.unregisterFocusNode;
@@ -220,8 +226,10 @@ class SeedField extends StatefulWidget {
     final typography = context.seedTypography;
     final textScaler = MediaQuery.textScalerOf(context);
 
+    final iconInset = fieldIconInset(textScaler, typography.t4Regular);
     final bool showRequired = showRequiredIndicator ?? required;
     final descriptions = [?helperText, ?errorMessage];
+    final hint = descriptions.isEmpty ? null : descriptions.join('\n');
     final bool hasHeader =
         label != null || subAction != null || indicatorText != null || optional;
     final bool hasFooter =
@@ -244,6 +252,7 @@ class SeedField extends StatefulWidget {
       required: required,
       name: name,
       label: label,
+      hint: hint,
       focusNode: effectiveFocusNode,
       registerFocusNode: state._register,
       unregisterFocusNode: state._unregister,
@@ -261,97 +270,94 @@ class SeedField extends StatefulWidget {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Flexible(
-                    child: Wrap(
-                      // Keep the label and required mark together as the
-                      // indicator wraps within the available header width.
-                      crossAxisAlignment: showRequired
-                          ? WrapCrossAlignment.start
-                          : WrapCrossAlignment.center,
-                      children: [
-                        if (label != null || showRequired)
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (label != null)
-                                Flexible(
-                                  child: GestureDetector(
-                                    onTap: disabled ? null : focusInput,
-                                    // Like a <label>, the tap only forwards focus;
-                                    // the input already carries this name.
-                                    excludeFromSemantics: true,
+                    child: GestureDetector(
+                      onTap: disabled || label == null ? null : focusInput,
+                      excludeFromSemantics: true,
+                      child: Wrap(
+                        // Keep the label and required mark together as the
+                        // indicator wraps within the available header width.
+                        crossAxisAlignment: showRequired
+                            ? WrapCrossAlignment.start
+                            : WrapCrossAlignment.center,
+                        children: [
+                          if (label != null || showRequired)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (label != null)
+                                  Flexible(
                                     child: ExcludeSemantics(
-                                      child: Text(
-                                        label!,
-                                        style: labelStyle,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
+                                      child: Text(label!, style: labelStyle),
                                     ),
                                   ),
-                                ),
-                              if (showRequired) ...[
-                                Padding(
-                                  padding: EdgeInsets.only(
-                                    left: textScaler.scale(2.0),
-                                    top: textScaler.scale(4.0),
-                                  ),
-                                  child:
-                                      indicator ??
-                                      Semantics(
-                                        label: SeedLocalizations.label(
-                                          context,
-                                          SeedLabel.requiredInput,
-                                        ),
-                                        child: Stack(
-                                          alignment: Alignment.center,
-                                          children: [
-                                            // Retained for screen reader and widget test query compatibility
-                                            const Opacity(
-                                              opacity: 0,
-                                              child: SizedBox(
-                                                width: 0,
-                                                height: 0,
-                                                child: Text(
-                                                  '*',
-                                                  style: TextStyle(fontSize: 0),
+                                if (showRequired) ...[
+                                  Padding(
+                                    padding: EdgeInsetsDirectional.only(
+                                      start: textScaler.scale(2.0),
+                                      top: textScaler.scale(4.0),
+                                    ),
+                                    child:
+                                        indicator ??
+                                        Semantics(
+                                          label: required
+                                              ? SeedLocalizations.label(
+                                                  context,
+                                                  SeedLabel.requiredInput,
+                                                )
+                                              : null,
+                                          child: Stack(
+                                            alignment: Alignment.center,
+                                            children: [
+                                              // Retained for screen reader and widget test query compatibility
+                                              const Opacity(
+                                                opacity: 0,
+                                                child: SizedBox(
+                                                  width: 0,
+                                                  height: 0,
+                                                  child: Text(
+                                                    '*',
+                                                    style: TextStyle(
+                                                      fontSize: 0,
+                                                    ),
+                                                  ),
                                                 ),
                                               ),
-                                            ),
-                                            CustomPaint(
-                                              size: Size.square(
-                                                textScaler.scale(6.0),
+                                              CustomPaint(
+                                                size: Size.square(
+                                                  textScaler.scale(6.0),
+                                                ),
+                                                painter:
+                                                    SeedRequiredIndicatorPainter(
+                                                      colors.fg.critical,
+                                                    ),
                                               ),
-                                              painter:
-                                                  SeedRequiredIndicatorPainter(
-                                                    colors.fg.critical,
-                                                  ),
-                                            ),
-                                          ],
+                                            ],
+                                          ),
                                         ),
-                                      ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        if (indicatorText != null || optional)
-                          Padding(
-                            padding: EdgeInsetsDirectional.only(
-                              start: textScaler.scale(SeedDimension.x1),
-                            ),
-                            child: Text(
-                              indicatorText ??
-                                  SeedLocalizations.label(
-                                    context,
-                                    SeedLabel.optionalInput,
                                   ),
-                              style: typography.t4Regular.copyWith(
-                                height: 22 / 14,
-                                color: colors.fg.neutralSubtle,
+                                ],
+                              ],
+                            ),
+                          if (indicatorText != null || optional)
+                            Padding(
+                              padding: EdgeInsetsDirectional.only(
+                                start: textScaler.scale(SeedDimension.x1),
+                              ),
+                              child: Text(
+                                indicatorText ??
+                                    SeedLocalizations.label(
+                                      context,
+                                      SeedLabel.optionalInput,
+                                    ),
+                                style: typography.t4Regular.copyWith(
+                                  height: 22 / 14,
+                                  color: colors.fg.neutralSubtle,
+                                ),
                               ),
                             ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                   if (subAction != null) ...[
@@ -364,9 +370,12 @@ class SeedField extends StatefulWidget {
             const SizedBox(height: SeedDimension.x2),
           ],
           Semantics(
+            // Preserve the input when header and footer slots change together.
+            key: const ValueKey('field-input'),
+            container: true,
             identifier: name,
             label: label,
-            hint: descriptions.isEmpty ? null : descriptions.join('\n'),
+            hint: hint,
             isRequired: required ? true : null,
             validationResult: isInvalid || errorMessage != null
                 ? SemanticsValidationResult.invalid
@@ -379,105 +388,95 @@ class SeedField extends StatefulWidget {
               padding: const EdgeInsets.symmetric(
                 horizontal: SeedDimension.x0_5,
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: errorMessage != null
-                        ? Row(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              // Centers the icon on the first line of text.
-                              Padding(
-                                padding: EdgeInsets.only(
-                                  top: textScaler.scale(1.5),
-                                ),
-                                child: IconTheme(
-                                  data: IconThemeData(
-                                    color: colors.fg.critical,
-                                    size: SeedDimension.x4,
-                                  ),
-                                  child: errorIcon ?? const Icon(Icons.error),
-                                ),
-                              ),
-                              const SizedBox(width: SeedDimension.x1_5),
-                              Expanded(
-                                child: Semantics(
-                                  liveRegion: true,
-                                  child: Text(
-                                    errorMessage!,
-                                    style: typography.t4Regular.copyWith(
-                                      color: colors.fg.critical,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          )
-                        : helperText != null
-                        ? Row(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              if (descriptionIcon != null) ...[
-                                Padding(
-                                  padding: EdgeInsets.only(
-                                    top: textScaler.scale(1.5),
-                                  ),
-                                  child: IconTheme(
-                                    data: IconThemeData(
-                                      color: colors.fg.neutralSubtle,
-                                      size: SeedDimension.x4,
-                                    ),
-                                    child: descriptionIcon!,
-                                  ),
-                                ),
-                                const SizedBox(width: SeedDimension.x1_5),
-                              ],
-                              Expanded(
-                                child: Text(
-                                  helperText!,
-                                  style: typography.t4Regular.copyWith(
-                                    color: colors.fg.neutralSubtle,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                  if (characterCount != null || maxCharacterCount != null) ...[
-                    const SizedBox(width: SeedDimension.x2),
-                    Text.rich(
-                      TextSpan(
+              child: _FieldFooter(
+                message: errorMessage != null
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (characterCount != null)
-                            TextSpan(
-                              text: characterCount,
-                              style: typography.t4Regular.copyWith(
-                                color: isInvalid || errorMessage != null
-                                    ? colors.fg.critical
-                                    : int.tryParse(characterCount ?? '') == 0
-                                    ? colors.fg.neutralSubtle
-                                    : colors.fg.neutral,
+                          // Centers the icon on the first line of text.
+                          Padding(
+                            padding: EdgeInsets.only(top: iconInset),
+                            child: IconTheme(
+                              data: IconThemeData(
+                                color: colors.fg.critical,
+                                size: SeedDimension.x4,
+                              ),
+                              child: errorIcon ?? const Icon(Icons.error),
+                            ),
+                          ),
+                          const SizedBox(width: SeedDimension.x1_5),
+                          Expanded(
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                errorMessage!,
+                                style: typography.t4Regular.copyWith(
+                                  color: colors.fg.critical,
+                                ),
                               ),
                             ),
-                          if (maxCharacterCount != null)
-                            TextSpan(
-                              text: '/$maxCharacterCount',
-                              style: typography.t4Regular.copyWith(
-                                color: isInvalid || errorMessage != null
-                                    ? colors.fg.critical
-                                    : colors.fg.neutralSubtle,
-                              ),
-                            ),
+                          ),
                         ],
-                      ),
-                    ),
-                  ],
-                ],
+                      )
+                    : helperText != null
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (descriptionIcon != null) ...[
+                            Padding(
+                              padding: EdgeInsets.only(top: iconInset),
+                              child: IconTheme(
+                                data: IconThemeData(
+                                  color: colors.fg.neutralSubtle,
+                                  size: SeedDimension.x4,
+                                ),
+                                child: descriptionIcon!,
+                              ),
+                            ),
+                            const SizedBox(width: SeedDimension.x1_5),
+                          ],
+                          Expanded(
+                            child: Text(
+                              helperText!,
+                              style: typography.t4Regular.copyWith(
+                                color: colors.fg.neutralSubtle,
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    : null,
+                counter: characterCount != null || maxCharacterCount != null
+                    ? Text.rich(
+                        TextSpan(
+                          children: [
+                            if (characterCount != null)
+                              TextSpan(
+                                text: characterCount,
+                                style: typography.t4Regular.copyWith(
+                                  color: isInvalid || errorMessage != null
+                                      ? colors.fg.critical
+                                      : int.tryParse(characterCount ?? '') == 0
+                                      ? colors.fg.neutralSubtle
+                                      : colors.fg.neutral,
+                                ),
+                              ),
+                            if (maxCharacterCount != null)
+                              TextSpan(
+                                text: '/$maxCharacterCount',
+                                style: typography.t4Regular.copyWith(
+                                  color: isInvalid || errorMessage != null
+                                      ? colors.fg.critical
+                                      : colors.fg.neutralSubtle,
+                                ),
+                              ),
+                          ],
+                        ),
+                        textAlign: TextAlign.end,
+                      )
+                    : null,
               ),
             ),
           ],
@@ -487,7 +486,61 @@ class SeedField extends StatefulWidget {
   }
 }
 
-/// The official Field.RequiredIndicator asterisk, in its 6 x 6 viewBox.
+class _FieldFooter extends StatelessWidget {
+  const _FieldFooter({required this.message, required this.counter});
+
+  final Widget? message;
+  final Text? counter;
+
+  @override
+  Widget build(BuildContext context) {
+    final message = this.message;
+    final counter = this.counter;
+    if (counter == null) return message!;
+    if (message == null) {
+      return Align(alignment: AlignmentDirectional.centerEnd, child: counter);
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scaler = MediaQuery.textScalerOf(context);
+        final countWidth = TextPainter.computeWidth(
+          text: counter.textSpan!,
+          textDirection: Directionality.of(context),
+          textScaler: scaler,
+          locale: Localizations.maybeLocaleOf(context),
+        ).ceilToDouble();
+        // Leave room for the icon and a few characters on each line.
+        final messageWidth =
+            SeedDimension.x4 + SeedDimension.x1_5 + scaler.scale(48);
+        final available =
+            constraints.maxWidth - SeedDimension.x2 - messageWidth;
+        if (countWidth > available) {
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              message,
+              const SizedBox(height: SeedDimension.x1),
+              counter,
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: message),
+            const SizedBox(width: SeedDimension.x2),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: available),
+              child: counter,
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 class _SeedFieldState extends State<SeedField> {
   final FocusNode _focusNode = FocusNode();
   final Set<FocusNode> _inputs = {};

@@ -11,6 +11,55 @@ import 'package:flutter/rendering.dart';
 void main() {
   group('field API', () {
     setUpAll(loadSeedTestFonts);
+    testWidgets(
+      'picker display and accessible state are independent of stored values',
+      (tester) async {
+        final changes = <List<String>>[];
+        await tester.pumpWidget(
+          seedAppSized(
+            SeedFieldButton(
+              label: 'Time',
+              semanticsLabel: 'Opening at nine',
+              expanded: true,
+              invalid: true,
+              values: const ['09:00'],
+              valueChild: const Text('9 AM'),
+              showClear: true,
+              onValuesChange: changes.add,
+              onPressed: () {},
+            ),
+          ),
+        );
+        final input = tester.widget<SeedInputButton>(
+          find.byType(SeedInputButton),
+        );
+        expect(input.value, '09:00');
+        expect(input.semanticsLabel, 'Opening at nine');
+        expect(input.expanded, isTrue);
+        expect(input.invalid, isTrue);
+        expect(find.byType(SeedChip), findsNothing);
+        expect(find.text('9 AM'), findsOneWidget);
+        await tester.tap(find.byIcon(Icons.cancel));
+        expect(changes, [<String>[]]);
+        await tester.pumpWidget(
+          seedAppSized(
+            const SeedFieldButton(
+              invalid: false,
+              errorMessage: 'Not available',
+              showClear: true,
+              valueChild: Text('Choose'),
+            ),
+          ),
+        );
+        expect(find.text('Not available'), findsNothing);
+        expect(find.byIcon(Icons.cancel), findsNothing);
+        expect(
+          tester.widget<SeedField>(find.byType(SeedField)).invalid,
+          isFalse,
+        );
+      },
+    );
+
     testWidgets('invalid, description and placeholder drive the input', (
       tester,
     ) async {

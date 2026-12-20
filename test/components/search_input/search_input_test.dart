@@ -1,5 +1,6 @@
-import 'dart:ui' show SemanticsInputType;
+import 'dart:ui' show SemanticsAction, SemanticsInputType, Tristate;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -177,7 +178,10 @@ void main() {
       final data = tester.getSemantics(_editable).getSemanticsData();
       expect(data.label, contains('검색'));
       expect(data.flagsCollection.isTextField, isTrue);
-      expect(data.inputType, SemanticsInputType.search);
+      expect(
+        data.inputType,
+        kIsWeb ? SemanticsInputType.text : SemanticsInputType.search,
+      );
       expect(
         tester
             .getSemantics(_clearButton)
@@ -187,6 +191,54 @@ void main() {
         isTrue,
       );
       handle.dispose();
+    });
+
+    testWidgets('keeps a stable input type while composing a search', (
+      tester,
+    ) async {
+      var value = '';
+      final submissions = <String>[];
+      await tester.pumpWidget(
+        _host(
+          StatefulBuilder(
+            builder: (context, setState) => SeedSearchInput(
+              value: value,
+              onValueChange: (text) => setState(() => value = text),
+              onSubmit: submissions.add,
+            ),
+          ),
+        ),
+      );
+      SemanticsInputType type() =>
+          tester.getSemantics(_editable).getSemanticsData().inputType;
+      // On web, switching the DOM input from text to search for each
+      // semantics update breaks an IME's in-progress syllable.
+      final editingType = kIsWeb
+          ? SemanticsInputType.text
+          : SemanticsInputType.search;
+      expect(type(), editingType);
+      await tester.showKeyboard(_editable);
+      await tester.pump();
+      final editor = tester.state<EditableTextState>(_editable);
+      expect(type(), editingType);
+      for (final text in ['ㄷ', '다', '당']) {
+        final edit = TextEditingValue(
+          text: text,
+          selection: const TextSelection.collapsed(offset: 1),
+          composing: const TextRange(start: 0, end: 1),
+        );
+        tester.testTextInput.updateEditingValue(edit);
+        await tester.pump();
+        expect(type(), editingType);
+        expect(tester.state<EditableTextState>(_editable), same(editor));
+        expect(editor.currentTextEditingValue, edit);
+        expect(value, text);
+        expect(submissions, isEmpty);
+      }
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(type(), editingType);
+      expect(submissions, ['당']);
     });
 
     testWidgets('label overrides and SeedLocalizations apply', (tester) async {
@@ -222,6 +274,38 @@ void main() {
   });
 
   group('SeedSearchInput submit', () {
+    for (final committed in ['서울', '서울역', '서울역점']) {
+      testWidgets('same-frame search submits the committed value $committed', (
+        tester,
+      ) async {
+        final submitted = <String>[];
+        final value = ValueNotifier('서울');
+        addTearDown(value.dispose);
+        await tester.pumpWidget(
+          _host(
+            ValueListenableBuilder(
+              valueListenable: value,
+              builder: (_, text, _) => SeedSearchInput(
+                value: text,
+                onValueChange: (_) => value.value = committed,
+                onSubmit: submitted.add,
+              ),
+            ),
+          ),
+        );
+        await tester.showKeyboard(_editable);
+        tester.testTextInput.enterText('서울역');
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        await tester.pumpAndSettle();
+        expect(submitted, [committed]);
+        expect(
+          tester.widget<EditableText>(_editable).controller.text,
+          committed,
+        );
+        expect(_inputFocus(tester).hasFocus, isFalse);
+      });
+    }
+
     testWidgets('onSubmit can move focus to another control', (tester) async {
       final nextFocus = FocusNode();
       addTearDown(nextFocus.dispose);
@@ -327,6 +411,78 @@ void main() {
   });
 
   group('SeedSearchInput clear button', () {
+    testWidgets('Escape clears the latest web query before dismissing', (
+      tester,
+    ) async {
+      final changes = <String>[];
+      var dismissals = 0;
+      await tester.pumpWidget(
+        _host(
+          CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): () {
+                dismissals++;
+              },
+            },
+            child: SeedSearchInput(onValueChange: changes.add),
+          ),
+        ),
+      );
+      await tester.showKeyboard(_editable);
+      // The browser can deliver Escape before the clear button is built.
+      tester.testTextInput.enterText('당근');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(_text(tester), kIsWeb ? '' : '당근');
+      expect(changes, kIsWeb ? ['당근', ''] : ['당근']);
+      expect(dismissals, kIsWeb ? 0 : 1);
+      expect(_inputFocus(tester).hasFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(dismissals, kIsWeb ? 1 : 2);
+    });
+
+    for (final submit in [true, false]) {
+      testWidgets('browser focus then tap preserves editing state '
+          '(submitted: $submit)', (tester) async {
+        final changes = <String>[];
+        await tester.pumpWidget(
+          _host(SeedSearchInput(onValueChange: changes.add)),
+        );
+        await tester.enterText(_editable, 'seed42');
+        await tester.pump();
+        if (submit) {
+          await tester.testTextInput.receiveAction(TextInputAction.search);
+          await tester.pumpAndSettle();
+        }
+        expect(_inputFocus(tester).hasPrimaryFocus, !submit);
+
+        // The web engine can replace the entire pointer sequence with these
+        // two actions. Allow focus to settle before dispatching the click.
+        final button = tester.getSemantics(_clearButton);
+        button.owner!.performAction(button.id, SemanticsAction.focus);
+        await tester.pumpAndSettle();
+        final focusedButton = tester.getSemantics(_clearButton);
+        expect(focusedButton.flagsCollection.isFocused, Tristate.isTrue);
+        focusedButton.owner!.performAction(
+          focusedButton.id,
+          SemanticsAction.tap,
+        );
+        await tester.pumpAndSettle();
+
+        expect(changes, ['seed42', '']);
+        expect(_text(tester), isEmpty);
+        expect(_clearButton, findsNothing);
+        expect(_inputFocus(tester).hasPrimaryFocus, !submit);
+        expect(tester.testTextInput.hasAnyClients, !submit);
+        if (!submit) {
+          tester.testTextInput.enterText('next');
+          await tester.pump();
+          expect(_text(tester), 'next');
+        }
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+    }
+
     testWidgets('appears only with a value, clears and keeps focus (touch)', (
       tester,
     ) async {
@@ -374,6 +530,27 @@ void main() {
       expect(_text(tester), '');
       expect(_inputFocus(tester).hasFocus, isTrue);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('mouse clear after submit leaves the focus scope active', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_host(const SeedSearchInput()));
+      await tester.enterText(_editable, 'seed42');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      final scope = FocusManager.instance.primaryFocus;
+      final editor = tester.state<EditableTextState>(_editable);
+      expect(scope, isA<FocusScopeNode>());
+
+      await tester.tap(_clearButton, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+
+      expect(_text(tester), isEmpty);
+      expect(tester.getSemantics(_editable).value, isEmpty);
+      expect(tester.state<EditableTextState>(_editable), same(editor));
+      expect(FocusManager.instance.primaryFocus, same(scope));
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+    });
 
     testWidgets('keyboard activation clears and returns focus to the input', (
       tester,
@@ -452,6 +629,11 @@ void main() {
   });
 
   group('SeedSearchInput focus node ownership', () {
+    const platforms = TargetPlatformVariant(<TargetPlatform>{
+      TargetPlatform.android,
+      TargetPlatform.macOS,
+    });
+
     testWidgets('replacing the focused search node keeps the editor active', (
       tester,
     ) async {
@@ -466,6 +648,9 @@ void main() {
       );
 
       await tester.pumpWidget(build(first));
+      final selectAllOnFocus = tester
+          .widget<EditableText>(_editable)
+          .selectAllOnFocus;
       await tester.tap(_editable);
       await tester.pump();
       expect(first.hasPrimaryFocus, isTrue);
@@ -487,6 +672,10 @@ void main() {
       expect(first.hasFocus, isFalse);
       expect(tester.state<EditableTextState>(_editable), same(state));
       expect(state.currentTextEditingValue, composing);
+      expect(
+        tester.widget<EditableText>(_editable).selectAllOnFocus,
+        selectAllOnFocus,
+      );
       expect(tester.testTextInput.hasAnyClients, isTrue);
       expect(
         tester.testTextInput.log.map((call) => call.method),
@@ -498,7 +687,7 @@ void main() {
       await tester.pump();
       expect(state.currentTextEditingValue.text, '동네 검색');
       expect(changes, ['동네', '동네 검색']);
-    });
+    }, variant: platforms);
 
     testWidgets('focus transfers between the internal and supplied nodes', (
       tester,
@@ -580,25 +769,46 @@ void main() {
             enabled: !fieldset || enabled,
             child: SeedSearchInput(
               focusNode: node,
+              defaultValue: '동네',
               enabled: fieldset || enabled,
             ),
           ),
         );
 
         await tester.pumpWidget(build(first, enabled: true));
+        expect(find.byIcon(Icons.cancel), findsOneWidget);
         await tester.tap(_editable);
         await tester.pump();
         expect(first.hasPrimaryFocus, isTrue);
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: '동네',
+            selection: TextSelection.collapsed(offset: 2),
+            composing: TextRange(start: 1, end: 2),
+          ),
+        );
+        await tester.pump();
 
         await tester.pumpWidget(build(second, enabled: false));
         await tester.pump();
         expect(second.hasFocus, isFalse);
         expect(tester.testTextInput.hasAnyClients, isFalse);
+        expect(
+          tester.widget<EditableText>(_editable).controller.value.composing,
+          TextRange.empty,
+        );
+        expect(find.byIcon(Icons.cancel), findsNothing);
 
         await tester.pumpWidget(build(second, enabled: true));
         await tester.pump();
         expect(second.hasFocus, isFalse);
-      });
+        expect(_text(tester), '동네');
+        expect(find.byIcon(Icons.cancel), findsOneWidget);
+        await tester.tap(_editable);
+        await tester.pump();
+        expect(second.hasPrimaryFocus, isTrue);
+        expect(tester.testTextInput.hasAnyClients, isTrue);
+      }, variant: platforms);
     }
   });
 

@@ -16,6 +16,133 @@ import 'package:flutter/rendering.dart';
 void main() {
   setUpAll(loadSeedTestFonts);
 
+  testWidgets('radio icons track group selection and disabled dot size', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      seedAppCentered(
+        SeedRadioGroup<int>(
+          defaultValue: 1,
+          child: Column(
+            children: [
+              for (var i = 1; i <= 3; i++)
+                SeedRadio<int>(
+                  value: i,
+                  label: 'Option $i',
+                  enabled: i != 3,
+                  checkedIcon: const Focus(
+                    child: Icon(Icons.star, semanticLabel: 'Decoration'),
+                  ),
+                  uncheckedIcon: const Icon(Icons.add),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final star = find.byIcon(Icons.star);
+    final plus = find.byIcon(Icons.add);
+    expect(Focus.of(tester.element(star)).canRequestFocus, isFalse);
+    expect(tester.getSize(star), const Size.square(8));
+    expect(tester.getSize(plus.last), const Size.square(10));
+    final disabled = tester.element(plus.last);
+    expect(IconTheme.of(disabled).color, disabled.seedColor.fg.disabled);
+    expect(find.bySemanticsLabel(RegExp('Decoration')), findsNothing);
+    await tester.tapAt(tester.getCenter(plus.first));
+    await tester.pumpAndSettle();
+    final second = find.byType(SeedRadio<int>).at(1);
+    expect(find.descendant(of: second, matching: star), findsOneWidget);
+    expect(
+      IconTheme.of(tester.element(star)).color,
+      tester.element(star).seedColor.fg.onBrandSolid,
+    );
+  });
+
+  testWidgets('radio activation precedes changes and includes repeat taps', (
+    tester,
+  ) async {
+    final events = <String>[];
+    await tester.pumpWidget(
+      seedAppCentered(
+        SeedRadioGroup<int>(
+          defaultValue: 1,
+          onValueChange: (value) => events.add('select $value'),
+          child: Column(
+            children: [
+              for (var i = 1; i <= 3; i++)
+                SeedRadio<int>(
+                  value: i,
+                  label: 'Option $i',
+                  enabled: i != 3,
+                  onPressed: () => events.add('press $i'),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    for (final i in [1, 2, 2, 3]) {
+      await tester.tap(find.text('Option $i'));
+      await tester.pumpAndSettle();
+    }
+    expect(events, ['press 1', 'press 2', 'select 2', 'press 2']);
+  });
+
+  testWidgets('group header needs content and styles its indicator', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await tester.pumpWidget(
+      koreanAppTopLeft(
+        const SeedRadioGroup<int>(
+          showRequiredIndicator: true,
+          enabled: false,
+          child: SeedRadio<int>(value: 1, customLabel: Text('Option')),
+        ),
+      ),
+    );
+    expect(find.bySemanticsLabel('필수 입력'), findsNothing);
+    expect(
+      tester.getTopLeft(find.byType(SeedRadio<int>)).dy,
+      tester.getTopLeft(find.byType(SeedRadioGroup<int>)).dy,
+    );
+    expect(
+      tester
+          .getSemantics(find.byType(RadioGroup<int>))
+          .flagsCollection
+          .isEnabled
+          .toBoolOrNull(),
+      false,
+    );
+    final option = tester.element(find.text('Option'));
+    expect(
+      DefaultTextStyle.of(option).style.color,
+      option.seedColor.fg.disabled,
+    );
+
+    await tester.pumpWidget(
+      koreanAppTopLeft(
+        const SeedRadioGroup<int>(
+          label: 'Group',
+          indicator: Text('Optional'),
+          child: SeedRadio<int>(value: 1),
+        ),
+      ),
+    );
+    final note = tester.element(find.text('Optional'));
+    final style = DefaultTextStyle.of(note).style;
+    expect(style.color, note.seedColor.fg.neutralSubtle);
+    expect(style.fontSize, 14);
+    expect(style.height, 22 / 14);
+    expect(
+      tester.getTopLeft(find.text('Optional')).dx -
+          tester.getTopRight(find.text('Group')).dx,
+      4,
+    );
+    expect(tester.getSize(find.byType(SeedRadio<int>)).height, 32);
+    handle.dispose();
+  });
+
   testWidgets('radio group: keyboard arrow changes selected item', (
     tester,
   ) async {

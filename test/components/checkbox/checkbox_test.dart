@@ -8,6 +8,141 @@ import '../../support/seed_test_fonts.dart';
 import '../../support/seed_test_host.dart';
 
 void main() {
+  testWidgets('Tab skips the decorative checkbox icon', (tester) async {
+    final checkbox = FocusNode();
+    final next = FocusNode();
+    addTearDown(checkbox.dispose);
+    addTearDown(next.dispose);
+    await tester.pumpWidget(
+      seedAppCentered(
+        Column(
+          children: [
+            SeedCheckbox(
+              semanticsLabel: 'Terms',
+              focusNode: checkbox,
+              uncheckedIcon: const Focus(child: Icon(Icons.add)),
+            ),
+            // The 44px hit target extends beyond the standalone mark.
+            const SizedBox(height: 16),
+            SeedButton(label: 'Next', focusNode: next, onPressed: () {}),
+          ],
+        ),
+      ),
+    );
+    checkbox.requestFocus();
+    await tester.pump();
+    expect(checkbox.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    expect(next.hasPrimaryFocus, isTrue);
+    expect(
+      Focus.of(tester.element(find.byIcon(Icons.add))).canRequestFocus,
+      isFalse,
+    );
+  });
+
+  testWidgets('checkbox icons follow state and mixed takes priority', (
+    tester,
+  ) async {
+    Widget host({bool mixed = false}) => seedAppCentered(
+      SeedCheckbox(
+        semanticsLabel: 'Terms',
+        enabled: !mixed,
+        indeterminate: mixed,
+        uncheckedIcon: const Icon(Icons.add, semanticLabel: 'Decoration'),
+        checkedIcon: const Icon(Icons.star),
+        indeterminateIcon: const Icon(Icons.remove),
+      ),
+    );
+    await tester.pumpWidget(host());
+    expect(find.bySemanticsLabel('Terms'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Decoration')), findsNothing);
+    expect(tester.getSize(find.byIcon(Icons.add)), const Size.square(12));
+    await tester.tapAt(tester.getCenter(find.byIcon(Icons.add)));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.add), findsNothing);
+    expect(find.byIcon(Icons.star), findsOneWidget);
+    await tester.pumpWidget(host(mixed: true));
+    await tester.pumpAndSettle();
+    final mixed = find.byIcon(Icons.remove);
+    expect(find.byIcon(Icons.star), findsNothing);
+    expect(tester.getSize(mixed), const Size.square(12));
+    final context = tester.element(mixed);
+    expect(IconTheme.of(context).color, context.seedColor.fg.disabled);
+    expect(tester.getSize(find.byType(SeedCheckmark)), const Size.square(20));
+    await tester.pumpWidget(host());
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.star), findsOneWidget);
+  });
+
+  testWidgets('ghost marks retain the default check for omitted slots', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      seedAppCentered(
+        const SeedCheckmark(
+          value: false,
+          variant: SeedCheckboxVariant.ghost,
+          size: SeedCheckboxSize.large,
+          checkedIcon: Icon(Icons.star),
+        ),
+      ),
+    );
+    expect(tester.widget<Icon>(find.byIcon(Icons.check_rounded)).size, 18);
+    expect(find.byIcon(Icons.star), findsNothing);
+  });
+
+  testWidgets('bare group rows keep their own hits near the gap', (
+    tester,
+  ) async {
+    final calls = <int>[];
+    await tester.pumpWidget(
+      seedAppSized(
+        SeedCheckboxGroup(
+          children: [
+            for (var i = 0; i < 2; i++)
+              SeedCheckbox(onCheckedChange: (_) => calls.add(i)),
+          ],
+        ),
+        width: 160,
+      ),
+    );
+    final rows = find.byType(SeedCheckbox);
+    final first = tester.getRect(rows.first);
+    final second = tester.getRect(rows.last);
+    expect(first.height, 32);
+    expect(second.center.dy - first.center.dy, 36);
+    await tester.tapAt(first.bottomCenter - const Offset(0, 1));
+    await tester.pump();
+    await tester.tapAt(second.topCenter + const Offset(0, 1));
+    expect(calls, [0, 1]);
+  });
+
+  testWidgets('custom text inherits disabled style and ghost checks fade', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      seedAppCentered(
+        const SeedCheckbox(enabled: false, customLabel: Text('Terms')),
+      ),
+    );
+    final label = tester.element(find.text('Terms'));
+    expect(DefaultTextStyle.of(label).style.color, label.seedColor.fg.disabled);
+    await tester.pumpWidget(
+      seedAppCentered(const SeedCheckbox(variant: SeedCheckboxVariant.ghost)),
+    );
+    Color? color() =>
+        tester.widget<Icon>(find.byIcon(Icons.check_rounded)).color;
+    final start = color();
+    await tester.tap(find.byType(SeedCheckbox));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 75));
+    final mid = color();
+    await tester.pump(const Duration(milliseconds: 75));
+    expect(mid, isNot(start));
+    expect(mid, isNot(color()));
+  });
+
   group('Keyboard activation', () {
     setUpAll(loadSeedTestFonts);
     testWidgets('Space toggles a checkbox and Enter does not', (tester) async {
@@ -75,7 +210,7 @@ void main() {
           ),
         ),
       );
-      // React keeps the 20px layout size and extends only the touch area.
+      // The mark keeps its 20px width while its hit area extends to 44px.
       expect(tester.getSize(find.byType(SeedCheckbox)).shortestSide, 20);
       await tester.tapAt(
         tester.getCenter(find.byType(SeedCheckbox)) + const Offset(20, 0),

@@ -41,6 +41,100 @@ Finder _selectionBand(Finder wheel) => find.descendant(
 );
 
 void main() {
+  for (final month in [3, 5]) {
+    testWidgets(
+      'month $month keeps the measured body around a seven-row wheel',
+      (tester) async {
+        await tester.pumpWidget(
+          _host(
+            SeedDatePicker(
+              today: DateTime(2026, month),
+              weekStartsOn: DateTime.sunday,
+              ariaLabels: const SeedDatePickerAriaLabels(
+                yearWheel: 'Pick year',
+                monthWheel: 'Pick month',
+              ),
+            ),
+          ),
+        );
+        final calendar = find.byType(SeedDatePicker);
+        final height = tester.getSize(calendar).height;
+        await _tap(tester, month == 3 ? 'March 2026' : 'May 2026');
+        final wheel = tester.widget<SeedWheelPicker>(
+          find.byType(SeedWheelPicker),
+        );
+        expect(tester.getSize(calendar).height, height);
+        expect(tester.getSize(find.byType(SeedWheelPicker)).height, 308);
+        expect(wheel.scrollFogSize, 102);
+        expect(wheel.columns.first.width, greaterThanOrEqualTo(120));
+        expect(wheel.columns.last.width, greaterThanOrEqualTo(96));
+        expect(wheel.columns.first.alignment, AlignmentDirectional.centerEnd);
+        expect(wheel.columns.last.alignment, AlignmentDirectional.centerStart);
+        expect(find.bySemanticsLabel('Pick year'), findsOneWidget);
+        expect(find.bySemanticsLabel('Pick month'), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets('read-only month wheel navigates without selecting a date', (
+    tester,
+  ) async {
+    final views = <DateTime>[];
+    final selections = <DateTime?>[];
+    await tester.pumpWidget(
+      _host(
+        SeedDatePicker(
+          today: DateTime(2035, 4),
+          yearRange: (start: 2024, end: 2026),
+          readOnly: true,
+          onViewDateChange: views.add,
+          onValueChange: selections.add,
+        ),
+      ),
+    );
+    final height = tester.getSize(find.byType(SeedDatePicker)).height;
+    await _tap(tester, 'December 2026');
+    expect(
+      tester.widget<SeedWheelPicker>(find.byType(SeedWheelPicker)).readOnly,
+      isFalse,
+    );
+    await _tap(tester, 'November');
+    expect(tester.getSize(find.byType(SeedDatePicker)).height, height);
+    expect(views, isEmpty);
+    await _tap(tester, 'December 2026');
+    expect(views, [DateTime(2026, 11)]);
+    await _tap(tester, '15');
+    expect(selections, isEmpty);
+  });
+
+  testWidgets('custom wheels can navigate a read-only view immediately', (
+    tester,
+  ) async {
+    final views = <DateTime>[];
+    await tester.pumpWidget(
+      _host(
+        SeedDatePicker(
+          readOnly: true,
+          commitWheelOnClose: false,
+          today: DateTime(2010),
+          yearRange: (start: 2024, end: 2026),
+          onViewDateChange: views.add,
+          wheelBuilder: (context, props) {
+            expect(props.readOnly, isFalse);
+            expect(props.enabled, isTrue);
+            return TextButton(
+              onPressed: () => props.columns.first.onValueChange(2025),
+              child: const Text('Next year'),
+            );
+          },
+        ),
+      ),
+    );
+    await _tap(tester, 'January 2024');
+    await _tap(tester, 'Next year');
+    expect(views, [DateTime(2025)]);
+  });
+
   for (final layout in [
     SeedDatePickerLayout.month,
     SeedDatePickerLayout.week,

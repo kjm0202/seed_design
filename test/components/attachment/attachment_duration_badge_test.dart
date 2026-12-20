@@ -9,7 +9,7 @@ import 'package:seed_design/seed_design.dart';
 
 import '../../support/seed_test_host.dart';
 
-// React 3.5.0 / CSS 3.5.0: AttachmentInput·AttachmentDisplay ItemDurationBadge
+// React 3.6.2 / CSS 3.7.1: AttachmentInput·AttachmentDisplay ItemDurationBadge
 // and the representative badge's backdrop blur.
 void main() {
   Widget input(List<SeedAttachmentItem> items, {bool english = false}) {
@@ -39,12 +39,17 @@ void main() {
           Paint()..color = const Color(0xFF000000),
         );
       }
-      final image = await recorder.endRecording().toImage(80, 80);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(80, 80);
+      picture.dispose();
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
       image.dispose();
       return data!.buffer.asUint8List();
     });
-    return MemoryImage(bytes!);
+    // Start the decode outside fake async before Image resolves the provider.
+    final provider = MemoryImage(bytes!);
+    await precacheTestImage(provider);
+    return provider;
   }
 
   const boundaryKey = Key('boundary');
@@ -58,9 +63,6 @@ void main() {
           child: SeedAttachmentInput(items: [item], maxCount: 10),
         ),
       ),
-    );
-    await tester.runAsync(
-      () => precacheImage(item.imageProvider!, tester.element(thumbnailOf)),
     );
     await tester.pump();
     final origin = tester.getTopLeft(find.byKey(boundaryKey));

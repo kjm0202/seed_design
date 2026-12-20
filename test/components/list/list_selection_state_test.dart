@@ -117,7 +117,10 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await tester.pumpAndSettle();
     expect(checks, [true]);
-    expect(find.byIcon(Icons.indeterminate_check_box_rounded), findsOneWidget);
+    expect(
+      tester.widget<SeedCheckmark>(find.byType(SeedCheckmark).first).value,
+      isNull,
+    );
     await tester.tap(find.text('Toggle item'));
     await tester.pumpAndSettle();
     expect(switches, [false]);

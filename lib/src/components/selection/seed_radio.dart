@@ -43,8 +43,18 @@ class SeedRadio<T> extends StatefulWidget {
   /// Standalone value-change handler; group handling takes precedence.
   final ValueChanged<T?>? onChanged;
 
+  /// Called before a selection proposal, including reactivation of the
+  /// selected option. Arrow navigation does not trigger this callback.
+  final VoidCallback? onPressed;
+
   /// Optional visible text beside the mark.
   final String? label;
+
+  /// Decorative replacement for the selected dot.
+  final Widget? checkedIcon;
+
+  /// Decorative glyph inside an unselected ring. Defaults to an empty ring.
+  final Widget? uncheckedIcon;
 
   /// Mark size, medium by default.
   final SeedRadioSize size;
@@ -85,8 +95,11 @@ class SeedRadio<T> extends StatefulWidget {
     super.key,
     required this.value,
     this.groupValue,
+    this.onPressed,
     this.onChanged,
     this.label,
+    this.checkedIcon,
+    this.uncheckedIcon,
     this.size = SeedRadioSize.medium,
     this.weight = SeedLabelWeight.regular,
     this.customLabel,
@@ -122,7 +135,7 @@ class _SeedRadioState<T> extends State<SeedRadio<T>> with RadioClient<T> {
   bool get enabled =>
       widget.enabled &&
       _scopeEnabled &&
-      (_group != null || widget.onChanged != null);
+      (_group != null || widget.onChanged != null || widget.onPressed != null);
 
   @override
   void didChangeDependencies() {
@@ -161,7 +174,9 @@ class _SeedRadioState<T> extends State<SeedRadio<T>> with RadioClient<T> {
   bool get _isSelected =>
       widget.value == (_group != null ? _group!.groupValue : widget.groupValue);
   void _handleTap() {
-    if (!enabled || _isSelected) return;
+    if (!enabled) return;
+    widget.onPressed?.call();
+    if (_isSelected) return;
     (_group?.onChanged ?? widget.onChanged)?.call(widget.value);
   }
 
@@ -192,12 +207,16 @@ class _SeedRadioState<T> extends State<SeedRadio<T>> with RadioClient<T> {
               ? colors.stroke.neutralContrast
               : colors.stroke.neutralWeak);
 
-    final Color innerColor = !enabled
+    final Color innerColor = !_isSelected
+        ? (enabled ? colors.fg.placeholder : colors.fg.disabled)
+        : !enabled
         ? gray300
         : (widget.tone == SeedControlTone.brand
               ? colors.fg.onBrandSolid
               : colors.fg.onNeutralSolid);
 
+    final icon = _isSelected ? widget.checkedIcon : widget.uncheckedIcon;
+    final iconSize = widget.size.innerDiameter + (enabled ? 0 : 2);
     Widget mark(bool pressed, bool scalePressed) => SelectionMarkScale(
       size: Size.square(widget.size.diameter),
       pressed: scalePressed,
@@ -228,10 +247,24 @@ class _SeedRadioState<T> extends State<SeedRadio<T>> with RadioClient<T> {
               : Border.all(color: strokeColor),
         ),
         alignment: Alignment.center,
-        child: _isSelected
+        child: icon != null
+            ? SizedBox.square(
+                dimension: iconSize,
+                child: ExcludeFocus(
+                  child: IgnorePointer(
+                    child: ExcludeSemantics(
+                      child: IconTheme(
+                        data: IconThemeData(size: iconSize, color: innerColor),
+                        child: icon,
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            : _isSelected
             ? Container(
-                width: widget.size.innerDiameter + (enabled ? 0 : 2),
-                height: widget.size.innerDiameter + (enabled ? 0 : 2),
+                width: iconSize,
+                height: iconSize,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: innerColor,
@@ -247,7 +280,12 @@ class _SeedRadioState<T> extends State<SeedRadio<T>> with RadioClient<T> {
       // The control lays out at its official size with a 44px touch target.
       return SeedTouchTarget(
         key: _controlKey,
-        visualSize: Size.square(widget.size.diameter),
+        visualSize: Size(
+          widget.size.diameter,
+          widget.size == SeedRadioSize.medium
+              ? SeedDimension.x8
+              : SeedDimension.x9,
+        ),
         targetSize: const Size.square(44),
         child: SeedPressable(
           enabled: enabled,
@@ -357,12 +395,15 @@ class _SeedRadioState<T> extends State<SeedRadio<T>> with RadioClient<T> {
             focusedMark,
           const SizedBox(width: SeedDimension.x2),
           Flexible(
-            child:
-                widget.customLabel ??
-                Padding(
-                  padding: EdgeInsets.only(top: labelTop),
-                  child: Text(widget.label!, style: textStyle),
-                ),
+            child: widget.customLabel != null
+                ? DefaultTextStyle.merge(
+                    style: textStyle,
+                    child: widget.customLabel!,
+                  )
+                : Padding(
+                    padding: EdgeInsets.only(top: labelTop),
+                    child: Text(widget.label!, style: textStyle),
+                  ),
           ),
         ],
       ),
@@ -458,12 +499,30 @@ class SeedRadioGroup<T> extends StatelessWidget {
     value: groupValue,
     initialValue: defaultValue,
     builder: (context, value, setValue) => SeedFieldset(
-      label: label,
+      label: label == '' ? null : label,
       labelBold: labelWeight == SeedFieldLabelWeight.bold,
       description: description,
       errorMessage: invalid ? errorMessage : null,
-      indicator: indicator,
-      required: showRequiredIndicator,
+      indicator: indicator == null
+          ? null
+          : Flexible(
+              child: Padding(
+                padding: EdgeInsetsDirectional.only(
+                  start: MediaQuery.textScalerOf(context)
+                      .scale(SeedDimension.x1),
+                ),
+                child: DefaultTextStyle.merge(
+                  style: context.seedTypography.t4Regular.copyWith(
+                    height: 22 / 14,
+                    color: context.seedColor.fg.neutralSubtle,
+                  ),
+                  child: indicator!,
+                ),
+              ),
+            ),
+      required:
+          showRequiredIndicator &&
+          ((label?.isNotEmpty ?? false) || indicator != null),
       enabled: enabled,
       child: RadioGroup<T>(
         groupValue: value,
@@ -475,6 +534,7 @@ class SeedRadioGroup<T> extends StatelessWidget {
         // aria-labelledby name and aria-invalid into that node.
         child: Semantics(
           label: label,
+          enabled: enabled && SeedControlScope.enabledOf(context),
           validationResult: invalid
               ? SemanticsValidationResult.invalid
               : SemanticsValidationResult.none,

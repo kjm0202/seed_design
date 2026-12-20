@@ -37,6 +37,16 @@ double _contentHeight(WidgetTester tester) =>
     tester.getSize(find.byType(SeedCollapsibleContent)).height;
 
 void main() {
+  testWidgets('releasing controlled open restores the initial default', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_collapsible(open: false));
+    await tester.pumpWidget(_collapsible(open: false, defaultOpen: true));
+    await tester.pumpWidget(_collapsible(defaultOpen: true));
+    await tester.pumpAndSettle();
+    expect(_contentHeight(tester), 0);
+  });
+
   testWidgets('closed by default; the trigger opens and closes it', (
     tester,
   ) async {

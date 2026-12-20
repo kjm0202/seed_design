@@ -7,12 +7,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../foundations/dimensions/seed_dimension.dart';
 import '../../foundations/feedback/seed_scale_feedback.dart';
-import '../../foundations/gradient/seed_gradient.dart';
 import '../../foundations/motion/seed_motion.dart';
 import '../../foundations/radius/seed_radius.dart';
 import '../../foundations/typography/seed_typography.dart';
 import '../../theme/seed_theme.dart';
 import '../layout/seed_safe_area_x.dart';
+import 'seed_banner_feedback.dart';
 
 /// Tone options for [SeedPageBanner].
 enum SeedPageBannerTone {
@@ -61,6 +61,10 @@ class SeedPageBanner extends StatefulWidget {
   /// Invoked when the [linkText] action is pressed.
   final VoidCallback? onLinkTap;
 
+  /// Exposes [linkText] as a link to this URI instead of a button.
+  /// The application handles navigation in [onLinkTap].
+  final Uri? linkUrl;
+
   /// Enables an actionable banner surface; tapping it invokes this callback.
   final VoidCallback? onTap;
 
@@ -78,7 +82,7 @@ class SeedPageBanner extends StatefulWidget {
   /// With [open] set, the button requires [onDismiss] to be enabled.
   final bool dismissible;
 
-  /// Optional leading icon, drawn at a fixed 16 logical pixels and vertically
+  /// Decorative leading icon, drawn at a fixed 16 logical pixels and vertically
   /// centered on the first text line.
   final Widget? prefixIcon;
 
@@ -121,6 +125,7 @@ class SeedPageBanner extends StatefulWidget {
     this.description,
     this.linkText,
     this.onLinkTap,
+    this.linkUrl,
     this.onTap,
     this.onDismiss,
     this.open,
@@ -141,11 +146,6 @@ class SeedPageBanner extends StatefulWidget {
 
   bool get _isActionable => onTap != null;
 
-  /// (target height 40 - t3 line height 18) / 2, as in the official recipe.
-  /// The link target extends this far above and below its line box, while the
-  /// line box alone takes part in the layout.
-  static const double _linkTargetBleed = 11;
-
   Widget _scaleContent(Widget child) =>
       _isActionable ? SeedContentScale(child: child) : child;
 
@@ -158,10 +158,9 @@ class SeedPageBanner extends StatefulWidget {
     final hasCloseButton = dismissible || onDismiss != null;
     final dismissAction = open == null || onDismiss != null ? dismiss : null;
 
-    Widget independentCloseTarget(Widget child) {
-      if (dismissAction != null || !_isActionable) return child;
-      // Keep a pointer tap on the disabled close target from activating the
-      // surrounding banner. The close button has its own disabled semantics.
+    Widget independentTarget(VoidCallback? action, Widget child) {
+      if (action != null || !_isActionable) return child;
+      // Disabled child actions still own their taps, as in Lynx.
       return GestureDetector(
         behavior: HitTestBehavior.opaque,
         excludeFromSemantics: true,
@@ -198,12 +197,16 @@ class SeedPageBanner extends StatefulWidget {
               }
             : bgColor,
         gradient: tone == SeedPageBannerTone.magic
-            ? (isPressed
-                  ? SeedGradients.glowMagicPressed(isDark: colors.isDark)
-                  : SeedGradients.glowMagic(isDark: colors.isDark))
+            ? seedMagicBackground(pressed: isPressed, isDark: colors.isDark)
             : null,
       );
       final textScaler = MediaQuery.textScalerOf(context);
+      final t3LineHeight =
+          textScaler.scale(SeedFontSize.t3) *
+          (SeedLineHeight.t3 / SeedFontSize.t3);
+      final linkBleed = ((SeedDimension.x10 - t3LineHeight) / 2)
+          .clamp(0.0, SeedDimension.x4)
+          .toDouble();
       final t4LineHeight =
           textScaler.scale(SeedFontSize.t4) *
           (SeedLineHeight.t4 / SeedFontSize.t4);
@@ -214,7 +217,7 @@ class SeedPageBanner extends StatefulWidget {
       final firstLineCenter = SeedDimension.x2_5 + t4LineHeight / 2;
 
       // With neither close button nor chevron, the link's end bleed has no
-      // reserved slot to run into, so the content box gives up 11px of the
+      // reserved slot to run into, so the content box gives up part of the
       // end padding to hold it.
       final plainEnd = !hasCloseButton && !_isActionable;
       final body = Container(
@@ -222,16 +225,14 @@ class SeedPageBanner extends StatefulWidget {
         // with negative margins. Here the vertical padding lives on the text
         // and link line boxes instead, so the targets cannot make the banner
         // taller than its text, and the close target's 12px end bleed shrinks
-        // the end padding to 4px. The link's 11px inline bleed takes 11px of
+        // the end padding to 4px. The link's inline bleed takes part of
         // the start (and plain end) padding into the content box, which
         // spacers give back, so Flutter hit tests the bled target.
         padding: EdgeInsetsDirectional.only(
-          start: SeedDimension.x4 - _linkTargetBleed,
+          start: SeedDimension.x4 - linkBleed,
           end: hasCloseButton
               ? SeedDimension.x1
-              : (plainEnd
-                    ? SeedDimension.x4 - _linkTargetBleed
-                    : SeedDimension.x4),
+              : (plainEnd ? SeedDimension.x4 - linkBleed : SeedDimension.x4),
         ),
         // Always decorated, with an empty decoration when the bled layer
         // below paints the background, so Container builds the same tree
@@ -246,7 +247,7 @@ class SeedPageBanner extends StatefulWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const SizedBox(width: _linkTargetBleed),
+                  SizedBox(width: linkBleed),
                   if (prefixIcon != null) ...[
                     Padding(
                       // The 16px icon is centered on the first text line; it
@@ -261,23 +262,25 @@ class SeedPageBanner extends StatefulWidget {
                         ),
                         child: SizedBox.square(
                           dimension: SeedDimension.x4,
-                          child: prefixIcon!,
+                          child: ExcludeSemantics(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: prefixIcon!,
+                            ),
+                          ),
                         ),
                       ),
                     ),
                     const SizedBox(width: SeedDimension.x2),
                   ],
                   Expanded(
-                    // css `margin: -11px; padding: 11px` on the link: the
-                    // Wrap runs 11px past both content edges, and every item
-                    // pads 11px back inline, so text and line breaks stay
-                    // where they were while the link target bleeds 11px.
+                    // Pad each item back inline to preserve the text edges.
                     child: _Bleed(
-                      horizontal: _linkTargetBleed,
+                      horizontal: linkBleed,
                       child: Wrap(
                         alignment: WrapAlignment.spaceBetween,
                         // The official 6px gap, less both items' inline bleed.
-                        spacing: SeedDimension.x1_5 - _linkTargetBleed * 2,
+                        spacing: SeedDimension.x1_5 - linkBleed * 2,
                         // The official 6px gap, less the vertical padding the
                         // text and link line boxes carry so their targets stay
                         // hittable without growing the banner.
@@ -285,8 +288,8 @@ class SeedPageBanner extends StatefulWidget {
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: _linkTargetBleed,
+                            padding: EdgeInsets.symmetric(
+                              horizontal: linkBleed,
                               vertical: SeedDimension.x2_5,
                             ),
                             child: Text.rich(
@@ -316,26 +319,43 @@ class SeedPageBanner extends StatefulWidget {
                             ),
                           ),
                           if (linkText != null)
-                            // css pads the link 11px on every side, so its
-                            // target is 40px per line and grows with the
-                            // label's lines. Only the label plus the x2_5
-                            // line padding joins the layout; the target bleeds
-                            // the remaining 1px above and below.
+                            // Keep the line padding in layout even when enlarged
+                            // text needs less padding to reach the 40dp target.
                             _Bleed(
-                              vertical: _linkTargetBleed - SeedDimension.x2_5,
-                              child: SeedPressable(
-                                semanticsLabel: linkText,
-                                focusRingInside: true,
-                                onTap: onLinkTap,
-                                builder: (context, linkPressed) => Padding(
-                                  padding: const EdgeInsets.all(
-                                    _linkTargetBleed,
+                              vertical: math.max(
+                                0,
+                                linkBleed - SeedDimension.x2_5,
+                              ),
+                              child: Padding(
+                                padding: EdgeInsets.symmetric(
+                                  vertical: math.max(
+                                    0,
+                                    SeedDimension.x2_5 - linkBleed,
                                   ),
-                                  child: Text(
-                                    linkText!,
-                                    style: typography.t3Bold.copyWith(
-                                      color: fgColor,
-                                    ),
+                                ),
+                                child: independentTarget(
+                                  onLinkTap,
+                                  SeedPressable(
+                                    semanticsLabel: linkText,
+                                    semanticsLinkUrl: linkUrl,
+                                    semanticButton: linkUrl == null,
+                                    paintFocusRing: false,
+                                    onTap: onLinkTap,
+                                    builder: (context, _) =>
+                                        seedBannerFocusRing(
+                                          context,
+                                          radius: SeedBorderRadius.r1,
+                                          inside: true,
+                                          child: Padding(
+                                            padding: EdgeInsets.all(linkBleed),
+                                            child: Text(
+                                              linkText!,
+                                              style: typography.t3Bold.copyWith(
+                                                color: fgColor,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                   ),
                                 ),
                               ),
@@ -360,7 +380,7 @@ class SeedPageBanner extends StatefulWidget {
                       ),
                     )
                   else
-                    const SizedBox(width: _linkTargetBleed),
+                    SizedBox(width: linkBleed),
                 ],
               ),
             ),
@@ -385,7 +405,8 @@ class SeedPageBanner extends StatefulWidget {
                 // the link's. The target still paints all 40px.
                 width: SeedDimension.x10 - SeedDimension.x1,
                 height: SeedDimension.x10,
-                child: independentCloseTarget(
+                child: independentTarget(
+                  dismissAction,
                   OverflowBox(
                     alignment: AlignmentDirectional.centerEnd,
                     minWidth: SeedDimension.x10,
@@ -396,25 +417,29 @@ class SeedPageBanner extends StatefulWidget {
                         SeedLabel.close,
                       ),
                       behavior: HitTestBehavior.opaque,
-                      focusBorderRadius: SeedBorderRadius.r2,
-                      focusRingInside: true,
+                      paintFocusRing: false,
                       onTap: dismissAction,
-                      builder: (context, isClosePressed) => AnimatedContainer(
-                        duration: SeedDuration.colorTransition,
-                        curve: SeedCurves.easing,
-                        width: SeedDimension.x10,
-                        height: SeedDimension.x10,
-                        decoration: BoxDecoration(
-                          color: isClosePressed
-                              ? colors.bg.transparentPressed
-                              : colors.bg.transparent,
-                          borderRadius: SeedBorderRadius.r2,
-                        ),
-                        child: Center(
-                          child: Icon(
-                            Icons.close_rounded,
-                            size: SeedDimension.x4,
-                            color: iconColor,
+                      builder: (context, isClosePressed) => seedBannerFocusRing(
+                        context,
+                        radius: SeedBorderRadius.r2,
+                        inside: true,
+                        child: AnimatedContainer(
+                          duration: SeedDuration.colorTransition,
+                          curve: SeedCurves.easing,
+                          width: SeedDimension.x10,
+                          height: SeedDimension.x10,
+                          decoration: BoxDecoration(
+                            color: isClosePressed
+                                ? colors.bg.transparentPressed
+                                : colors.bg.transparent,
+                            borderRadius: SeedBorderRadius.r2,
+                          ),
+                          child: Center(
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: SeedDimension.x4,
+                              color: iconColor,
+                            ),
                           ),
                         ),
                       ),
@@ -454,7 +479,13 @@ class SeedPageBanner extends StatefulWidget {
       return SeedPressable(
         onTap: onTap,
         enableScale: false,
-        builder: (context, isPressed) => content(isPressed),
+        paintFocusRing: false,
+        builder: (context, isPressed) => seedBannerFocusRing(
+          context,
+          radius: BorderRadius.zero,
+          inside: true,
+          child: content(isPressed),
+        ),
       );
     }
 

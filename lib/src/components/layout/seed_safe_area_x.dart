@@ -7,6 +7,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, LogicalKeyboardKey;
 
 /// Physical left and right safe-area insets, matching CSS
 /// `--seed-safe-area-left` / `--seed-safe-area-right`.
@@ -265,7 +267,8 @@ class SeedSafeAreaXFocusReveal extends StatelessWidget {
 
   // Kept in the tree at zero insets too, so neither a rotation that changes
   // the insets nor toggling extendSafeAreaX rebuilds the child's subtree and
-  // drops its focus. At zero insets it never scrolls.
+  // drops its focus. Tab can enter a strip from either end. Flutter's
+  // directional reveal can leave the opposite end entirely offscreen.
   @override
   Widget build(BuildContext context) {
     return Builder(
@@ -274,7 +277,13 @@ class SeedSafeAreaXFocusReveal extends StatelessWidget {
         skipTraversal: true,
         includeSemantics: false,
         onFocusChange: (focused) {
-          if (!focused || insets.isZero) return;
+          if (!focused) return;
+          if (insets.isZero &&
+              !HardwareKeyboard.instance.isLogicalKeyPressed(
+                LogicalKeyboardKey.tab,
+              )) {
+            return;
+          }
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!boxContext.mounted) return;
             final direction = Directionality.of(boxContext);

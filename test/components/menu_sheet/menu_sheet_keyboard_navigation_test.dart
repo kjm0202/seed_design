@@ -6,6 +6,63 @@ import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
 void main() {
+  testWidgets(
+    'untitled dialog names itself and items override group alignment',
+    (tester) async {
+      const first = SeedMenuItemData(label: 'Left');
+      const second = SeedMenuItemData(label: 'Center');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showSeedMenuSheet<void>(
+                  context: context,
+                  semanticsLabel: 'Post actions',
+                  labelAlign: TextAlign.center,
+                  groupLabelAlignments: const [TextAlign.start],
+                  itemLabelAlignments: const {second: TextAlign.center},
+                  groups: const [
+                    SeedMenuGroupData(items: [first, second]),
+                  ],
+                ),
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Post actions'), findsOneWidget);
+      expect(find.text('Post actions'), findsNothing);
+      expect(tester.widget<Text>(find.text('Left')).textAlign, TextAlign.start);
+      expect(
+        tester.widget<Text>(find.text('Center')).textAlign,
+        TextAlign.center,
+      );
+      for (final (label, top, bottom) in [
+        ('Left', 16.0, 0.0),
+        ('Center', 0.0, 16.0),
+      ]) {
+        final row = tester.widget<SeedPressable>(
+          find.ancestor(
+            of: find.text(label),
+            matching: find.byType(SeedPressable),
+          ),
+        );
+        expect(row.focusRingInside, isTrue);
+        expect(
+          row.focusBorderRadius,
+          BorderRadius.vertical(
+            top: Radius.circular(top),
+            bottom: Radius.circular(bottom),
+          ),
+        );
+      }
+    },
+  );
+
   testWidgets('Tab reveals and focuses the hidden MenuSheet close action', (
     tester,
   ) async {
@@ -30,6 +87,10 @@ void main() {
                       SeedMenuItemData(
                         label: 'Action',
                         onTap: () => selected++,
+                      ),
+                      SeedMenuItemData(
+                        label: 'Another action',
+                        onTap: () => selected += 10,
                       ),
                     ],
                   ),
@@ -59,8 +120,18 @@ void main() {
     await tester.pumpAndSettle();
     expect(selected, 1);
 
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.pumpAndSettle();
+    Future<FocusNode?> move({bool reverse = false}) async {
+      if (reverse) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      if (reverse) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      return primaryFocus;
+    }
+
+    final first = primaryFocus;
+    final last = await move();
+    expect(last, isNot(same(first)));
+    final dismiss = await move();
     expect(tester.getBottomRight(close).dy, lessThanOrEqualTo(700 - 24));
     final closeWasVisible = find
         .text('Dismiss choices')
@@ -72,6 +143,10 @@ void main() {
         .getSemanticsData()
         .flagsCollection
         .isFocused;
+    expect(await move(), same(first));
+    expect(await move(reverse: true), same(dismiss));
+    expect(await move(reverse: true), same(last));
+    expect(await move(), same(dismiss));
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(selected, 1);

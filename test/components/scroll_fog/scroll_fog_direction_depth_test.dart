@@ -32,6 +32,28 @@ Future<List<int>> _sampleAlpha(WidgetTester tester, List<Offset> points) async {
 }
 
 void main() {
+  testWidgets('scroll body bottom fog has a linear midpoint', (tester) async {
+    await tester.pumpWidget(
+      seedAppCentered(
+        const RepaintBoundary(
+          key: _imageKey,
+          child: SizedBox(
+            width: 100,
+            height: 100,
+            child: SeedScrollArea(
+              color: Colors.white,
+              fogSize: 48,
+              child: SizedBox(height: 200),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final samples = await _sampleAlpha(tester, const [Offset(50, 76)]);
+    expect(samples.single, closeTo(128, 5));
+  });
+
   testWidgets('keeps keyed draft and focus as fog edges change', (
     tester,
   ) async {

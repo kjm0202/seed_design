@@ -6,6 +6,9 @@ import '../../theme/seed_theme.dart';
 import 'seed_divider.dart';
 import 'seed_scroll_fog.dart';
 
+/// Physical directions in which the viewport can still scroll.
+typedef SeedScrollVisibility = ({bool top, bool bottom, bool left, bool right});
+
 /// Scroll surface with reserved fog padding and a divider after leaving the top.
 class SeedScrollArea extends StatefulWidget {
   /// Creates a scroll view with optional fog, a scrolled divider, and focus.
@@ -24,6 +27,7 @@ class SeedScrollArea extends StatefulWidget {
     this.showFog = true,
     this.fogOnlyWhenScrollable = false,
     this.focusableWhenScrollable = false,
+    this.onVisibilityChange,
   });
 
   /// Content of the single-child scroll view.
@@ -61,6 +65,12 @@ class SeedScrollArea extends StatefulWidget {
   /// Makes an overflowing area a keyboard stop, as browsers do for scrollers.
   /// Tracks overflow even when [fogOnlyWhenScrollable] is false.
   final bool focusableWhenScrollable;
+
+  /// Reports the initial scrollable directions and changes after layout.
+  /// Independent of fog placement. The inactive axis always reports false.
+  /// Replacing the callback alone does not repeat an unchanged value.
+  final ValueChanged<SeedScrollVisibility>? onVisibilityChange;
+
   @override
   State<SeedScrollArea> createState() => _SeedScrollAreaState();
 }
@@ -71,7 +81,12 @@ class _SeedScrollAreaState extends State<SeedScrollArea> {
   bool _positionSyncScheduled = false;
   bool _scrolled = false;
   bool _overflow = false;
+  final _focusNode = FocusNode(debugLabel: 'SeedScrollArea');
   bool _focused = false;
+  SeedScrollVisibility? _visibility;
+
+  bool get _observesPosition =>
+      widget.showScrolledDivider || widget.onVisibilityChange != null;
   double _reservedFogExtent = 0;
 
   bool get _tracksOverflow =>
@@ -141,6 +156,9 @@ class _SeedScrollAreaState extends State<SeedScrollArea> {
         notification.metrics.axis == widget.direction) {
       _updateOverflow(notification.metrics);
       _updateDivider();
+      // Flutter dispatches metrics after layout in a microtask. A resize
+      // without a change in pixels may never schedule another frame.
+      _notifyVisibility(notification.metrics);
     }
     return false;
   }
@@ -151,6 +169,33 @@ class _SeedScrollAreaState extends State<SeedScrollArea> {
         metrics.maxScrollExtent - metrics.minScrollExtent >
         (widget.fogOnlyWhenScrollable ? _reservedFogExtent + .01 : 0);
     if (_overflow != overflow) setState(() => _overflow = overflow);
+  }
+
+  void _handleScroll() {
+    if (widget.onVisibilityChange != null) _schedulePositionSync();
+    _updateDivider();
+  }
+
+  void _notifyVisibility(ScrollMetrics metrics) {
+    final notify = widget.onVisibilityChange;
+    if (notify == null) return;
+    final scrollable = metrics.maxScrollExtent > metrics.minScrollExtent;
+    final before = scrollable && metrics.extentBefore > 0;
+    final after = scrollable && metrics.extentAfter >= 1;
+    final direction = metrics.axisDirection;
+    final next = (
+      top: direction == AxisDirection.down && before,
+      bottom: direction == AxisDirection.down && after,
+      left:
+          direction == AxisDirection.right && before ||
+          direction == AxisDirection.left && after,
+      right:
+          direction == AxisDirection.right && after ||
+          direction == AxisDirection.left && before,
+    );
+    if (_visibility == next) return;
+    _visibility = next;
+    notify(next);
   }
 
   void _updateDivider() {
@@ -174,9 +219,9 @@ class _SeedScrollAreaState extends State<SeedScrollArea> {
   Widget _observePosition(BuildContext context) {
     final position = Scrollable.of(context).position;
     if (_position != position) {
-      if (widget.showScrolledDivider) {
-        _position?.removeListener(_updateDivider);
-        position.addListener(_updateDivider);
+      if (_observesPosition) {
+        _position?.removeListener(_handleScroll);
+        position.addListener(_handleScroll);
       }
       _position = position;
       _schedulePositionSync();
@@ -185,8 +230,7 @@ class _SeedScrollAreaState extends State<SeedScrollArea> {
   }
 
   void _schedulePositionSync() {
-    if (_positionSyncScheduled ||
-        (!_tracksOverflow && !widget.showScrolledDivider)) {
+    if (_positionSyncScheduled || (!_tracksOverflow && !_observesPosition)) {
       return;
     }
     _positionSyncScheduled = true;
@@ -194,7 +238,10 @@ class _SeedScrollAreaState extends State<SeedScrollArea> {
       _positionSyncScheduled = false;
       final position = _position;
       if (!mounted || position == null) return;
-      if (position.haveDimensions) _updateOverflow(position);
+      if (position.haveDimensions) {
+        _updateOverflow(position);
+        _notifyVisibility(position);
+      }
       _updateDivider();
     });
   }
@@ -209,17 +256,21 @@ class _SeedScrollAreaState extends State<SeedScrollArea> {
         WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
       }
     }
-    if (oldWidget.showScrolledDivider != widget.showScrolledDivider) {
-      if (widget.showScrolledDivider) {
-        _position?.addListener(_updateDivider);
+    final observed =
+        oldWidget.showScrolledDivider || oldWidget.onVisibilityChange != null;
+    if (observed != _observesPosition) {
+      if (_observesPosition) {
+        _position?.addListener(_handleScroll);
       } else {
-        _position?.removeListener(_updateDivider);
-        _scrolled = false;
+        _position?.removeListener(_handleScroll);
       }
     }
+    if (!widget.showScrolledDivider) _scrolled = false;
+    if (widget.onVisibilityChange == null) _visibility = null;
     // Reattaching an existing position can change pixels without a notification.
     if (oldWidget.controller != widget.controller ||
         oldWidget.showScrolledDivider != widget.showScrolledDivider ||
+        oldWidget.onVisibilityChange != widget.onVisibilityChange ||
         oldWidget.focusableWhenScrollable != widget.focusableWhenScrollable ||
         oldWidget.fogOnlyWhenScrollable != widget.fogOnlyWhenScrollable) {
       _schedulePositionSync();
@@ -228,7 +279,8 @@ class _SeedScrollAreaState extends State<SeedScrollArea> {
 
   @override
   void dispose() {
-    if (widget.showScrolledDivider) _position?.removeListener(_updateDivider);
+    _focusNode.dispose();
+    if (_observesPosition) _position?.removeListener(_handleScroll);
     if (widget.controller == null) _controller.dispose();
     super.dispose();
   }
@@ -261,14 +313,22 @@ class _SeedScrollAreaState extends State<SeedScrollArea> {
     return NotificationListener<ScrollMetricsNotification>(
       onNotification: _metricsChanged,
       child: Stack(
+        // The viewport must cover the allocated area, even for narrow content.
+        // Otherwise dragging the blank part reaches the enclosing scrollable.
+        fit: StackFit.passthrough,
         children: [
           ScrollConfiguration(
             behavior: ScrollConfiguration.of(context)
                 .copyWith(scrollbars: !widget.hideScrollbar),
             child: Focus(
+              focusNode: _focusNode,
               canRequestFocus: widget.focusableWhenScrollable && _overflow,
               skipTraversal: !(widget.focusableWhenScrollable && _overflow),
-              onFocusChange: (value) => setState(() => _focused = value),
+              onFocusChange: (_) {
+                if (_focused != _focusNode.hasPrimaryFocus) {
+                  setState(() => _focused = _focusNode.hasPrimaryFocus);
+                }
+              },
               onKeyEvent: _handleKey,
               child: SingleChildScrollView(
                 controller: _controller,
@@ -315,6 +375,7 @@ class _SeedScrollAreaState extends State<SeedScrollArea> {
                   ? _sizeFor(placement)
                   : null,
               child: SeedScrollFog(
+                linear: placement == SeedScrollFogPlacement.bottom,
                 placement: placement,
                 size: _sizeFor(placement),
                 color: widget.color ?? context.seedColor.bg.layerFloating,

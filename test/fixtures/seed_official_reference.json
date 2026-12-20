@@ -1,7 +1,7 @@
 {
   "upstream": "https://github.com/daangn/seed-design",
-  "tag": "@seed-design/css@3.5.0",
-  "revision": "c62593c16a87e1bed420745c9b037167435005eb",
+  "tag": "@seed-design/css@3.7.1",
+  "revision": "0480e4c1ccfa7d2455b5800735b1d0c9c02a8217",
   "sources": [
     "packages/rootage/color.yaml",
     "packages/rootage/dimension.yaml",
@@ -9,6 +9,7 @@
     "packages/rootage/font-size.yaml",
     "packages/rootage/font-weight.yaml",
     "packages/rootage/gradient.yaml",
+    "packages/rootage/haptic.yaml",
     "packages/rootage/line-height.yaml",
     "packages/rootage/radius.yaml",
     "packages/rootage/scale.yaml",
@@ -1536,6 +1537,111 @@
             "position": 1
           }
         ]
+      }
+    },
+    "$haptic.primitive.soft-weak": {
+      "default": {
+        "type": "haptic",
+        "value": {
+          "sharpness": 0.15,
+          "intensity": 0.3
+        }
+      }
+    },
+    "$haptic.primitive.soft-medium": {
+      "default": {
+        "type": "haptic",
+        "value": {
+          "sharpness": 0.15,
+          "intensity": 0.6
+        }
+      }
+    },
+    "$haptic.primitive.soft-strong": {
+      "default": {
+        "type": "haptic",
+        "value": {
+          "sharpness": 0.15,
+          "intensity": 1.0
+        }
+      }
+    },
+    "$haptic.primitive.regular-weak": {
+      "default": {
+        "type": "haptic",
+        "value": {
+          "sharpness": 0.5,
+          "intensity": 0.3
+        }
+      }
+    },
+    "$haptic.primitive.regular-medium": {
+      "default": {
+        "type": "haptic",
+        "value": {
+          "sharpness": 0.5,
+          "intensity": 0.6
+        }
+      }
+    },
+    "$haptic.primitive.regular-strong": {
+      "default": {
+        "type": "haptic",
+        "value": {
+          "sharpness": 0.5,
+          "intensity": 1.0
+        }
+      }
+    },
+    "$haptic.primitive.sharp-weak": {
+      "default": {
+        "type": "haptic",
+        "value": {
+          "sharpness": 0.9,
+          "intensity": 0.3
+        }
+      }
+    },
+    "$haptic.primitive.sharp-medium": {
+      "default": {
+        "type": "haptic",
+        "value": {
+          "sharpness": 0.9,
+          "intensity": 0.6
+        }
+      }
+    },
+    "$haptic.primitive.sharp-strong": {
+      "default": {
+        "type": "haptic",
+        "value": {
+          "sharpness": 0.9,
+          "intensity": 1.0
+        }
+      }
+    },
+    "$haptic.preset.selection": {
+      "default": {
+        "type": "haptic",
+        "value": {
+          "system": "selection"
+        }
+      }
+    },
+    "$haptic.preset.success": {
+      "default": {
+        "type": "haptic",
+        "value": {
+          "system": "success"
+        }
+      }
+    },
+    "$haptic.preset.error": {
+      "default": {
+        "type": "haptic",
+        "value": {
+          "system": "error"
+        }
       }
     },
     "$line-height.t1": {
@@ -7117,7 +7223,7 @@
       "tone=neutral": {
         "enabled": {
           "track": {
-            "color": "$color.palette.gray-200"
+            "color": "$color.bg.neutral-weak-alpha"
           },
           "range": {
             "color": "$color.palette.gray-500"
@@ -8892,7 +8998,6 @@
       "base": {
         "enabled": {
           "root": {
-            "color": "$color.bg.layer-default",
             "strokeBottomWidth": "1px",
             "strokeColor": "$color.stroke.neutral-muted"
           },

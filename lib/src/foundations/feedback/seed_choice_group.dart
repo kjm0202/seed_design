@@ -3,8 +3,17 @@ import 'package:flutter/services.dart';
 
 /// Internal keyboard policy shared by tabs, segments and bottom navigation.
 /// Only the selected choice is in the Tab order; arrows wrap and skip disabled
-/// items. Focus and selection always move together.
+/// items. Moving focus proposes a selection that the parent may reject.
 class SeedChoiceGroup extends StatefulWidget {
+  /// Distinguishes equal values by their occurrence in display order.
+  static List<Object> idsFor(Iterable<Object?> values) {
+    final counts = <Object?, int>{};
+    return [
+      for (final value in values)
+        (value, counts.update(value, (n) => n + 1, ifAbsent: () => 0)),
+    ];
+  }
+
   /// Index of the active choice; an invalid or disabled index moves the Tab stop to the first enabled choice.
   final int selectedIndex;
 
@@ -120,7 +129,10 @@ class _SeedChoiceGroupState extends State<SeedChoiceGroup> {
       if (widget.enabled[next]) {
         _nodes[next].requestFocus();
         if (widget.revealOnMove) {
-          Scrollable.ensureVisible(_nodes[next].context!);
+          // Reveal only the clipped portion, including SeedPressable's
+          // 2px focus ring and its 2px gap.
+          final target = _nodes[next].context?.findRenderObject();
+          target?.showOnScreen(rect: target.paintBounds.inflate(4));
         }
         widget.onFocusMoved?.call(next);
         widget.onSelected(next);
@@ -132,6 +144,8 @@ class _SeedChoiceGroupState extends State<SeedChoiceGroup> {
 
   @override
   Widget build(BuildContext context) {
+    final focused = FocusManager.instance.primaryFocus;
+    final hadFocus = _nodes.contains(focused);
     final ids =
         widget.itemIds ?? List<int>.generate(widget.enabled.length, (i) => i);
     final nextNodes = <Object, FocusNode>{
@@ -150,6 +164,23 @@ class _SeedChoiceGroupState extends State<SeedChoiceGroup> {
         : widget.enabled.indexOf(true);
     for (var i = 0; i < _nodes.length; i++) {
       _nodes[i].skipTraversal = i != entry;
+    }
+    // Only recover a lost choice. A controlled parent may keep a different
+    // selection while the user continues navigating with the keyboard.
+    if (focused != null && hadFocus && entry >= 0) {
+      final index = _nodes.indexOf(focused);
+      if (index < 0 || !widget.enabled[index]) {
+        final target = _nodes[entry];
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_nodes.contains(target) || target.skipTraversal) {
+            return;
+          }
+          final current = FocusManager.instance.primaryFocus;
+          if (current == null || current == focused) {
+            target.requestFocus();
+          }
+        });
+      }
     }
     return FocusTraversalGroup(
       child: Focus(

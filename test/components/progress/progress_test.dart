@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' show ImageByteFormat, SemanticsRole;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/rendering.dart'
     show RenderCustomPaint, RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,102 @@ import 'package:seed_design/seed_design.dart';
 import '../../support/seed_test_host.dart';
 
 void main() {
+  testWidgets('accessibility retains fractional progress until completion', (
+    tester,
+  ) async {
+    final indicator = find
+        .descendant(
+          of: find.byType(SeedProgressCircle),
+          matching: find.byType(Semantics),
+        )
+        .first;
+    for (final (value, expected) in [
+      (0.003, '0.3'),
+      (0.29, '29'),
+      (0.996, '99.6'),
+      (0.9999999999999999, '99.99999999999999'),
+      (1.0, '100'),
+    ]) {
+      await tester.pumpWidget(
+        seedAppCentered(SeedProgressCircle(value: value)),
+      );
+      expect(tester.getSemantics(indicator).value, expected);
+    }
+  });
+
+  testWidgets('accessibility maps fractions to the requested units', (
+    tester,
+  ) async {
+    for (final (fraction, override, expected) in [
+      (-0.1, null, '20'),
+      (0.5, null, '40'),
+      (0.51, null, '40.4'),
+      (1.1, null, '60'),
+      (0.5, '50%', '50%'),
+      (null, null, 'loading...'),
+    ]) {
+      await tester.pumpWidget(
+        seedAppCentered(
+          SeedProgressCircle(
+            value: fraction,
+            minValue: 20,
+            maxValue: 60,
+            semanticsValue: override,
+          ),
+        ),
+      );
+      final data = tester
+          .getSemantics(
+            find
+                .descendant(
+                  of: find.byType(SeedProgressCircle),
+                  matching: find.byType(Semantics),
+                )
+                .first,
+          )
+          .getSemanticsData();
+      expect(data.value, expected);
+      expect(data.minValue, fraction == null ? isNull : '20');
+      expect(data.maxValue, fraction == null ? isNull : '60');
+    }
+  });
+
+  for (final dark in [false, true]) {
+    testWidgets('neutral track uses the theme alpha in dark mode $dark', (
+      tester,
+    ) async {
+      const key = Key('transparent track');
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: (dark ? SeedThemeData.dark() : SeedThemeData.light())
+              .toThemeData(),
+          home: const Center(
+            child: RepaintBoundary(
+              key: key,
+              child: SeedProgressCircle(value: 0, size: 40),
+            ),
+          ),
+        ),
+      );
+      final capture = find.byKey(key);
+      final expected = tester.element(capture).seedColor.bg.neutralWeakAlpha;
+      final box = tester.renderObject<RenderRepaintBoundary>(capture);
+      final alpha = await tester.runAsync(() async {
+        final image = await box.toImage();
+        try {
+          final pixels = (await image.toByteData(
+            format: ImageByteFormat.rawRgba,
+          ))!;
+          return pixels.getUint8((2 * image.width + 20) * 4 + 3);
+        } finally {
+          image.dispose();
+        }
+      });
+      expect(alpha, closeTo(expected.a * 255, 1));
+      expect(alpha, lessThan(255));
+    });
+  }
+
   group('progress circle paint bounds', () {
     for (final (size, strokeWidth, pixelRatio, value, color, trackColor) in [
       (40.0, null, 2.0, 1.0, Colors.black, Colors.transparent),
@@ -113,7 +210,10 @@ void main() {
                     .first,
               )
               .getSemanticsData();
-          expect(data.role, SemanticsRole.loadingSpinner);
+          expect(
+            data.role,
+            kIsWeb ? SemanticsRole.status : SemanticsRole.loadingSpinner,
+          );
           expect(data.value, 'loading...');
           expect(data.minValue, isNull);
           expect(data.maxValue, isNull);

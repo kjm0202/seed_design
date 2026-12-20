@@ -105,29 +105,33 @@ class SeedContentPlaceholder extends StatelessWidget {
                   ? constraints.maxHeight * 0.5
                   : 32.0);
           final assetWidth = iconSize ?? assetHeight.clamp(16.0, 160.0);
-          return Center(
-            child: SizedBox(
-              width: assetWidth,
-              height: assetHeight,
-              child: FittedBox(
-                fit: BoxFit.contain,
-                child: SizedBox.square(
-                  dimension: 64,
-                  child: IconTheme(
-                    data: IconThemeData(color: fgColor, size: 64),
-                    child:
-                        icon ??
-                        CustomPaint(
-                          painter: _SeedContentPlaceholderPainter(
-                            type,
-                            fgColor,
-                          ),
-                        ),
-                  ),
+          final asset = SizedBox(
+            width: assetWidth,
+            height: assetHeight,
+            child: FittedBox(
+              fit: BoxFit.contain,
+              child: SizedBox.square(
+                dimension: 64,
+                child: IconTheme(
+                  data: IconThemeData(color: fgColor, size: 64),
+                  child:
+                      icon ??
+                      CustomPaint(
+                        painter: _SeedContentPlaceholderPainter(type, fgColor),
+                      ),
                 ),
               ),
             ),
           );
+          if (iconSize == null && constraints.maxWidth < 16) {
+            return Center(
+              child: SizedBox(
+                height: assetHeight,
+                child: OverflowBox(minWidth: 16, maxWidth: 16, child: asset),
+              ),
+            );
+          }
+          return Center(child: asset);
         },
       ),
     );
@@ -146,6 +150,7 @@ class _SeedContentPlaceholderPainter extends CustomPainter {
     final paint = Paint()..color = color;
     final stroke = Paint()
       ..color = color
+      ..strokeWidth = 1
       ..style = PaintingStyle.stroke;
     for (final path in _contentPlaceholderPaths[type]!) {
       canvas.drawPath(path, paint);

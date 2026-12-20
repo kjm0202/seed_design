@@ -11,7 +11,66 @@ import 'package:seed_design/seed_design.dart';
 import '../../support/seed_test_host.dart';
 
 void main() {
+  group('Content placeholder', () {
+    testWidgets('a narrow placeholder clips the centered minimum asset width', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        seedAppCentered(
+          const SeedContentPlaceholder(
+            width: 12,
+            height: 80,
+            type: SeedContentPlaceholderType.car,
+          ),
+        ),
+      );
+      final root = find.byType(SeedContentPlaceholder);
+      final asset = find.descendant(of: root, matching: find.byType(FittedBox));
+      expect(tester.getSize(root), const Size(12, 80));
+      expect(tester.getSize(asset), const Size(16, 40));
+      expect(tester.getCenter(asset), tester.getCenter(root));
+    });
+
+    testWidgets('the preset outline scales with the illustration', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        seedAppCentered(const SeedContentPlaceholder(width: 256, height: 256)),
+      );
+      final drawing = find.descendant(
+        of: find.byType(SeedContentPlaceholder),
+        matching: find.byType(CustomPaint),
+      );
+      expect(
+        drawing,
+        paints
+          ..path(style: PaintingStyle.fill)
+          ..path(style: PaintingStyle.stroke, strokeWidth: 1),
+      );
+    });
+  });
+
   group('Image providers', () {
+    testWidgets('an empty description marks a frame image decorative', (
+      tester,
+    ) async {
+      final provider = _ControlledImage();
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedImageFrame(imageProvider: provider, semanticLabel: ''),
+        ),
+      );
+      final pixel = _solidPixel(Colors.red);
+      addTearDown(pixel.dispose);
+      provider.stream.emit(pixel);
+      await tester.pump();
+      expect(find.byType(RawImage), findsOneWidget);
+      expect(
+        tester.widget<Image>(find.byType(Image)).excludeFromSemantics,
+        isTrue,
+      );
+    });
+
     testWidgets(
       'fallback shows until the first frame unless a loading widget is supplied',
       (tester) async {
@@ -98,6 +157,68 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('loading status follows only the mounted request', (
+      tester,
+    ) async {
+      final a = _ControlledImage();
+      final b = _ControlledImage();
+      final pending = _ControlledImage();
+      final pixel = _solidPixel(Colors.red);
+      addTearDown(pixel.dispose);
+      final events = <String>[];
+
+      Widget subject(String name, ImageProvider? provider) => seedAppSized(
+        SeedImageFrame(
+          imageProvider: provider,
+          fallback: const Text('Unavailable'),
+          onLoadingStatusChange: (status) => events.add('$name ${status.name}'),
+          onLoad: () => events.add('$name onLoad'),
+          onError: (_, _) => events.add('$name onError'),
+        ),
+      );
+
+      await tester.pumpWidget(subject('missing', null));
+      await tester.pumpWidget(subject('missing', null));
+      expect(events, ['missing error']);
+      events.clear();
+
+      await tester.pumpWidget(subject('A', a));
+      await tester.pumpWidget(subject('B', b));
+      await tester.pumpWidget(subject('updated', b));
+      a.stream.emit(pixel);
+      await tester.pump();
+      expect(events, ['A loading', 'B loading']);
+      events.clear();
+
+      b.stream.fail('failure');
+      await tester.pump();
+      b.stream.fail('duplicate');
+      await tester.pump();
+      expect(events, ['updated onError', 'updated error']);
+      events.clear();
+
+      // Returning to A creates a new request with a synchronous cache hit.
+      await tester.pumpWidget(subject('cached', a));
+      a.stream.emit(pixel);
+      await tester.pump();
+      expect(events, ['cached onLoad', 'cached loaded']);
+      events.clear();
+
+      final fresh = _ControlledImage();
+      await tester.pumpWidget(subject('fresh', fresh));
+      fresh.stream.emit(pixel);
+      await tester.pump();
+      expect(events, ['fresh loading', 'fresh onLoad', 'fresh loaded']);
+      events.clear();
+
+      await tester.pumpWidget(subject('pending', pending));
+      await tester.pumpWidget(const SizedBox.shrink());
+      pending.stream.emit(pixel);
+      await tester.pump();
+      expect(events, ['pending loading']);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('a replaced stream cannot notify the active ImageFrame', (
       tester,
     ) async {
@@ -139,6 +260,62 @@ void main() {
   });
 
   group('Reaction button', () {
+    testWidgets(
+      'the reaction focus ring stays inside the frame at an 8dp inset',
+      (tester) async {
+        await tester.pumpWidget(
+          seedAppSized(
+            const SeedImageFrame(
+              overlay: SeedImageFrameFloater(
+                alignment: Alignment.topLeft,
+                offsetX: 8,
+                offsetY: 8,
+                child: SeedImageFrameReactionButton(),
+              ),
+            ),
+          ),
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        final frame = tester.getRect(find.byType(SeedImageFrame));
+        final ring = find.descendant(
+          of: find.byType(SeedImageFrameReactionButton),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is DecoratedBox &&
+                w.decoration is BoxDecoration &&
+                (w.decoration as BoxDecoration).border != null,
+          ),
+        );
+        expect(tester.getRect(ring), frame.topLeft & const Size.square(40));
+        final decoration =
+            tester.widget<DecoratedBox>(ring).decoration as BoxDecoration;
+        expect(
+          (decoration.border! as Border).top.strokeAlign,
+          BorderSide.strokeAlignInside,
+        );
+      },
+    );
+
+    testWidgets('releasing control uses the original reaction default', (
+      tester,
+    ) async {
+      final changes = <bool>[];
+      for (final controlled in [true, false]) {
+        await tester.pumpWidget(
+          seedAppCentered(
+            SeedImageFrameReactionButton(
+              pressed: controlled ? false : null,
+              defaultPressed: !controlled,
+              onPressedChange: changes.add,
+            ),
+          ),
+        );
+      }
+      await tester.tap(find.byType(SeedImageFrameReactionButton));
+      expect(changes, [true]);
+    });
+
     testWidgets('image reaction can be tapped without a MediaQuery', (
       tester,
     ) async {
@@ -287,6 +464,44 @@ void main() {
   });
 
   group('Indicator and icon', () {
+    testWidgets('SeedText uses indicator white only inside the pill', (
+      tester,
+    ) async {
+      const accent = Color(0xFFFFCC00);
+      for (final dark in [false, true]) {
+        await tester.pumpWidget(
+          scaledApp(
+            DefaultTextStyle.merge(
+              style: const TextStyle(color: SeedPalette.staticWhite),
+              child: const Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SeedText('outside'),
+                  SeedImageFrameIndicator(
+                    child: Center(child: SeedText('1/5')),
+                  ),
+                  SeedImageFrameIndicator(
+                    child: SeedText('2/5', style: TextStyle(color: accent)),
+                  ),
+                  SeedImageFrameIndicator(
+                    child: SeedText('3/5', color: accent),
+                  ),
+                ],
+              ),
+            ),
+            dark: dark,
+          ),
+        );
+        Color? color(String label) =>
+            tester.widget<Text>(find.text(label)).style!.color;
+        final context = tester.element(find.text('outside'));
+        expect(color('outside'), context.seedColor.fg.neutral);
+        expect(color('1/5'), SeedPalette.staticWhite);
+        expect(color('2/5'), accent);
+        expect(color('3/5'), accent);
+      }
+    });
+
     // Official React 3.3.0 exports that had no Flutter counterpart.
 
     /// A 1x1 transparent PNG.

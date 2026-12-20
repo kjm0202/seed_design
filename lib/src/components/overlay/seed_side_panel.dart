@@ -3,13 +3,19 @@ import '../../localization/seed_localizations.dart';
 import 'dart:math' as math;
 import 'dart:ui' show SemanticsRole;
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:material_ui/material_ui.dart';
 
 import '../../foundations/feedback/seed_scale_feedback.dart';
 import '../../foundations/motion/seed_motion.dart';
 import '../../foundations/radius/seed_radius.dart';
 import '../../theme/seed_theme.dart';
+import '../layout/scroll_focus_reveal.dart';
 import '../layout/seed_scroll_fog.dart';
+import '../layout/seed_scroll_area.dart';
+import 'seed_modal_trigger.dart' show SeedModalScope, SeedModalType;
+import 'seed_overlay_escape_layer.dart';
+
 import 'seed_anchored_overlay.dart';
 
 /// Official width presets for [SeedSidePanel].
@@ -31,6 +37,20 @@ enum SeedSidePanelSize {
 
   /// Preferred panel width, in logical pixels.
   final double width;
+}
+
+/// Connects the outer panel to its modal route's backdrop.
+Widget seedSidePanelWithFade(Widget child, ValueChanged<double> onFade) =>
+    _PanelFadeScope(onFade: onFade, child: child);
+
+class _PanelFadeScope extends InheritedWidget {
+  const _PanelFadeScope({required this.onFade, required super.child});
+
+  final ValueChanged<double> onFade;
+
+  @override
+  bool updateShouldNotify(_PanelFadeScope oldWidget) =>
+      onFade != oldWidget.onFade;
 }
 
 /// Shows a slide-over SEED Side Panel from the right or left edge.
@@ -61,37 +81,47 @@ Future<T?> showSeedSidePanel<T>({
   RouteSettings? routeSettings,
   bool? requestFocus,
 }) {
+  final navigator = Navigator.of(context, rootNavigator: useRootNavigator);
   final capturedThemes = InheritedTheme.capture(
     from: context,
-    to: Navigator.of(context, rootNavigator: useRootNavigator).context,
+    to: navigator.context,
   );
-  return showGeneralDialog<T>(
-    context: context,
-    useRootNavigator: useRootNavigator,
-    routeSettings: routeSettings,
+  final fade = ValueNotifier<double>(1);
+  final route = RawDialogRoute<T>(
+    settings: routeSettings,
+    traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
     requestFocus: requestFocus,
     barrierDismissible: barrierDismissible,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: context.seedColor.bg.overlay,
+    barrierBuilder: (_, _, barrier) => ValueListenableBuilder<double>(
+      valueListenable: fade,
+      builder: (_, opacity, child) =>
+          Opacity(opacity: opacity, alwaysIncludeSemantics: true, child: child),
+      child: barrier,
+    ),
     transitionDuration: MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : SeedDuration.d6,
     pageBuilder: (context, animation, secondaryAnimation) =>
         capturedThemes.wrap(
-          SeedSidePanel(
-            title: title,
-            semanticsLabel: semanticsLabel,
-            titleWidget: titleWidget,
-            description: description,
-            descriptionWidget: descriptionWidget,
-            body: body,
-            bodyPadding: bodyPadding,
-            footer: footer,
-            size: size,
-            width: width,
-            maxWidth: maxWidth,
-            fromRight: fromRight,
-            onClose: () => Navigator.of(context).pop(),
+          seedSidePanelWithFade(
+            SeedSidePanel(
+              title: title,
+              semanticsLabel: semanticsLabel,
+              titleWidget: titleWidget,
+              description: description,
+              descriptionWidget: descriptionWidget,
+              body: body,
+              bodyPadding: bodyPadding,
+              footer: footer,
+              size: size,
+              width: width,
+              maxWidth: maxWidth,
+              fromRight: fromRight,
+              onClose: () => Navigator.of(context).pop(),
+            ),
+            (value) => fade.value = value,
           ),
         ),
     transitionBuilder: (context, animation, secondaryAnimation, child) {
@@ -115,6 +145,7 @@ Future<T?> showSeedSidePanel<T>({
       );
     },
   );
+  return navigator.push<T>(route);
 }
 
 /// A modal SEED Side Panel with a fixed header/footer and scrolling body.
@@ -199,14 +230,110 @@ class SeedSidePanel extends StatefulWidget {
   State<SeedSidePanel> createState() => _SeedSidePanelState();
 }
 
-class _SeedSidePanelState extends State<SeedSidePanel> {
+class _SeedSidePanelState extends State<SeedSidePanel>
+    with SingleTickerProviderStateMixin {
   final ScrollController _scrollController = ScrollController();
   bool _scrolled = false;
+  bool _pointerCanceled = false;
+  ValueChanged<double>? _onFade;
+  late final _drag = AnimationController(
+    vsync: this,
+    duration: SeedDuration.d6,
+  );
+
+  static const _fogHeight = 48.0;
+
+  // Keep the viewport before its contents and the entire section before
+  // the pinned footer, regardless of where the body has scrolled.
+  Widget _scrollableBody(Key? bodyKey, EdgeInsetsGeometry padding) =>
+      FocusTraversalGroup(
+        policy: WidgetOrderTraversalPolicy(),
+        child: SeedScrollArea(
+          controller: _scrollController,
+          padding: padding,
+          showFog: false,
+          focusableWhenScrollable: true,
+          child: ScrollFocusReveal(
+            bottom: _fogHeight,
+            child: FocusTraversalGroup(
+              child: bodyKey == null
+                  ? widget.body
+                  : KeyedSubtree(key: bodyKey, child: widget.body),
+            ),
+          ),
+        ),
+      );
+
+  Widget _draggablePanel({
+    required double width,
+    required double direction,
+    required bool draggable,
+    required Widget child,
+  }) {
+    void restore() {
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _drag.reset();
+      } else {
+        _drag.animateBack(0, curve: SeedCurves.enterExpressive);
+      }
+    }
+
+    return SlideTransition(
+      position: _drag.drive(
+        Tween(begin: Offset.zero, end: Offset(direction, 0)),
+      ),
+      // An accepted drag also receives onEnd for a canceled pointer. The
+      // hit-test path sees the final event before the gesture recognizer.
+      child: Listener(
+        onPointerDown: (_) => _pointerCanceled = false,
+        onPointerUp: (_) => _pointerCanceled = false,
+        onPointerCancel: (_) => _pointerCanceled = true,
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          dragStartBehavior: DragStartBehavior.down,
+          onHorizontalDragUpdate: !draggable
+              ? null
+              : (details) {
+                  if (width > 0) {
+                    _drag.value += direction * details.delta.dx / width;
+                  }
+                },
+          onHorizontalDragCancel: !draggable ? null : restore,
+          onHorizontalDragEnd: !draggable
+              ? null
+              : (details) {
+                  if (_pointerCanceled) {
+                    restore();
+                    return;
+                  }
+                  final dismiss =
+                      _drag.value >= .25 ||
+                      direction * (details.primaryVelocity ?? 0) > 400;
+                  if (!dismiss) {
+                    restore();
+                    return;
+                  }
+                  _handleClose(context, SeedOverlayDismissReason.drag);
+                  // A controlled owner may reject the request.
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted &&
+                        ModalRoute.isCurrentOf(context) != false &&
+                        SeedOverlayScope.maybeOf(context)?.isOpen != false) {
+                      restore();
+                    }
+                  });
+                },
+          child: child,
+        ),
+      ),
+    );
+  }
 
   @override
   void initState() {
     super.initState();
     _scrollController.addListener(_updateScrolled);
+    _drag.addListener(() => _onFade?.call(1 - _drag.value));
   }
 
   void _updateScrolled() {
@@ -217,6 +344,7 @@ class _SeedSidePanelState extends State<SeedSidePanel> {
 
   @override
   void dispose() {
+    _drag.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -229,12 +357,51 @@ class _SeedSidePanelState extends State<SeedSidePanel> {
     }
   }
 
+  SeedModalParent? _panelParent(
+    BuildContext context,
+    SeedOverlayScope? overlay,
+  ) {
+    if (overlay == null ||
+        SeedModalScope.maybeOf(context)?.type != SeedModalType.sidePanel) {
+      return null;
+    }
+    final parent = context
+        .dependOnInheritedWidgetOfExactType<SeedModalParent>();
+    if (parent == null || !identical(parent.child, overlay)) return null;
+
+    // Allow wrappers such as Builder or Padding, but stop at an enclosing
+    // panel so its embedded panels keep their own direction and drag policy.
+    var ownsPanel = false;
+    context.visitAncestorElements((element) {
+      if (element.widget is SeedSidePanel) return false;
+      ownsPanel = identical(element.widget, overlay);
+      return !ownsPanel;
+    });
+    return ownsPanel ? parent : null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.seedColor;
     final typography = context.seedTypography;
     final mediaQuery = MediaQuery.of(context);
     final insets = mediaQuery.padding;
+    final overlay = SeedOverlayScope.maybeOf(context);
+    final parent = _panelParent(context, overlay);
+    final fade = context.dependOnInheritedWidgetOfExactType<_PanelFadeScope>();
+    _onFade =
+        fade != null &&
+            context.findAncestorWidgetOfExactType<SeedSidePanel>() == null
+        ? fade.onFade
+        : null;
+    final fromRight = parent?.fromRight ?? widget.fromRight;
+    final direction = fromRight ? 1.0 : -1.0;
+    // Only a direct panel is converted into a sheet by the trigger. Wrapped
+    // or sibling panels must never claim the same responsive body key.
+    final bodyKey = identical(overlay?.child, widget)
+        ? parent?.panelBodyKey
+        : null;
+    final draggable = parent?.dismissible ?? true;
     // The official SidePanelContent snippet omits Header entirely if its
     // title, description, and close button are all absent. Keeping the empty
     // header would otherwise reserve its 70px minimum height above the body.
@@ -263,23 +430,22 @@ class _SeedSidePanelState extends State<SeedSidePanel> {
           final effectiveCap = widget.maxWidth != null
               ? math.min(widget.maxWidth!, safeWidth)
               : rawCap;
-          final contentWidth = math.min(widget.width, effectiveCap);
-          final edgeInset = widget.fromRight ? insets.right : insets.left;
+          final preferredWidth =
+              widget._width ??
+              (mediaQuery.size.width < 768 ? rawCap : widget.size.width);
+          final contentWidth = math.min(preferredWidth, effectiveCap);
+          final edgeInset = fromRight ? insets.right : insets.left;
           final resolvedBodyPadding =
               widget.bodyPadding?.resolve(Directionality.of(context)) ??
-              const EdgeInsets.fromLTRB(24, 0, 24, 48);
+              const EdgeInsets.fromLTRB(24, 0, 24, _fogHeight);
 
-          return GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onHorizontalDragEnd: (details) {
-              final velocity = details.primaryVelocity ?? 0;
-              if ((widget.fromRight && velocity > 300) ||
-                  (!widget.fromRight && velocity < -300)) {
-                _handleClose(context, SeedOverlayDismissReason.drag);
-              }
-            },
+          final width = contentWidth + edgeInset;
+          return _draggablePanel(
+            direction: direction,
+            width: width,
+            draggable: draggable,
             child: SizedBox(
-              width: contentWidth + edgeInset,
+              width: width,
               height: double.infinity,
               child: Material(
                 color: colors.bg.layerFloating,
@@ -289,8 +455,8 @@ class _SeedSidePanelState extends State<SeedSidePanel> {
                   ),
                   child: Padding(
                     padding: EdgeInsets.only(
-                      left: widget.fromRight ? 0 : edgeInset,
-                      right: widget.fromRight ? edgeInset : 0,
+                      left: fromRight ? 0 : edgeInset,
+                      right: fromRight ? edgeInset : 0,
                       top: insets.top,
                       bottom: math.max(
                         insets.bottom,
@@ -419,11 +585,7 @@ class _SeedSidePanelState extends State<SeedSidePanel> {
                           child: Stack(
                             fit: StackFit.expand,
                             children: [
-                              SingleChildScrollView(
-                                controller: _scrollController,
-                                padding: resolvedBodyPadding,
-                                child: widget.body,
-                              ),
+                              _scrollableBody(bodyKey, resolvedBodyPadding),
                               Positioned(
                                 top: 0,
                                 left: 0,
@@ -438,7 +600,7 @@ class _SeedSidePanelState extends State<SeedSidePanel> {
                                         ? Duration.zero
                                         : SeedDuration.colorTransition,
                                     curve: SeedCurves.easing,
-                                    color: _scrolled
+                                    color: showHeader && _scrolled
                                         ? colors.stroke.neutralMuted
                                         : Colors.transparent,
                                   ),
@@ -450,7 +612,8 @@ class _SeedSidePanelState extends State<SeedSidePanel> {
                                 right: 0,
                                 child: SeedScrollFog(
                                   placement: SeedScrollFogPlacement.bottom,
-                                  size: 48,
+                                  linear: true,
+                                  size: _fogHeight,
                                   color: colors.bg.layerFloating,
                                 ),
                               ),

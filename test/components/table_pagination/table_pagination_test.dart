@@ -1,4 +1,4 @@
-import 'dart:ui' show Tristate;
+import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
@@ -188,11 +188,206 @@ Widget _host(
   );
 }
 
-Finder get _rangeField => find.byWidgetPredicate(
-  (widget) => widget is Semantics && widget.properties.label == '표시 범위',
-);
+Finder get _rangeField => find.byKey(const ValueKey(SeedLabel.range));
 
 void main() {
+  testWidgets('table model and footer request the same controlled changes', (
+    tester,
+  ) async {
+    const value = SeedTablePaginationValue(page: 3, pageSize: 25);
+    final events = <Object>[];
+    void record(
+      SeedTablePaginationValue next,
+      SeedTablePaginationChange details,
+    ) {
+      expect(next, details.value);
+      expect(details.previousValue, value);
+      events.add((next.page, next.pageSize, details.reason));
+    }
+
+    final model = SeedTablePaginationModel(
+      totalItems: 237,
+      value: value,
+      onValueChange: record,
+    );
+    expect(model.range, (start: 51, end: 75));
+    expect(model.pageRangeOptions.last, (page: 10, start: 226, end: 237));
+    await tester.pumpWidget(
+      _host(
+        SeedTablePagination(
+          totalItems: 237,
+          value: value,
+          onValueChange: record,
+          onPageChanged: (page) => events.add('page $page'),
+          onRowsPerPageChanged: (size) => events.add('size $size'),
+          onValueChanged: (_) => events.add('legacy'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('51-75'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('다음 페이지'));
+    await tester.pumpAndSettle();
+    final selects = tester.widgetList<SeedSelect<int>>(
+      find.byType(SeedSelect<int>),
+    );
+    selects.last.onChanged!(10);
+    selects.first.onChanged!(50);
+    final footer = events.toList();
+    events.clear();
+    model
+      ..goToNextPage()
+      ..goToPage(99)
+      ..setPageSize(50)
+      ..setPageSize(25)
+      ..goToPage(3);
+    expect(events, [
+      (4, 25, SeedTablePageChangeReason.next),
+      (10, 25, SeedTablePageChangeReason.pageRange),
+      (1, 50, SeedTablePageChangeReason.pageSize),
+    ]);
+    expect(footer, [
+      'page 4',
+      events[0],
+      'legacy',
+      'page 10',
+      events[1],
+      'legacy',
+      'page 1',
+      'size 50',
+      events[2],
+      'legacy',
+    ]);
+    expect(model.value, value);
+  });
+
+  test('table range choices include endpoints, current selection and empty results', () {
+    const value = SeedTablePaginationValue(page: 250, pageSize: 10);
+    final large = SeedTablePaginationModel(totalItems: 5000, value: value);
+    expect(large.pageRangeOptions, hasLength(200));
+    expect(large.pageRangeOptions.first.page, 1);
+    expect(large.pageRangeOptions[1].page, 152);
+    expect(large.pageRangeOptions.last, (page: 500, start: 4991, end: 5000));
+    final pages = [500, 501, 1];
+    final sizes = [50, 25];
+    final custom = SeedTablePaginationModel(
+      totalItems: 5000,
+      value: value,
+      pageOptions: pages,
+      pageSizeOptions: sizes,
+    );
+    pages.clear();
+    sizes.clear();
+    expect(custom.pageRangeOptions.map((r) => r.page), [1, 250, 500]);
+    expect(custom.pageSizeOptions, [10, 25, 50]);
+    expect(custom.pageSizeOptions.clear, throwsUnsupportedError);
+    expect(custom.pageRangeOptions.clear, throwsUnsupportedError);
+    final empty = SeedTablePaginationModel(
+      totalItems: 0,
+      value: value,
+      onValueChange: (_, _) => fail('unexpected change'),
+    );
+    expect(empty.constraintChange?.previousValue, value);
+    expect(empty.constraintChange?.value.page, 1);
+    expect(empty.pageRangeOptions, [(page: 1, start: 0, end: 0)]);
+    expect(empty.pageRangeSelectDisabled, isTrue);
+    empty.goToPage(4);
+  });
+
+  test('unknown table totals honor server flags and direct page requests', () {
+    final changes = <SeedTablePaginationChange>[];
+    final model = SeedTablePaginationModel(
+      value: const SeedTablePaginationValue(page: 2, pageSize: 10),
+      hasPreviousPage: true,
+      hasNextPage: false,
+      currentPageItemCount: 4,
+      onValueChange: (_, details) => changes.add(details),
+    );
+    expect(model.totalPages, isNull);
+    expect(model.range, (start: 11, end: 14));
+    expect(model.pageRangeOptions, isEmpty);
+    expect(model.pageRangeSelectDisabled, isTrue);
+    model
+      ..goToPreviousPage()
+      ..goToNextPage()
+      ..goToPage(5);
+    expect(changes.map((c) => c.value.page), [1, 5]);
+    expect(changes.first.reason, SeedTablePageChangeReason.previous);
+    expect(() => model.setPageSize(0), throwsArgumentError);
+    final disabled = SeedTablePaginationModel(
+      totalItems: 100,
+      disabled: true,
+      onValueChange: (_, _) => fail('unexpected change'),
+    );
+    expect(disabled.hasNextPage, isTrue);
+    expect(disabled.pageRangeSelectDisabled, isTrue);
+    disabled
+      ..goToNextPage()
+      ..goToPage(5)
+      ..setPageSize(25);
+    expect(
+      () => SeedTablePaginationModel(hasNextPage: true),
+      throwsArgumentError,
+    );
+    expect(
+      () => SeedTablePaginationModel(totalItems: 10, pageOptions: [1, 1]),
+      throwsArgumentError,
+    );
+    expect(
+      () => SeedTablePaginationModel(totalItems: 10, pageSizeOptions: [0]),
+      throwsArgumentError,
+    );
+  });
+
+  testWidgets(
+    'Korean quantities are grouped and selector buttons expose their names and values',
+    (tester) async {
+      await tester.pumpWidget(
+        _host(
+          const SeedTablePagination(
+            currentPage: 101,
+            totalItems: 2000,
+            rowsPerPageOptions: [10, 1000],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('/ 총 2,000개'), findsOneWidget);
+      expect(find.text('1,001-1,010'), findsOneWidget);
+      for (final (name, value) in [
+        ('페이지당 표시 개수', '10개'),
+        ('표시 범위', '1,001-1,010'),
+      ]) {
+        final data = tester
+            .getSemantics(find.bySemanticsLabel(name))
+            .getSemanticsData();
+        expect(data.flagsCollection.isButton, isTrue);
+        expect(data.value, value);
+      }
+      await tester.tap(find.text('10개'));
+      await tester.pumpAndSettle();
+      expect(find.text('1,000개'), findsOneWidget);
+    },
+  );
+
+  testWidgets('unknown total rejects a range beyond native integer capacity', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      seedApp(
+        const SeedTablePagination(
+          value: SeedTablePaginationValue(
+            page: 5000000000000000,
+            pageSize: 2000,
+          ),
+          hasPreviousPage: true,
+          hasNextPage: true,
+        ),
+      ),
+    );
+    expect(tester.takeException(), isA<RangeError>());
+  });
+
   for (final width in [240.0, 320.0, 390.0, 640.0]) {
     for (final scale in [1.0, 1.5, 2.5, 3.0]) {
       testWidgets('40px nowrap row $width x textScale$scale with long total', (
@@ -235,7 +430,7 @@ void main() {
           ),
         );
         expect(scrollable.position.maxScrollExtent, greaterThan(0));
-        expect(find.textContaining('총 987654321012345개'), findsOneWidget);
+        expect(find.textContaining('총 987,654,321,012,345개'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     }
@@ -691,7 +886,15 @@ void main() {
               await tester.pumpAndSettle();
               expect(selected, page + 1);
             } else {
-              await tester.tap(find.byIcon(Icons.chevron_right));
+              final next = find.byIcon(Icons.chevron_right);
+              expect(
+                tester
+                    .getSemantics(next)
+                    .getSemanticsData()
+                    .hasAction(SemanticsAction.tap),
+                isFalse,
+              );
+              await tester.tapAt(tester.getCenter(next));
               expect(selected, isNull);
             }
             selected = null;

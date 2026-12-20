@@ -51,12 +51,16 @@ class SeedHelpBubble extends StatelessWidget {
   /// Arrow position along its edge, in logical pixels.
   final double arrowOffset;
 
+  /// Radius of the pointer tip in logical pixels. Zero gives a sharp tip.
+  final double tipRadius;
+
   /// Uses the brand surface instead of the neutral surface.
   final bool isBrand;
 
   /// Maximum content width (280 logical pixels by default).
   final double maxWidth;
   final bool _dialogSemantics;
+  final bool _anchored;
 
   /// Creates the standalone help bubble card.
   ///
@@ -69,13 +73,17 @@ class SeedHelpBubble extends StatelessWidget {
     this.onClose,
     this.arrowPlacement = SeedHelpBubbleArrowPlacement.top,
     this.arrowOffset = 24.0,
+    this.tipRadius = 2,
     this.isBrand = false,
     this.maxWidth = 280,
-  }) : _dialogSemantics = false;
+  }) : _dialogSemantics = false,
+       _anchored = false;
 
   // Interactive HelpBubble.Content has a dialog role. Tooltip reuses the
   // painted card but must not inherit that role; keep this constructor private.
-  const SeedHelpBubble._dialog({
+  const SeedHelpBubble._floating({
+    required bool dialog,
+    required this.tipRadius,
     required this.title,
     this.description,
     this.onClose,
@@ -83,7 +91,8 @@ class SeedHelpBubble extends StatelessWidget {
     this.arrowOffset = 24.0,
     this.isBrand = false,
     this.maxWidth = 280,
-  }) : _dialogSemantics = true;
+  }) : _dialogSemantics = dialog,
+       _anchored = true;
 
   @override
   Widget build(BuildContext context) {
@@ -97,11 +106,12 @@ class SeedHelpBubble extends StatelessWidget {
         ? colors.fg.onBrandSolid
         : colors.fg.onNeutralSolid;
 
-    Widget arrow = CustomPaint(
+    final arrow = CustomPaint(
       size: const Size(12.0, 8.0),
       painter: _TrianglePainter(
         color: bgColor,
-        isPointingUp: arrowPlacement == SeedHelpBubbleArrowPlacement.top,
+        radius: tipRadius,
+        isPointingUp: arrowPlacement != SeedHelpBubbleArrowPlacement.bottom,
       ),
     );
 
@@ -187,6 +197,8 @@ class SeedHelpBubble extends StatelessWidget {
                 ),
                 behavior: HitTestBehavior.opaque,
                 onTap: onClose,
+                focusRingInside: true,
+                focusBorderRadius: SeedBorderRadius.r3,
                 child: SizedBox.square(
                   dimension: 38,
                   child: Center(
@@ -222,6 +234,38 @@ class SeedHelpBubble extends StatelessWidget {
       return bubbleBody;
     }
 
+    // Floating UI measures only the card. Keeping the tip out of flow also
+    // prevents perpendicular fallback placements from changing its size.
+    if (_anchored) {
+      final left = arrowPlacement == SeedHelpBubbleArrowPlacement.left;
+      final right = arrowPlacement == SeedHelpBubbleArrowPlacement.right;
+      return Stack(
+        clipBehavior: Clip.none,
+        children: [
+          bubbleBody,
+          Positioned(
+            left: left
+                ? -8
+                : right
+                ? null
+                : arrowOffset,
+            right: right ? -8 : null,
+            top: left || right
+                ? arrowOffset
+                : arrowPlacement == SeedHelpBubbleArrowPlacement.top
+                ? -8
+                : null,
+            bottom: arrowPlacement == SeedHelpBubbleArrowPlacement.bottom
+                ? -8
+                : null,
+            child: left || right
+                ? RotatedBox(quarterTurns: left ? 3 : 1, child: arrow)
+                : arrow,
+          ),
+        ],
+      );
+    }
+
     if (arrowPlacement == SeedHelpBubbleArrowPlacement.left ||
         arrowPlacement == SeedHelpBubbleArrowPlacement.right) {
       final horizontalArrow = Padding(
@@ -230,10 +274,7 @@ class SeedHelpBubble extends StatelessWidget {
           quarterTurns: arrowPlacement == SeedHelpBubbleArrowPlacement.left
               ? 3
               : 1,
-          child: CustomPaint(
-            size: const Size(12, 8),
-            painter: _TrianglePainter(color: bgColor, isPointingUp: true),
-          ),
+          child: arrow,
         ),
       );
       return Row(
@@ -275,8 +316,13 @@ class SeedHelpBubble extends StatelessWidget {
 class _TrianglePainter extends CustomPainter {
   final Color color;
   final bool isPointingUp;
+  final double radius;
 
-  _TrianglePainter({required this.color, required this.isPointingUp});
+  _TrianglePainter({
+    required this.color,
+    required this.radius,
+    required this.isPointingUp,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -287,7 +333,6 @@ class _TrianglePainter extends CustomPainter {
       canvas.translate(0, size.height);
       canvas.scale(1, -1);
     }
-    const radius = 2.0;
     final path = Path()
       ..moveTo(0, 0)
       ..lineTo(size.width, 0)
@@ -305,7 +350,8 @@ class _TrianglePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _TrianglePainter oldDelegate) {
-    return oldDelegate.color != color ||
+    return oldDelegate.radius != radius ||
+        oldDelegate.color != color ||
         oldDelegate.isPointingUp != isPointingUp;
   }
 }
@@ -332,6 +378,11 @@ double _bubbleArrowOffset(BuildContext context) {
 /// Uses [SeedAnchoredOverlay] for dismissal, positioning and focus handling.
 /// React's open/defaultOpen/onOpenChange inputs correspond to [open],
 /// [defaultOpen] and [onOpenChange].
+///
+/// By default the trigger keeps focus on opening. Tab visits the bubble,
+/// then its optional close button, then the control after the trigger group.
+/// Shift+Tab from the bubble returns to the button that opened it when
+/// available. [autoFocus] moves focus to the bubble immediately on open.
 class SeedHelpBubbleTrigger extends StatelessWidget {
   /// Creates a trigger with controlled or internal open state.
   ///
@@ -354,16 +405,27 @@ class SeedHelpBubbleTrigger extends StatelessWidget {
     this.align = SeedOverlayAlign.center,
     this.flip = true,
     this.flipFallbackSides,
+    this.flipFallbackPlacements,
+    this.gutter = 4,
+    this.arrowPadding = 14,
+    this.slide = true,
+    this.tipRadius = 2,
+    this.overflowPadding = 16,
     this.maxWidth = 280,
     this.showCloseButton = true,
     this.closeOnInteractOutside = true,
     this.autoFocus = false,
+    this.lazyMount = false,
+    this.unmountOnExit = false,
     this.isBrand = false,
     this.skipAnimation = false,
   }) : onOpenChanged = onOpenChange ?? onOpenChanged,
        assert(onOpenChange == null || onOpenChanged == null);
 
   /// Builds the trigger with context, open flag and toggle callback.
+  ///
+  /// For independent controls, return a root
+  /// `Semantics(explicitChildNodes: true, child: ...)` to avoid merging actions.
   final Widget Function(BuildContext, bool, VoidCallback) triggerBuilder;
 
   /// Required bubble heading.
@@ -395,10 +457,34 @@ class SeedHelpBubbleTrigger extends StatelessWidget {
       isBrand,
       skipAnimation;
 
+  /// Defers mounting the card until its first opening.
+  final bool lazyMount;
+
+  /// Removes the card after its exit animation instead of retaining it offstage.
+  final bool unmountOnExit;
+
   /// Ordered alternate sides (React `flip={['right', 'left', 'top', 'bottom']}`).
   ///
   /// Null keeps the established bool [flip] opposite-side behavior unchanged.
   final List<SeedOverlaySide>? flipFallbackSides;
+
+  /// Ordered side and alignment pairs. Overrides [flipFallbackSides] when set.
+  final List<SeedOverlayPlacement>? flipFallbackPlacements;
+
+  /// Gap between the anchor and the 8px arrow tip box, in logical pixels.
+  final double gutter;
+
+  /// Minimum distance from the arrow base to the card corner, in logical pixels.
+  final double arrowPadding;
+
+  /// Slides the card along the chosen edge to avoid viewport overflow.
+  final bool slide;
+
+  /// Radius of the pointer tip in logical pixels. Zero gives a sharp tip.
+  final double tipRadius;
+
+  /// Extra clearance from the safe area in logical pixels.
+  final double overflowPadding;
 
   /// Maximum width of the bubble card, default 280 logical pixels.
   final double maxWidth;
@@ -416,32 +502,36 @@ class SeedHelpBubbleTrigger extends StatelessWidget {
   /// Alignment along the chosen side (center by default).
   final SeedOverlayAlign align;
   @override
-  Widget build(BuildContext context) => SeedAnchoredOverlay(
-    triggerBuilder: triggerBuilder,
+  Widget build(BuildContext context) => _HelpBubbleOverlay(
+    triggerBuilder: (context, open, toggle) =>
+        SeedPopoverAnchoredOverlay.describeTrigger(
+          open,
+          triggerBuilder(context, open, toggle),
+        ),
     anchor: anchor,
     controller: controller,
     open: open,
     defaultOpen: defaultOpen,
-    onOpenChanged: onOpenChanged,
+    onOpenChange: onOpenChanged,
     side: side,
-    gap: 4,
-    arrowPadding: 14,
     align: align,
     flip: flip,
     flipFallbackSides: flipFallbackSides,
+    flipFallbackPlacements: flipFallbackPlacements,
+    gap: gutter + 8,
+    arrowPadding: arrowPadding,
+    shift: slide,
+    lazyMount: lazyMount,
+    unmountOnExit: unmountOnExit,
+    overflowPadding: overflowPadding,
     maxWidth: maxWidth,
     autoFocus: autoFocus,
     closeOnInteractOutside: closeOnInteractOutside,
     closeOnFocusOut: closeOnInteractOutside,
-    enterScale: 0.9,
-    exitScale: 1,
-    enterCurve: SeedCurves.enter,
-    exitCurve: SeedCurves.easing,
-    scaleFromAnchor: true,
-    enterDuration: SeedDuration.d4,
-    exitDuration: SeedDuration.d4,
     skipAnimation: skipAnimation,
-    overlayBuilder: (context) => SeedHelpBubble._dialog(
+    overlayBuilder: (context) => SeedHelpBubble._floating(
+      dialog: true,
+      tipRadius: tipRadius,
       title: title,
       description: description,
       isBrand: isBrand,
@@ -455,6 +545,46 @@ class SeedHelpBubbleTrigger extends StatelessWidget {
           : null,
     ),
   );
+}
+
+class _HelpBubbleOverlay extends SeedAnchoredOverlay {
+  const _HelpBubbleOverlay({
+    required super.triggerBuilder,
+    required super.overlayBuilder,
+    super.anchor,
+    super.controller,
+    super.open,
+    super.defaultOpen,
+    super.onOpenChange,
+    super.side,
+    super.align,
+    super.flip,
+    super.flipFallbackSides,
+    super.flipFallbackPlacements,
+    required super.gap,
+    required super.arrowPadding,
+    required super.shift,
+    required super.lazyMount,
+    required super.unmountOnExit,
+    super.overflowPadding,
+    super.maxWidth,
+    super.autoFocus,
+    super.closeOnInteractOutside,
+    super.closeOnFocusOut,
+    super.skipAnimation,
+  }) : super(
+         dismissOnTouchDrag: true,
+         enterScale: 0.9,
+         exitScale: 1,
+         enterCurve: SeedCurves.enter,
+         exitCurve: SeedCurves.easing,
+         scaleFromAnchor: true,
+         enterDuration: SeedDuration.d4,
+         exitDuration: SeedDuration.d4,
+       );
+
+  @override
+  bool get tabEntersContent => true;
 }
 
 /// Shares tooltip delay configuration across descendant tooltips.
@@ -582,6 +712,7 @@ class SeedHelpBubbleTooltip extends StatefulWidget {
     required this.title,
     this.description,
     this.open,
+    this.defaultOpen = false,
     this.onOpenChange,
     this.onOpenChanged,
     this.openDelay,
@@ -590,6 +721,14 @@ class SeedHelpBubbleTooltip extends StatefulWidget {
     this.align = SeedOverlayAlign.center,
     this.flip = true,
     this.keepOpenOnContentHover = false,
+    this.mergeSemantics = true,
+    this.flipFallbackSides,
+    this.flipFallbackPlacements,
+    this.gutter = 4,
+    this.arrowPadding = 14,
+    this.slide = true,
+    this.tipRadius = 2,
+    this.overflowPadding = 16,
     this.maxWidth = 280,
     this.isBrand = false,
   });
@@ -606,6 +745,9 @@ class SeedHelpBubbleTooltip extends StatefulWidget {
   /// Controlled open state; null uses internal interaction handling.
   final bool? open;
 
+  /// Initial uncontrolled visibility. Ignored when [open] is provided.
+  final bool defaultOpen;
+
   /// React-style callback invoked with the next open flag.
   final ValueChanged<bool>? onOpenChange;
 
@@ -621,11 +763,45 @@ class SeedHelpBubbleTooltip extends StatefulWidget {
   /// Alignment along [side].
   final SeedOverlayAlign align;
 
+  /// Extra clearance from each safe-area edge, in logical pixels.
+  final double overflowPadding;
+
+  /// Ordered alternatives to the preferred side when [flip] is enabled.
+  /// Null uses the opposite side.
+  final List<SeedOverlaySide>? flipFallbackSides;
+
+  /// Ordered side and alignment pairs. Overrides [flipFallbackSides] when set.
+  final List<SeedOverlayPlacement>? flipFallbackPlacements;
+
+  /// Gap between the anchor and the 8px arrow tip box, in logical pixels.
+  final double gutter;
+
+  /// Minimum distance from the arrow base to the card corner, in logical pixels.
+  final double arrowPadding;
+
+  /// Slides the card along the chosen edge to avoid viewport overflow.
+  final bool slide;
+
+  /// Radius of the pointer tip in logical pixels. Zero gives a sharp tip.
+  final double tipRadius;
+
   /// [flip] permits alternate positioning (true by default);
   /// [keepOpenOnContentHover] lets the bubble receive hover events. By default,
   /// pointer input passes through the bubble.
   /// [isBrand] selects a brand-colored surface (false by default).
   final bool flip, keepOpenOnContentHover, isBrand;
+
+  /// Combine the hint with a single trigger's semantic node. Set to false
+  /// for a composite trigger whose controls need independent actions.
+  ///
+  /// ```dart
+  /// SeedHelpBubbleTooltip(
+  ///   title: 'Edit actions',
+  ///   mergeSemantics: false,
+  ///   child: Row(children: [undoButton, redoButton]),
+  /// )
+  /// ```
+  final bool mergeSemantics;
 
   /// Maximum bubble width, 280 logical pixels by default.
   final double maxWidth;
@@ -635,8 +811,51 @@ class SeedHelpBubbleTooltip extends StatefulWidget {
   State<SeedHelpBubbleTooltip> createState() => _SeedHelpBubbleTooltipState();
 }
 
+// Keep the tooltip-specific motion and outside-press handling. The internal
+// tooltip overlay fixes these positioning values in its super constructor.
+class _HelpBubbleTooltipOverlay extends SeedTooltipAnchoredOverlay {
+  _HelpBubbleTooltipOverlay({
+    required this.tooltip,
+    required super.controller,
+    required super.skipTransition,
+    required super.onOpenChange,
+    required super.triggerBuilder,
+    required super.overlayBuilder,
+  }) : super(
+         open: tooltip.open,
+         side: tooltip.side,
+         align: tooltip.align,
+         flip: tooltip.flip,
+         flipFallbackSides: tooltip.flipFallbackSides,
+         overflowPadding: tooltip.overflowPadding,
+         maxWidth: tooltip.maxWidth,
+         keepOpenOnContentHover: tooltip.keepOpenOnContentHover,
+       );
+
+  final SeedHelpBubbleTooltip tooltip;
+
+  @override
+  double get gap => tooltip.gutter + 8;
+
+  @override
+  double get arrowPadding => tooltip.arrowPadding;
+
+  @override
+  bool get shift => tooltip.slide;
+
+  @override
+  List<SeedOverlayPlacement>? get flipFallbackPlacements =>
+      tooltip.flipFallbackPlacements;
+}
+
 class _SeedHelpBubbleTooltipState extends State<SeedHelpBubbleTooltip> {
   final SeedOverlayController _controller = SeedOverlayController();
+  @override
+  void initState() {
+    super.initState();
+    if (widget.open == null && widget.defaultOpen) _controller.open();
+  }
+
   Timer? _timer;
   final Set<int> _triggerPointers = {};
   bool _keyboardFocus = false;
@@ -789,15 +1008,22 @@ class _SeedHelpBubbleTooltipState extends State<SeedHelpBubbleTooltip> {
     super.dispose();
   }
 
+  Widget _describeTrigger() {
+    final trigger = Semantics(
+      container: !widget.mergeSemantics,
+      explicitChildNodes: !widget.mergeSemantics,
+      hint: widget.description == null
+          ? widget.title
+          : '${widget.title}. ${widget.description}',
+      child: widget.child,
+    );
+    return widget.mergeSemantics ? MergeSemantics(child: trigger) : trigger;
+  }
+
   @override
-  Widget build(BuildContext context) => SeedTooltipAnchoredOverlay(
+  Widget build(BuildContext context) => _HelpBubbleTooltipOverlay(
+    tooltip: widget,
     controller: _controller,
-    open: widget.open,
-    side: widget.side,
-    align: widget.align,
-    flip: widget.flip,
-    maxWidth: widget.maxWidth,
-    keepOpenOnContentHover: widget.keepOpenOnContentHover,
     skipTransition: _skipOverlayTransition,
     onOpenChange: (open, reason) {
       if (!open) {
@@ -817,22 +1043,15 @@ class _SeedHelpBubbleTooltipState extends State<SeedHelpBubbleTooltip> {
         child: Focus(
           canRequestFocus: false,
           onFocusChange: _onTriggerFocusChange,
-          // A button can declare its own semantics boundary. Merge the hint
-          // into the trigger so that its name, role and action stay together.
-          child: MergeSemantics(
-            child: Semantics(
-              hint: widget.description == null
-                  ? widget.title
-                  : '${widget.title}. ${widget.description}',
-              child: widget.child,
-            ),
-          ),
+          child: _describeTrigger(),
         ),
       ),
     ),
     overlayBuilder: (context) {
       final content = ExcludeSemantics(
-        child: SeedHelpBubble(
+        child: SeedHelpBubble._floating(
+          dialog: false,
+          tipRadius: widget.tipRadius,
           title: widget.title,
           description: widget.description,
           maxWidth: widget.maxWidth,
@@ -845,7 +1064,7 @@ class _SeedHelpBubbleTooltipState extends State<SeedHelpBubbleTooltip> {
       return MouseRegion(
         onEnter: (_) => _timer?.cancel(),
         onExit: (_) => _request(false),
-        child: content,
+        child: SelectionArea(child: content),
       );
     },
   );

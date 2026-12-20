@@ -109,7 +109,8 @@ class SeedTopNavigationIconButton extends StatelessWidget {
     return SeedPressable(
       enabled: interactive,
       semanticsLabel: semanticsLabel,
-      focusBorderRadius: SeedBorderRadius.r2,
+      focusRingInside: true,
+      focusBorderRadius: SeedBorderRadius.r1,
       onTap: onPressed,
       builder: (context, isPressed) => AnimatedContainer(
         duration: SeedDuration.colorTransition,
@@ -202,6 +203,7 @@ class SeedTopNavigationTextButton extends StatelessWidget {
       child: SeedPressable(
         enabled: interactive,
         semanticsLabel: text,
+        focusRingInside: true,
         focusBorderRadius: SeedBorderRadius.r2,
         onTap: onPressed,
         builder: (context, isPressed) => AnimatedContainer(

@@ -8,6 +8,90 @@ import 'package:seed_design/seed_design.dart';
 import 'support/seed_test_host.dart';
 
 void main() {
+  testWidgets('responsive pair defaults to zero gap and fills a tall row', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      seedAppCentered(
+        const SizedBox(
+          width: 200,
+          height: 80,
+          child: SeedResponsivePair(
+            children: [
+              SizedBox(key: Key('first'), width: 98, height: 40),
+              SizedBox(key: Key('second'), width: 98, height: 40),
+            ],
+          ),
+        ),
+      ),
+    );
+    final first = tester.getRect(find.byKey(const Key('first')));
+    final second = tester.getRect(find.byKey(const Key('second')));
+    expect(first.size, const Size(100, 80));
+    expect(second.topLeft, first.topRight);
+    expect(second.size, first.size);
+  });
+
+  testWidgets('responsive pair reverses wrapped runs only when requested', (
+    tester,
+  ) async {
+    for (final reverse in [true, false]) {
+      await tester.pumpWidget(
+        seedAppCentered(
+          SizedBox(
+            width: 100,
+            height: 104,
+            child: SeedResponsivePair(
+              gap: 4,
+              wrapReverse: reverse,
+              children: const [
+                SizedBox(key: Key('first'), width: 80, height: 40),
+                SizedBox(key: Key('second'), width: 80, height: 20),
+              ],
+            ),
+          ),
+        ),
+      );
+      final first = tester.getRect(find.byKey(const Key('first')));
+      final second = tester.getRect(find.byKey(const Key('second')));
+      expect(first.height, 60);
+      expect(second.height, 40);
+      expect(first.top - second.top, reverse ? 44 : -64);
+    }
+  });
+
+  testWidgets('Box hides by viewport while responsive slots use column width', (
+    tester,
+  ) async {
+    for (final width in [767.0, 768.0, 1440.0, 767.0]) {
+      await tester.pumpWidget(
+        seedAppNarrow(
+          MediaQuery(
+            data: MediaQueryData(
+              size: Size(width, 600),
+              padding: const EdgeInsets.all(8),
+            ),
+            child: const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SeedBox(
+                  hideFrom: SeedBreakpoint.md,
+                  safeArea: true,
+                  height: 40,
+                  child: Text('mobile'),
+                ),
+                SeedResponsive(small: Text('narrow'), medium: Text('wide')),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(find.text('narrow'), findsOneWidget);
+      expect(find.text('mobile'), width < 768 ? findsOneWidget : findsNothing);
+      expect(tester.getSize(find.byType(SeedBox)).height, width < 768 ? 56 : 0);
+    }
+  });
+
   testWidgets('responsive pair lays out constraint-dependent actions', (
     tester,
   ) async {
@@ -20,6 +104,7 @@ void main() {
         SizedBox(
           width: 240,
           child: SeedResponsivePair(
+            gap: 8,
             children: [
               LayoutBuilder(
                 builder: (context, constraints) {
@@ -79,6 +164,7 @@ void main() {
                 width: 100,
                 height: height,
                 child: SeedResponsivePair(
+                  gap: 8,
                   children: [
                     action(const Color(0xff00ff00), () => firstTaps++),
                     action(const Color(0xffff0000), () => secondTaps++),
@@ -144,6 +230,7 @@ void main() {
             mainAxisSize: MainAxisSize.min,
             children: [
               SeedResponsivePair(
+                gap: 8,
                 children: [
                   SizedBox(key: firstKey, width: 40, height: 20),
                   SizedBox(key: secondKey, width: 60, height: 32),

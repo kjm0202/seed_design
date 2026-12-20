@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../foundations/colors/seed_color_scheme.dart';
 import '../../foundations/colors/seed_palette.dart';
 import '../../foundations/dimensions/seed_dimension.dart';
+import '../../foundations/feedback/seed_control.dart';
 import '../../foundations/feedback/seed_scale_feedback.dart';
 import '../../foundations/motion/seed_motion.dart';
 import '../../foundations/radius/seed_radius.dart';
@@ -153,6 +154,7 @@ class _SeedToggleButtonState extends State<SeedToggleButton> {
     final loading = widget.loading;
     final enabled =
         widget.enabled &&
+        SeedControlScope.enabledOf(context) &&
         (widget.pressed == null || widget.onPressedChange != null);
 
     final TextStyle textStyle = (size == SeedToggleButtonSize.xsmall
@@ -166,6 +168,9 @@ class _SeedToggleButtonState extends State<SeedToggleButton> {
       // and the focus-visible outline.
       focusBorderRadius: SeedBorderRadius.full,
       semanticsLabel: widget.semanticsLabel ?? label,
+      semanticsValue: loading && (widget.semanticsLabel ?? label) != null
+          ? 'loading...'
+          : null,
       onTap: _toggle,
       builder: (context, isPressed) {
         final (bgColor, fgColor) = _resolveColors(

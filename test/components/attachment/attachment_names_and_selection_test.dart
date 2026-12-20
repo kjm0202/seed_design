@@ -1,12 +1,12 @@
 import 'dart:convert';
-import 'dart:typed_data';
-import 'dart:ui' show SemanticsAction, Tristate;
+import 'dart:ui' show SemanticsAction, Tristate, SemanticsValidationResult;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
 import '../../support/seed_test_host.dart';
+import 'pending_thumbnail.dart';
 
 void main() {
   final photo = SeedAttachmentItem(
@@ -27,6 +27,7 @@ void main() {
       name: 'report.pdf',
       type: SeedAttachmentType.file,
     );
+    await precacheTestImage(photo.imageProvider!);
     for (final reorderable in [false, true]) {
       await tester.pumpWidget(
         seedAppCentered(
@@ -35,12 +36,6 @@ void main() {
             items: [photo, fallbackA, fallbackB, file],
             onReorder: reorderable ? (_, _) {} : null,
           ),
-        ),
-      );
-      await tester.runAsync(
-        () => precacheImage(
-          photo.imageProvider!,
-          tester.element(find.byType(Image)),
         ),
       );
       await tester.pumpAndSettle();
@@ -62,21 +57,17 @@ void main() {
   testWidgets('a failed upload thumbnail still announces its name once', (
     tester,
   ) async {
+    final thumbnail = PendingThumbnail();
     await tester.pumpWidget(
       seedAppCentered(
         SeedAttachmentInput(
           showTrigger: false,
-          items: [photo.copyWith(imageProvider: MemoryImage(Uint8List(0)))],
+          items: [photo.copyWith(imageProvider: thumbnail)],
         ),
       ),
     );
-    await tester.runAsync(() async {
-      await precacheImage(
-        tester.widget<Image>(find.byType(Image)).image,
-        tester.element(find.byType(Image)),
-        onError: (_, _) {},
-      );
-    });
+    expect(find.byIcon(Icons.broken_image_outlined), findsNothing);
+    thumbnail.fail();
     await tester.pumpAndSettle();
 
     expect(find.byIcon(Icons.broken_image_outlined), findsOneWidget);
@@ -98,6 +89,38 @@ void main() {
     expect(find.bySemanticsLabel(photo.name!), findsNothing);
     expect(find.bySemanticsLabel(fallbackA.name!), findsNothing);
   });
+
+  testWidgets(
+    'the file trigger announces description and current error together',
+    (tester) async {
+      for (final invalid in [true, false]) {
+        await tester.pumpWidget(
+          seedAppCentered(
+            SeedAttachmentDisplayField(
+              onTrigger: (_) {},
+              description: 'Select a PDF',
+              invalid: invalid,
+              errorMessage: 'File too large',
+            ),
+          ),
+        );
+        final data = tester
+            .getSemantics(find.bySemanticsLabel('Choose files'))
+            .getSemanticsData();
+        expect(data.flagsCollection.isButton, isTrue);
+        expect(
+          data.hint,
+          invalid ? 'Select a PDF\nFile too large' : 'Select a PDF',
+        );
+        expect(
+          data.validationResult,
+          invalid
+              ? SemanticsValidationResult.invalid
+              : SemanticsValidationResult.none,
+        );
+      }
+    },
+  );
 
   for (final dropzone in [false, true]) {
     for (final legacy in [false, true]) {

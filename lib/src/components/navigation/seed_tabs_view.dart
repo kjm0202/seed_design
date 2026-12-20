@@ -66,9 +66,12 @@ class SeedTabsView extends StatefulWidget {
     this.onTabSelected,
     this.controller,
     this.variant = SeedTabsVariant.line,
+    this.tone = SeedTabsTone.layer,
     this.size,
     this.fill = true,
+    this.orientation = Axis.horizontal,
     this.showScrollFog = false,
+    this.scrollAlign,
     this.chipListPadding,
     this.carousel = false,
     this.swipeable = true,
@@ -117,11 +120,21 @@ class SeedTabsView extends StatefulWidget {
   /// Tab header style, line by default.
   final SeedTabsVariant variant;
 
+  /// Background of the line tab strip. Chip tabs keep their own styling.
+  final SeedTabsTone tone;
+
   /// Optional tab header size; follows [variant] when null.
   final SeedTabsSize? size;
 
+  /// Arrow-key navigation axis for the header, horizontal by default.
+  /// [Axis.vertical] uses Up and Down while keeping the header and swipes horizontal.
+  final Axis orientation;
+
   /// Whether to fade chip-tab scroll edges, false by default.
   final bool showScrollFog;
+
+  /// Forwarded to [SeedTabs.scrollAlign]. Null keeps the 16dp reveal margin.
+  final SeedTabsScrollAlign? scrollAlign;
 
   /// Optional inset for the chip tab strip. Null preserves [SeedTabs]' default
   /// inset; this value is forwarded directly to the tab header.
@@ -129,7 +142,8 @@ class SeedTabsView extends StatefulWidget {
 
   /// [fill] stretches tab labels across the header (default true).
   /// [carousel] enables page transitions (default false); [swipeable] enables
-  /// drag gestures within that carousel (default true). [dynamicHeight]
+  /// drag gestures within that carousel. Flutter keeps the original default
+  /// of true. Pass false for the React and Lynx default. [dynamicHeight]
   /// animates measured page heights (default false). [keepAlive] preserves
   /// inactive page state (default true unless [unmountOnExit] is true).
   /// Retained inactive non-carousel pages take no layout space and have their
@@ -207,6 +221,8 @@ class SeedChipTabsView extends SeedTabsView {
     super.variant = SeedTabsVariant.chipSolid,
     super.size,
     super.fill = false,
+    super.orientation,
+    super.scrollAlign,
     super.chipListPadding,
     super.carousel,
     super.swipeable,
@@ -262,7 +278,7 @@ class _SeedTabsViewState extends State<SeedTabsView> {
     keepPage:
         false, // The selected tab, not a saved page offset, owns position.
   );
-  late final Set<String> _visited = {_itemValues[_index]};
+  final Set<String> _visited = {};
   final Map<String, double> _heights = {};
   final FocusNode _headerFocus = FocusNode();
   final FocusNode _carouselFocus = FocusNode();
@@ -295,6 +311,7 @@ class _SeedTabsViewState extends State<SeedTabsView> {
   void initState() {
     super.initState();
     _indexItems();
+    _visited.add(_itemValues[_index]);
     widget.controller?.addListener(_controllerChanged);
   }
 
@@ -543,6 +560,17 @@ class _SeedTabsViewState extends State<SeedTabsView> {
     super.dispose();
   }
 
+  // unmountOnExit only removes a panel once it has been selected.
+  bool _mountPanel(int index) {
+    if (index == _index) return true;
+    return _visited.contains(_itemValues[index])
+        ? !widget.unmountOnExit
+        : !widget.lazyMount;
+  }
+
+  bool get _eagerPages =>
+      !widget.lazyMount && (widget.keepAlive || widget.unmountOnExit);
+
   // React pads each TabsContent by the insets the extended root bleeds into.
   // The Padding is always present, at zero insets when extendSafeAreaX is
   // false, so neither rotating the device nor toggling the flag changes the
@@ -555,11 +583,11 @@ class _SeedTabsViewState extends State<SeedTabsView> {
     final insets = SeedSafeAreaX.resolve(context, widget.extendSafeAreaX);
     Widget body;
     if (!widget.carousel) {
-      body = widget.keepAlive
+      body = widget.keepAlive || widget.unmountOnExit
           ? Stack(
               children: [
                 for (var i = 0; i < widget.children.length; i++)
-                  if (!widget.lazyMount || _visited.contains(_itemValues[i]))
+                  if (_mountPanel(i))
                     KeyedSubtree(
                       key: ValueKey<String>(_itemValues[i]),
                       // Portaled content also reads the panel's visibility.
@@ -662,11 +690,9 @@ class _SeedTabsViewState extends State<SeedTabsView> {
                 ),
                 // React eagerly mounts every non-lazy panel. PageView's
                 // default zero cache otherwise defers offscreen children.
-                allowImplicitScrolling: !widget.lazyMount && widget.keepAlive,
+                allowImplicitScrolling: _eagerPages,
                 scrollCacheExtent: ScrollCacheExtent.viewport(
-                  !widget.lazyMount && widget.keepAlive
-                      ? _pageItems.length.toDouble()
-                      : 0,
+                  _eagerPages ? _pageItems.length.toDouble() : 0,
                 ),
                 physics: widget.swipeable
                     ? const PageScrollPhysics()
@@ -691,9 +717,7 @@ class _SeedTabsViewState extends State<SeedTabsView> {
                   final value = _itemValues[index];
                   final selected = index == _index;
                   Widget child = widget.children[index];
-                  final mounted =
-                      (!widget.lazyMount || _visited.contains(value)) &&
-                      !(widget.unmountOnExit && !selected);
+                  final mounted = _mountPanel(index);
                   if (!mounted) {
                     child = const SizedBox.shrink();
                   } else {
@@ -744,6 +768,8 @@ class _SeedTabsViewState extends State<SeedTabsView> {
     }
     body = Semantics(
       role: SemanticsRole.tabPanel,
+      label: widget.items[_index].label,
+      explicitChildNodes: true,
       container: true,
       child: body,
     );
@@ -758,8 +784,11 @@ class _SeedTabsViewState extends State<SeedTabsView> {
       onTabSelected: _changed,
       variant: widget.variant,
       size: widget.size,
+      tone: widget.tone,
       fill: widget.fill,
+      orientation: widget.orientation,
       showScrollFog: widget.showScrollFog,
+      scrollAlign: widget.scrollAlign,
       chipListPadding: widget.chipListPadding,
       extendSafeAreaX: widget.extendSafeAreaX,
     );
@@ -773,7 +802,15 @@ class _SeedTabsViewState extends State<SeedTabsView> {
           child: TabSwipeScope(
             ticks: _pages,
             progress: _swipeProgress,
-            child: header,
+            // Short chip lists shrink to their contents. Keep the strip at
+            // inline-start without stretching the panel or an unbounded view.
+            child: widget.variant == SeedTabsVariant.line
+                ? header
+                : Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    heightFactor: 1,
+                    child: header,
+                  ),
           ),
         ),
         if (widget.carousel)

@@ -53,6 +53,24 @@ TextStyle style(WidgetTester tester, String label) =>
     tester.widget<Text>(find.text(label).first).style!;
 
 void main() {
+  setUpAll(loadOfficialSpec);
+
+  test('pinned CSS recipe uses content height for the banner', () {
+    expect(officialSeed['tag'], '@seed-design/css@3.7.1');
+    expect(
+      officialSeed['revision'],
+      '0480e4c1ccfa7d2455b5800735b1d0c9c02a8217',
+    );
+    final root =
+        officialSeed['components']['page-banner']['base']['enabled']['root'];
+    expect(root, isNot(contains('minHeight')));
+    expect(officialProp('page-banner', 'base', 'root', 'paddingY'), 10);
+    expect(
+      officialProp('page-banner', 'base', 'description', 'lineHeight'),
+      19,
+    );
+  });
+
   for (final dark in [false, true]) {
     testWidgets(
       'every badge tone/variant/size uses official typography and color (dark=$dark)',

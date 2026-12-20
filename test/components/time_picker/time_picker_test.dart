@@ -128,6 +128,77 @@ void main() {
     }
   });
 
+  testWidgets(
+    'custom wheels share normalized time and localized hook options',
+    (tester) async {
+      late SeedTimePickerWheelRenderProps props;
+      final changes = <TimeOfDay>[];
+      Future<void> show(
+        String locale, {
+        bool readOnly = false,
+        bool enabled = true,
+        TimeOfDay? value,
+      }) async {
+        await tester.pumpWidget(
+          _host(
+            SeedTimePicker(
+              locale: Locale(locale),
+              defaultValue: const TimeOfDay(hour: 11, minute: 59),
+              value: value,
+              readOnly: readOnly,
+              enabled: enabled,
+              onValueChange: changes.add,
+              wheelBuilder: (_, data) {
+                props = data;
+                return Text(data.semanticsLabel);
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await show('ko');
+      expect(find.byType(SeedWheelPicker), findsNothing);
+      expect(props.value, const TimeOfDay(hour: 12, minute: 0));
+      expect(props.columns.map((c) => c.value), ['pm', '12', '0']);
+      expect(props.columns.first.options.first, (value: 'am', label: '오전'));
+      expect(props.columns.map((c) => c.loop), [false, true, true]);
+      expect(props.columns[1].options.first, (value: '1', label: '1'));
+      expect(props.columns[1].options.last, (value: '12', label: '12'));
+      expect(props.columns.last.options[1], (value: '5', label: '05'));
+      props.columns[1].onValueChange('11');
+      props.columns.last.onValueChange('5');
+      await tester.pumpAndSettle();
+      expect(props.value, const TimeOfDay(hour: 23, minute: 5));
+      await show('en');
+      expect(props.columns.map((c) => c.type), [
+        SeedTimePickerColumnType.hour,
+        SeedTimePickerColumnType.minute,
+        SeedTimePickerColumnType.period,
+      ]);
+      props.columns.first.onValueChange(
+        '12',
+        const SeedWheelPickerValueChangeDetails(stepDelta: 1),
+      );
+      await tester.pumpAndSettle();
+      expect(props.value, const TimeOfDay(hour: 0, minute: 5));
+      props.columns.last.onValueChange('pm');
+      await tester.pumpAndSettle();
+      expect(props.value, const TimeOfDay(hour: 12, minute: 5));
+      await show('en', readOnly: true);
+      props.columns.last.onValueChange('am');
+      await show('en', enabled: false);
+      props.columns.first.onValueChange('2');
+      expect(changes, hasLength(4));
+      await show('en', value: const TimeOfDay(hour: 9, minute: 4));
+      props.columns.first.onValueChange('10');
+      await tester.pumpAndSettle();
+      expect(changes.last, const TimeOfDay(hour: 10, minute: 5));
+      expect(props.value, const TimeOfDay(hour: 9, minute: 5));
+    },
+  );
+
   group('default and controlled values', () {
     testWidgets(
       'TimePicker defaultValue/initialTime seed three wheel columns; dynamic step count',
@@ -564,6 +635,87 @@ void main() {
       expect(changes, isEmpty);
     });
 
+    testWidgets(
+      'changing interval while disabling updates every local column',
+      (tester) async {
+        final changes = <TimeOfDay>[];
+        Future<void> show(int step) async {
+          await tester.pumpWidget(
+            _host(
+              SeedTimePicker(
+                defaultValue: const TimeOfDay(hour: 11, minute: 58),
+                minuteStep: step,
+                enabled: step == 1,
+                onValueChange: changes.add,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        List<int> positions() => [
+          for (var i = 0; i < 3; i++) _timeWheel(tester, i).selectedItem,
+        ];
+        await show(1);
+        _timeWheel(tester, 2).jumpToItem(59);
+        await tester.pumpAndSettle();
+        await show(5);
+        expect(positions(), [1, 0, 0]);
+        await show(1);
+        expect(positions(), [0, 11, 59]);
+        expect(changes, const [TimeOfDay(hour: 11, minute: 59)]);
+      },
+    );
+
+    testWidgets('only the period animates when the parent crosses noon', (
+      tester,
+    ) async {
+      final changes = <TimeOfDay>[];
+      Future<void> show(int hour) => tester.pumpWidget(
+        _host(
+          SeedTimePicker(
+            value: TimeOfDay(hour: hour, minute: 0),
+            onValueChange: changes.add,
+          ),
+        ),
+      );
+      await show(11);
+      final period = _timeWheel(tester, 0);
+      await show(13);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(_timeWheel(tester, 0), same(period));
+      expect(period.offset, greaterThan(0));
+      expect(period.offset, lessThan(44));
+      expect(_timeWheel(tester, 1).selectedItem, 1);
+      await tester.pumpAndSettle();
+      expect(period.selectedItem, 1);
+      expect(changes, isEmpty);
+    });
+
+    testWidgets('hour focus follows the localized column order', (
+      tester,
+    ) async {
+      final changes = <TimeOfDay>[];
+      Future<void> show(String locale) => tester.pumpWidget(
+        _host(
+          SeedTimePicker(
+            locale: Locale(locale),
+            defaultValue: const TimeOfDay(hour: 9, minute: 0),
+            onValueChange: changes.add,
+          ),
+        ),
+      );
+      await show('ko');
+      await tester.tap(find.text('9'), kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      await show('en');
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(changes, const [TimeOfDay(hour: 10, minute: 0)]);
+    });
+
     testWidgets('minuteStep can cross midnight without changing stored time', (
       tester,
     ) async {
@@ -768,7 +920,7 @@ void main() {
     });
 
     testWidgets(
-      'settling after a full day of hour wheel travel emits no change',
+      'whole hour turns are silent and reset the next signed step origin',
       (tester) async {
         final changes = <TimeOfDay>[];
         await tester.pumpWidget(
@@ -780,13 +932,20 @@ void main() {
             ),
           ),
         );
-        for (final delta in [24, -24, 12]) {
+        for (final delta in [24, -24, 12, -12]) {
           final controller = _timeWheel(tester, 0);
           controller.jumpToItem(controller.selectedItem + delta);
           await tester.pumpAndSettle();
-          if (delta.abs() == 24) expect(changes, isEmpty);
+          expect(changes, isEmpty);
+          expect(_timeWheel(tester, 2).selectedItem, 0);
         }
-        expect(changes, [const TimeOfDay(hour: 14, minute: 5)]);
+        final wheel = _timeWheel(tester, 0);
+        wheel.jumpToItem(wheel.selectedItem + 13);
+        await tester.pumpAndSettle();
+        expect(changes, [const TimeOfDay(hour: 15, minute: 5)]);
+        wheel.jumpToItem(wheel.selectedItem - 1);
+        await tester.pumpAndSettle();
+        expect(changes.last, const TimeOfDay(hour: 14, minute: 5));
       },
     );
   });
@@ -795,13 +954,14 @@ void main() {
     testWidgets('reuses time wheel widths and releases the painter', (
       tester,
     ) async {
+      final pickerKey = GlobalKey();
       final measuringPainters = <TextPainter>{};
       var created = 0;
       void trackPainter(ObjectEvent event) {
         final object = event.object;
         if (object is! TextPainter) return;
         if (event is ObjectCreated &&
-            StackTrace.current.toString().contains('/seed_time_picker.dart:')) {
+            pickerKey.currentContext?.debugDoingBuild == true) {
           created++;
           measuringPainters.add(object);
         } else if (event is ObjectDisposed) {
@@ -830,6 +990,7 @@ void main() {
         await tester.pumpWidget(
           _metricsHost(
             SeedTimePicker(
+              key: pickerKey,
               locale: locale,
               minuteStep: minuteStep,
               value: TimeOfDay(hour: hour, minute: 5),

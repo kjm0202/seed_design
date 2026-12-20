@@ -339,7 +339,7 @@ void main() {
           ),
         ),
       );
-      await tester.drag(find.byType(Slider), const Offset(80, 0));
+      await tester.drag(find.byType(SeedSlider), const Offset(80, 0));
       await tester.pumpAndSettle();
       expect(changes, isNotEmpty);
       expect(commits, hasLength(1));
@@ -357,7 +357,7 @@ void main() {
         host(SeedSlider(values: const [20, 80], onValuesChange: proposals.add)),
       );
       final slider = find.byType(RangeSlider);
-      await tester.drag(slider, const Offset(60, 0));
+      await tester.drag(find.byType(SeedSlider), const Offset(60, 0));
       await tester.pumpAndSettle();
       expect(proposals, isNotEmpty);
       expect(proposals.last, hasLength(2));

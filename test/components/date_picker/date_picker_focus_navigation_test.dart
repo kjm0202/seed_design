@@ -63,6 +63,180 @@ Future<Uint8List> _pixels(WidgetTester tester, GlobalKey boundary) async =>
     }))!;
 
 void main() {
+  testWidgets('vertical arrows clamp focus to the calendar bounds', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        SeedDatePicker(
+          today: DateTime(2026, 1, 3),
+          yearRange: (start: 2026, end: 2026),
+        ),
+      ),
+    );
+    _dayNode(tester, 'January 3, 2026').requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(_dayNode(tester, 'January 1, 2026').hasPrimaryFocus, isTrue);
+  });
+
+  testWidgets(
+    'navigation changes the multiple calendar Tab target without taking focus',
+    (tester) async {
+      final controller = SeedDatePickerController();
+      addTearDown(controller.dispose);
+      final cells = <int, SeedDateCellInfo>{};
+      await tester.pumpWidget(
+        _host(
+          SeedDatePicker.multiple(
+            controller: controller,
+            today: DateTime(2026, 6, 15),
+            defaultValue: [DateTime(2026, 6, 12), DateTime(2026, 6, 5)],
+            dateCellContent: (_, info) {
+              cells[info.date.day] = info;
+              return Text(info.label);
+            },
+          ),
+        ),
+      );
+      expect(_traversableDays(tester), {_dayNode(tester, 'June 5, 2026')});
+      expect(cells[5]!.focusTarget, isTrue);
+      expect(cells[5]!.focused, isFalse);
+      controller.navigateToDate(DateTime(2026, 6, 20));
+      await tester.pumpAndSettle();
+      expect(_traversableDays(tester), {_dayNode(tester, 'June 20, 2026')});
+      expect(cells[20]!.focusTarget, isTrue);
+      expect(cells[20]!.focused, isFalse);
+      expect(cells[5]!.focusTarget, isFalse);
+    },
+  );
+
+  testWidgets('a controlled month change replaces an out-of-view Tab target', (
+    tester,
+  ) async {
+    final controller = SeedDatePickerController();
+    addTearDown(controller.dispose);
+    Widget calendar(int month) => _host(
+      SeedDatePicker(controller: controller, viewDate: DateTime(2026, month)),
+    );
+    await tester.pumpWidget(calendar(6));
+    controller.navigateToDate(DateTime(2026, 6, 20));
+    await tester.pumpAndSettle();
+    expect(_traversableDays(tester), {_dayNode(tester, 'June 20, 2026')});
+    final focus = FocusManager.instance.primaryFocus;
+    for (final (month, label) in [(7, 'July 1, 2026'), (6, 'June 1, 2026')]) {
+      await tester.pumpWidget(calendar(month));
+      await tester.pumpAndSettle();
+      expect(_traversableDays(tester), {_dayNode(tester, label)});
+      expect(FocusManager.instance.primaryFocus, same(focus));
+    }
+  });
+
+  for (final (layout, last) in [
+    (SeedDatePickerLayout.week, 13),
+    (SeedDatePickerLayout.twoWeeks, 20),
+  ]) {
+    testWidgets('${layout.name} restores the Tab target after regrouping', (
+      tester,
+    ) async {
+      Widget calendar(int weekday) => _host(
+        SeedDatePicker(
+          visibleRange: layout,
+          defaultViewDate: DateTime(2024, 1, 10),
+          defaultValue: DateTime(2024, 1, last),
+          weekStartsOn: weekday,
+        ),
+      );
+      for (final weekday in [
+        DateTime.sunday,
+        DateTime.monday,
+        DateTime.sunday,
+      ]) {
+        await tester.pumpWidget(calendar(weekday));
+        final day = weekday == DateTime.sunday ? last : 1;
+        expect(_traversableDays(tester), {
+          _dayNode(tester, 'January $day, 2024'),
+        });
+      }
+    });
+  }
+
+  testWidgets('continuous flings report intermediate months before settling', (
+    tester,
+  ) async {
+    final views = <DateTime>[];
+    await tester.pumpWidget(
+      _host(
+        SeedDatePicker(
+          defaultViewDate: DateTime(2026, 6),
+          height: 420,
+          visibleRange: SeedDatePickerLayout.continuous,
+          onViewDateChange: views.add,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final viewport = find.byType(CustomScrollView);
+    final scroll = tester.widget<CustomScrollView>(viewport).controller!;
+    await tester.fling(viewport, const Offset(0, -160), 4000);
+    await tester.pump();
+    for (var i = 0; i < 40 && views.length < 2; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(scroll.position.isScrollingNotifier.value, isTrue);
+    expect(views, [DateTime(2026, 7), DateTime(2026, 8)]);
+    await tester.pumpAndSettle(const Duration(milliseconds: 16));
+    expect(views, List.generate(views.length, (i) => DateTime(2026, 7 + i)));
+  });
+
+  testWidgets(
+    'continuous scrolling reports the top month and keeps the accepted offset',
+    (tester) async {
+      final views = <DateTime>[];
+      var view = DateTime(2026, 6);
+      late StateSetter changeView;
+      await tester.pumpWidget(
+        _host(
+          StatefulBuilder(
+            builder: (context, update) {
+              changeView = update;
+              return SeedDatePicker(
+                viewDate: view,
+                height: 420,
+                visibleRange: SeedDatePickerLayout.continuous,
+                onViewDateChange: (date) {
+                  views.add(date);
+                  update(() => view = date);
+                },
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final scroll = tester
+          .widget<CustomScrollView>(find.byType(CustomScrollView))
+          .controller!;
+      final extent =
+          tester.getTopLeft(find.text('July 2026')).dy -
+          tester.getTopLeft(find.text('June 2026')).dy;
+      scroll.jumpTo(extent - 4);
+      await tester.pumpAndSettle();
+      expect(views, isEmpty);
+      scroll.jumpTo(extent + 36);
+      await tester.pumpAndSettle();
+      expect(views, [DateTime(2026, 7)]);
+      expect(scroll.offset, closeTo(extent + 36, 0.01));
+
+      changeView(() => view = DateTime(2026, 6));
+      await tester.pumpAndSettle();
+      expect(scroll.offset, 0);
+      expect(_traversableDays(tester), {_dayNode(tester, 'June 1, 2026')});
+      expect(views, [DateTime(2026, 7)]);
+    },
+  );
+
   testWidgets('default day paints a ring only for visible focus', (
     tester,
   ) async {
@@ -162,7 +336,7 @@ void main() {
         ),
       ),
     );
-    final march = _dayNode(tester, 'March 8, 2026');
+    final march = _dayNode(tester, 'March 1, 2026');
     final april = _dayNode(tester, 'April 1, 2026');
     expect(_traversableDays(tester), {march});
     final visited = <FocusNode?>{};
@@ -268,9 +442,9 @@ void main() {
     for (final entry in march.entries) {
       expect(_dayNode(tester, entry.key), isNot(same(entry.value)));
     }
-    expect(initialTabStops, {march['March 8, 2026']});
+    expect(initialTabStops, {march['March 1, 2026']});
     expect(scrolledTabCounts, everyElement(1));
-    expect(_traversableDays(tester), {_dayNode(tester, 'March 8, 2026')});
+    expect(_traversableDays(tester), {_dayNode(tester, 'March 1, 2026')});
   });
 
   for (final layout in [

@@ -38,6 +38,54 @@ Widget host(Widget child) => MaterialApp(
 );
 
 void main() {
+  testWidgets('disabled fieldset blocks toggle and reaction activation', (
+    tester,
+  ) async {
+    final changes = <bool>[];
+    Future<void> show(bool enabled) async {
+      await tester.pumpWidget(
+        seedAppCentered(
+          SeedFieldset(
+            enabled: enabled,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SeedToggleButton(label: 'Toggle', onPressedChange: changes.add),
+                SeedReactionButton(
+                  label: 'Reaction',
+                  onPressedChange: changes.add,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await show(true);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await show(false);
+    for (final button in [
+      find.byType(SeedToggleButton),
+      find.byType(SeedReactionButton),
+    ]) {
+      final data = tester.getSemantics(button).getSemanticsData();
+      expect(data.flagsCollection.isEnabled, Tristate.isFalse);
+      expect(data.hasAction(SemanticsAction.tap), isFalse);
+      await tester.tap(button);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    }
+    expect(changes, isEmpty);
+    await show(true);
+    await tester.tap(find.text('Toggle'));
+    await tester.tap(find.text('Reaction'));
+    expect(changes, [true, true]);
+  });
+
   // Each variant's own action-button.css [data-loading] declaration is the
   // contract. In particular, outlines stay transparent; ghost uses an overlay.
   for (final dark in [false, true]) {
@@ -115,6 +163,7 @@ void main() {
                 tester.getSemantics(find.byType(SeedButton)),
                 matchesSemantics(
                   label: 'Retry',
+                  value: loading ? 'loading...' : '',
                   isButton: true,
                   hasEnabledState: true,
                   isEnabled: enabled && !loading,
@@ -128,7 +177,14 @@ void main() {
                 final spinner = tester.widget<SeedProgressCircle>(
                   find.byType(SeedProgressCircle),
                 );
-                if (!enabled) expect(spinner.color, colors.fg.disabled);
+                expect(spinner.color, switch (entry.key) {
+                  SeedButtonVariant.brandSolid => colors.fg.onBrandSolid,
+                  SeedButtonVariant.neutralSolid => colors.fg.onNeutralSolid,
+                  SeedButtonVariant.criticalSolid => colors.fg.onCriticalSolid,
+                  SeedButtonVariant.brandOutline => colors.bg.brandSolid,
+                  _ => colors.fg.neutral,
+                });
+                expect(spinner.color, isNot(spinner.trackColor));
               } else {
                 expect(find.byType(SeedProgressCircle), findsNothing);
               }
@@ -583,6 +639,49 @@ void main() {
     );
   });
 
+  testWidgets('loading backgrounds take precedence over hover', (tester) async {
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    const colors = SeedColorScheme.light();
+    for (final button in [
+      for (final variant in [
+        SeedButtonVariant.brandOutline,
+        SeedButtonVariant.neutralOutline,
+      ])
+        SeedButton(
+          label: 'Retry',
+          variant: variant,
+          onPressed: () {},
+          loading: true,
+          disableOnLoading: false,
+        ),
+      const SeedReactionButton(
+        label: 'Like',
+        loading: true,
+        disableOnLoading: false,
+      ),
+    ]) {
+      await tester.pumpWidget(seedAppCentered(button));
+      await mouse.moveTo(tester.getCenter(find.byWidget(button)));
+      await tester.pump(const Duration(milliseconds: 350));
+      final surface = tester.widget<AnimatedContainer>(
+        find.descendant(
+          of: find.byWidget(button),
+          matching: find.byType(AnimatedContainer),
+        ),
+      );
+      expect(
+        (surface.decoration! as BoxDecoration).color,
+        button is SeedButton
+            ? colors.bg.transparent
+            : colors.bg.neutralWeakPressed,
+      );
+      await mouse.moveTo(Offset.zero);
+      await tester.pump();
+    }
+  });
+
   group('loading and disableOnLoading', () {
     for (final kind in [
       'toggle',
@@ -648,6 +747,12 @@ void main() {
                     .getSemantics(find.byKey(key))
                     .getSemanticsData();
                 expect(data.label, 'Action');
+                if (loading) {
+                  expect(
+                    data.value,
+                    kind == 'reaction' ? '0, loading...' : 'loading...',
+                  );
+                }
                 expect(
                   data.flagsCollection.isEnabled,
                   expectedInteractive ? Tristate.isTrue : Tristate.isFalse,

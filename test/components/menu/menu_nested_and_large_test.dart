@@ -71,10 +71,6 @@ void main() {
     // The topmost-layer dismissal policy can suppress an outside callback.
     await tester.tap(find.text('Leaf action'));
     await tester.pumpAndSettle();
-    // ignore: avoid_print
-    print(
-      'Nested menu leafTaps=$leafTaps outerGroupOutsideTaps=$outerGroupOutsideTaps closes=$closes',
-    );
     expect(leafTaps, 1);
     expect(closes, isEmpty);
     expect(outerGroupOutsideTaps, 0);
@@ -125,11 +121,6 @@ void main() {
     await tester.pumpAndSettle();
     // Keep the operation counts comparable without depending on a font metric
     // or the framework's exact cache extent.
-    // ignore: avoid_print
-    print(
-      'Large menu mountedRows=$mounted hitTestable=$hitTestable viewport=$viewport '
-      'arrowReads=$arrowReads activatedIndex=$activated',
-    );
     expect(hitTestable, greaterThan(0));
     expect(mounted, lessThan(50));
     expect(viewport, lessThanOrEqualTo(480));
@@ -256,6 +247,66 @@ void main() {
     expect(chosen, ['Remote', 'Remote']);
   });
 
+  for (final (keys, pause, expected) in [
+    ('openl', 600, 'Link'),
+    ('aa', 600, 'Aaron'),
+    ('za', 600, 'Aaron'),
+    ('ap', 600, 'April'),
+    ('ap', 751, 'Peach'),
+  ]) {
+    testWidgets(
+      'typeahead matches $keys to $expected at ${pause}ms intervals',
+      (tester) async {
+        String? selected;
+        await tester.pumpWidget(
+          seedAppCentered(
+            SeedMenuTrigger(
+              triggerBuilder: (_, open, toggle) =>
+                  SeedButton(label: 'Show', onPressed: toggle),
+              builder: (_) => SeedMenu(
+                groups: [
+                  SeedMenuGroupData(
+                    items: [
+                      for (final label in [
+                        'Aaron',
+                        'Alice',
+                        'April',
+                        'Peach',
+                        'File',
+                        'Link',
+                      ])
+                        SeedMenuItemData(
+                          label: label == 'File' || label == 'Link'
+                              ? 'Open'
+                              : label,
+                          description: label == 'File' || label == 'Link'
+                              ? label
+                              : null,
+                          onTap: () => selected = label,
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Show'));
+        await tester.pumpAndSettle();
+        for (final character in keys.split('')) {
+          final key = LogicalKeyboardKey.findKeyByKeyId(
+            character.codeUnitAt(0),
+          )!;
+          await _sendCharacter(tester, key, character);
+          await tester.pump(Duration(milliseconds: pause));
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(selected, expected);
+      },
+    );
+  }
+
   testWidgets('typeahead cycles, skips disabled matches and times out', (
     tester,
   ) async {
@@ -313,9 +364,9 @@ void main() {
       await key(LogicalKeyboardKey.keyA, 'a'),
       await key(LogicalKeyboardKey.keyA, 'a'),
     ];
-    await tester.pump(const Duration(milliseconds: 499));
+    await tester.pump(const Duration(milliseconds: 749));
     sequence.add(await key(LogicalKeyboardKey.keyB, 'b'));
-    await tester.pump(const Duration(milliseconds: 501));
+    await tester.pump(const Duration(milliseconds: 751));
     sequence.add(await key(LogicalKeyboardKey.keyB, 'b'));
     expect(sequence, ['One', 'Two', 'Two', 'Three']);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);

@@ -67,6 +67,41 @@ void main() {
     );
   });
 
+  testWidgets('a narrow footer link keeps its name and action with a suffix', (
+    tester,
+  ) async {
+    var taps = 0;
+    for (final (size, width, icon) in [
+      (SeedFooterLinkTextSize.large, 16.0, const Icon(Icons.open_in_new)),
+      (SeedFooterLinkTextSize.medium, 14.0, const Icon(Icons.open_in_new)),
+      (
+        SeedFooterLinkTextSize.medium,
+        48.0,
+        const SizedBox(width: 64, height: 12),
+      ),
+    ]) {
+      await tester.pumpWidget(
+        seedAppTopLeft(
+          SizedBox(
+            width: width,
+            child: SeedFooterLinkText(
+              label: 'Go',
+              size: size,
+              suffixIcon: icon,
+              onTap: () => taps++,
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.bySemanticsLabel('Go'), findsOneWidget);
+      expect(tester.getSize(find.text('Go')).width, greaterThan(0));
+      await tester.tap(find.byType(SeedFooterLinkText));
+      await tester.pump();
+    }
+    expect(taps, 3);
+  });
+
   testWidgets(
     'Footer link names, activates and identifies one destination node',
     (tester) async {

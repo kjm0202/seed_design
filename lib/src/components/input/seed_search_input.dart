@@ -1,5 +1,6 @@
 import 'dart:ui' show SemanticsInputType;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/semantics.dart' show SemanticsValidationResult;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +11,8 @@ import '../../foundations/feedback/seed_scale_feedback.dart';
 import '../../foundations/radius/seed_radius.dart';
 import '../../localization/seed_localizations.dart';
 import '../../theme/seed_theme.dart';
+import 'seed_editable_semantics_stub.dart'
+    if (dart.library.js_interop) 'seed_editable_semantics_web.dart';
 import 'seed_text_input.dart';
 
 /// Search input of SEED Design System.
@@ -42,6 +45,7 @@ class SeedSearchInput extends StatefulWidget {
 
   /// Called with the current value when the keyboard search action (or a
   /// hardware Enter) submits the input. Official `onSubmit(value)`.
+  /// A pending controlled edit submits after the parent commits its value.
   final ValueChanged<String>? onSubmit;
 
   /// Whether submitting removes focus from the input, which also dismisses
@@ -151,6 +155,15 @@ class _SeedSearchInputState extends State<SeedSearchInput> {
   );
   bool _hasValue = false;
   bool _restoreScheduled = false;
+  bool _transferringFocus = false;
+  Key? _editorKey;
+  late final _webSemantics = kIsWeb
+      ? SeedEditableSemantics(
+          () => _focusNode.hasPrimaryFocus,
+          () => _controller.text,
+          search: true,
+        )
+      : null;
 
   FocusNode get _focusNode =>
       widget.focusNode ?? (_internalFocusNode ??= FocusNode());
@@ -170,11 +183,30 @@ class _SeedSearchInputState extends State<SeedSearchInput> {
   void didUpdateWidget(SeedSearchInput oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.focusNode != widget.focusNode &&
-        (oldWidget.focusNode ?? _internalFocusNode)?.hasPrimaryFocus == true &&
-        widget.enabled &&
-        SeedControlScope.enabledOf(context)) {
-      // A detached node takes focus once EditableText attaches it.
-      _focusNode.requestFocus();
+        (oldWidget.focusNode ?? _internalFocusNode)?.hasPrimaryFocus == true) {
+      if (widget.enabled && SeedControlScope.enabledOf(context)) {
+        // Web and desktop select all on a fresh focus, which would also
+        // discard IME composition. This is still the same editing session.
+        _transferringFocus = true;
+        _focusNode.requestFocus();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() => _transferringFocus = false);
+        });
+      } else {
+        // EditableText stops listening to the old node before it loses focus.
+        // Dispose that editor to close its client even on web and macOS,
+        // where making a field read-only keeps the connection open.
+        _editorKey = UniqueKey();
+        // Disposal also skips the normal focus-loss composition cleanup.
+        final controller = _controller;
+        if (controller.value.composing.isValid) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && identical(controller, _controller)) {
+              controller.clearComposing();
+            }
+          });
+        }
+      }
     }
     if (oldWidget.controller != widget.controller) {
       final old = _controller;
@@ -198,6 +230,7 @@ class _SeedSearchInputState extends State<SeedSearchInput> {
 
   @override
   void dispose() {
+    _webSemantics?.dispose();
     _controller.removeListener(_handleTextChange);
     if (_ownsController) _controller.dispose();
     _internalFocusNode?.dispose();
@@ -240,16 +273,27 @@ class _SeedSearchInputState extends State<SeedSearchInput> {
     final value = _controller.text;
     // Schedule the blur first so a focus request in onSubmit can take priority.
     if (widget.blurOnSubmit) _focusNode.unfocus();
+    if (_restoreScheduled && widget.value != null && widget.value != value) {
+      // A keyboard action may arrive before the frame that accepts, formats,
+      // or rejects this edit. Read the parent value after reconciliation.
+      final controller = _controller;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(controller, _controller)) {
+          widget.onSubmit?.call(widget.value ?? value);
+        }
+      });
+      return;
+    }
     widget.onSubmit?.call(value);
   }
 
   void _handleClear() {
-    // SeedPressable requests focus for the button before calling onTap, but
-    // focus changes apply in a microtask, so primaryFocus is still the focus
-    // from before the activation here.
+    // Web can deliver a click as semantics focus followed by semantics tap,
+    // without a pointer down. In that case the button already has focus.
     final previous = FocusManager.instance.primaryFocus;
-    final activatedFromButton = previous == _clearFocusNode;
-    final shouldFocusInput = activatedFromButton || _focusNode.hasFocus;
+    final shouldFocusInput =
+        _focusNode.hasFocus ||
+        (previous == _clearFocusNode && !seedLastInputWasPointer);
 
     _controller.clear();
     try {
@@ -258,13 +302,16 @@ class _SeedSearchInputState extends State<SeedSearchInput> {
       if (shouldFocusInput) {
         // The button is about to disappear; keep editing in the input.
         _focusNode.requestFocus();
-      } else if (previous != null) {
-        // Pointer activation of an unfocused input: cancel the button's own
-        // focus request so focus stays where it was (React's mousedown
-        // preventDefault).
+      } else if (previous != null &&
+          previous != _clearFocusNode &&
+          previous is! FocusScopeNode) {
         previous.requestFocus();
       } else {
-        _clearFocusNode.unfocus();
+        // Remove even a pending button request from the scope's history.
+        // This restores an active editor, or just the scope after submit.
+        _clearFocusNode.unfocus(
+          disposition: UnfocusDisposition.previouslyFocusedChild,
+        );
       }
     }
   }
@@ -273,6 +320,7 @@ class _SeedSearchInputState extends State<SeedSearchInput> {
   Widget build(BuildContext context) {
     final enabled = widget.enabled && SeedControlScope.enabledOf(context);
     final readOnly = widget.readOnly;
+    _webSemantics?.attach(context, readOnly: readOnly);
     final colors = context.seedColor;
     final typography = context.seedTypography;
 
@@ -282,18 +330,25 @@ class _SeedSearchInputState extends State<SeedSearchInput> {
     );
     final showClear = _hasValue && enabled && !readOnly;
 
-    final input = Semantics(
+    Widget input = Semantics(
+      container: kIsWeb,
+      identifier: _webSemantics?.id,
       label:
           widget.semanticsLabel ??
           SeedLocalizations.label(context, SeedLabel.search),
-      inputType: SemanticsInputType.search,
+      // Flutter Web resets a search input to text and back to search on
+      // every semantics update. Keep a stable type for IME composition
+      // and expose searchbox directly on the web accessibility input.
+      inputType: kIsWeb ? SemanticsInputType.text : SemanticsInputType.search,
       isRequired: widget.required ? true : null,
       validationResult: widget.invalid
           ? SemanticsValidationResult.invalid
           : SemanticsValidationResult.none,
       child: TextField(
+        key: _editorKey,
         controller: _controller,
         focusNode: _focusNode,
+        selectAllOnFocus: _transferringFocus ? false : null,
         enabled: enabled,
         readOnly: readOnly,
         autofocus: widget.autofocus,
@@ -325,6 +380,30 @@ class _SeedSearchInputState extends State<SeedSearchInput> {
         ),
       ),
     );
+
+    if (kIsWeb) {
+      // Match the browser's native Escape shortcut for a search input.
+      // Leave Escape available to a parent dialog when there is no query.
+      const escape = SingleActivator(
+        LogicalKeyboardKey.escape,
+        includeRepeats: false,
+      );
+      input = Focus(
+        canRequestFocus: false,
+        includeSemantics: false,
+        onKeyEvent: (_, event) {
+          if (!enabled ||
+              readOnly ||
+              _controller.text.isEmpty ||
+              !escape.accepts(event, HardwareKeyboard.instance)) {
+            return KeyEventResult.ignored;
+          }
+          _handleClear();
+          return KeyEventResult.handled;
+        },
+        child: input,
+      );
+    }
 
     return Container(
       height: SeedSearchInput.height,

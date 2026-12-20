@@ -107,6 +107,7 @@ Widget _host(Widget child, {double textScale = 2}) => MaterialApp(
 );
 
 void main() {
+  setUpAll(loadOfficialSpec);
   testWidgets('SeedText defaults to ellipsis only with maxLines', (
     tester,
   ) async {

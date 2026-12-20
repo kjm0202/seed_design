@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart';
@@ -10,6 +12,126 @@ import '../../support/seed_test_host.dart';
 
 void main() {
   group('Keyboard activation', () {
+    testWidgets(
+      'press ends immediately when disabled while replacing the focus node',
+      (tester) async {
+        final first = FocusNode();
+        final second = FocusNode();
+        addTearDown(first.dispose);
+        addTearDown(second.dispose);
+        var activated = 0;
+        Widget build(FocusNode node, {bool enabled = true}) => seedAppCentered(
+          SeedPressable(
+            focusNode: node,
+            enabled: enabled,
+            onTap: () => activated++,
+            child: const SizedBox(
+              width: 120,
+              height: 48,
+              child: Text('Action'),
+            ),
+          ),
+        );
+        double scale() => tester
+            .widget<Transform>(
+              find.descendant(
+                of: find.byType(SeedPressable),
+                matching: find.byType(Transform),
+              ),
+            )
+            .transform
+            .entry(0, 0);
+        await tester.pumpWidget(build(first));
+        first.requestFocus();
+        await tester.pumpAndSettle();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+        await tester.pumpAndSettle();
+        expect(scale(), lessThan(1));
+
+        await tester.pumpWidget(build(second, enabled: false));
+        expect(scale(), 1);
+        final state = SeedInteractionState.maybeOf(
+          tester.element(find.text('Action')),
+        )!;
+        expect(state.pressed, isFalse);
+        expect(state.focused, isFalse);
+        expect(state.focusVisible, isFalse);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+        await tester.pumpWidget(build(second));
+        second.requestFocus();
+        await tester.pumpAndSettle();
+        expect(second.hasPrimaryFocus, isTrue);
+        final before = activated;
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(activated, before + 1);
+      },
+    );
+
+    testWidgets('only the active button owns focus when controls are nested', (
+      tester,
+    ) async {
+      final outer = FocusNode();
+      final inner = FocusNode();
+      addTearDown(outer.dispose);
+      addTearDown(inner.dispose);
+      final taps = <String>[];
+      await tester.pumpWidget(
+        seedAppCentered(
+          SeedPressable(
+            focusNode: outer,
+            onTap: () => taps.add('row'),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Row'),
+                SeedPressable(
+                  focusNode: inner,
+                  onTap: () => taps.add('action'),
+                  child: const Text('Action'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      void check(String text, bool focused) {
+        final label = find.text(text);
+        final state = SeedInteractionState.maybeOf(tester.element(label))!;
+        expect(state.focused, focused, reason: text);
+        expect(state.focusVisible, focused, reason: text);
+        final flags = tester
+            .getSemantics(label)
+            .getSemanticsData()
+            .flagsCollection;
+        expect(
+          flags.isFocused,
+          focused ? ui.Tristate.isTrue : ui.Tristate.isFalse,
+          reason: text,
+        );
+      }
+
+      for (final reverse in [false, true]) {
+        if (reverse) {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        } else {
+          outer.requestFocus();
+          await tester.pumpAndSettle();
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        }
+        await tester.pumpAndSettle();
+        expect(outer.hasPrimaryFocus, reverse);
+        expect(inner.hasPrimaryFocus, !reverse);
+        check('Row', reverse);
+        check('Action', !reverse);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+      }
+      expect(taps, ['action', 'row']);
+    });
+
     final keyboardHost = kIsWeb ? 'Chrome' : 'macOS VM';
 
     testWidgets('activates once per key press on $keyboardHost', (
@@ -383,6 +505,106 @@ void main() {
   });
 
   group('Motion feedback', () {
+    testWidgets('measurement and motion changes preserve child state', (
+      tester,
+    ) async {
+      Widget host({bool reduced = false, bool scale = true}) => seedAppCentered(
+        MediaQuery(
+          data: MediaQueryData(disableAnimations: reduced),
+          child: SeedPressable(
+            enableScale: scale,
+            onTap: () {},
+            child: StatefulBuilder(
+              builder: (_, _) => const SizedBox.square(dimension: 48),
+            ),
+          ),
+        ),
+      );
+      final child = find.descendant(
+        of: find.byType(SeedPressable),
+        matching: find.byType(StatefulBuilder),
+      );
+      await tester.pumpWidget(host());
+      final initial = tester.state(child);
+      await tester.pumpAndSettle();
+      expect(tester.state(child), same(initial));
+      for (final surface in [
+        host(reduced: true),
+        host(),
+        host(scale: false),
+        host(),
+      ]) {
+        await tester.pumpWidget(surface);
+        expect(tester.state(child), same(initial));
+      }
+    });
+
+    testWidgets(
+      'feedback retains the local pointer until keyboard activation',
+      (tester) async {
+        var taps = 0;
+        await tester.pumpWidget(
+          seedAppCentered(
+            SeedPressable(
+              autofocus: true,
+              onTap: () => taps++,
+              child: const Text('Target'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final target = find.text('Target');
+        SeedInteractionState interaction() =>
+            SeedInteractionState.maybeOf(tester.element(target))!;
+        final touch = await tester.startGesture(tester.getCenter(target));
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(interaction().pointerKind, PointerDeviceKind.touch);
+        await touch.cancel();
+        await tester.pumpAndSettle();
+        expect(interaction().pressed, isFalse);
+        expect(interaction().pointerKind, PointerDeviceKind.touch);
+        expect(taps, 0);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+        await tester.pump();
+        expect(interaction().pressed, isTrue);
+        expect(interaction().pointerKind, isNull);
+        expect(taps, 1);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets('a mouse press ends visually when the pointer leaves', (
+      tester,
+    ) async {
+      var pressed = false;
+      await tester.pumpWidget(
+        seedAppCentered(
+          SeedPressable(
+            onTap: () {},
+            builder: (context, _) {
+              pressed = SeedInteractionState.maybeOf(context)!.pressed;
+              return const SizedBox.square(dimension: 48);
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final edge =
+          tester.getTopRight(find.byType(SeedPressable)) +
+          const Offset(-0.25, 24);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: edge);
+      await mouse.down(edge);
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(pressed, isTrue);
+      await mouse.moveBy(const Offset(0.5, 0));
+      await tester.pump();
+      expect(pressed, isFalse);
+      await mouse.up();
+      await mouse.removePointer();
+    });
+
     testWidgets('disabled surface scale schedules no animation ticks', (
       tester,
     ) async {

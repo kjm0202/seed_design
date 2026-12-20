@@ -5,14 +5,14 @@
 Reference: https://github.com/daangn/seed-design
 
 The YAML token and component snapshot in `test/fixtures/seed_official_reference.json`
-comes from revision `c62593c16a87e1bed420745c9b037167435005eb` (React, CSS and
-rootage 3.5.0). With PyYAML installed, use
+comes from revision `0480e4c1ccfa7d2455b5800735b1d0c9c02a8217` (CSS 3.7.1 and
+rootage-artifacts 3.6.3). With PyYAML installed, use
 `python tool/seed_reference.py doc/react_package_3.3.0 --check` to verify the
 snapshot against the release tag. Omit `--check` to regenerate the fixture.
 
 The gradient stop definitions in `lib/src/foundations/gradient/seed_gradient.dart`
 were generated from revision `5c98c886e1b4bec422b420f073e70401eb3803db` (3.3.0),
-and 3.5.0 carries the same gradient definitions. Reviewed design specification
+and CSS 3.7.1 carries the same gradient definitions. Reviewed design specification
 values and manner-temperature boundaries are based on the official source.
 The upstream project uses Apache License 2.0. A copy is included at
 `third_party/seed-design/LICENSE`. Manner-temperature boundary logic was adapted

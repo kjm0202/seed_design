@@ -88,9 +88,10 @@ export 'src/foundations/elevation/seed_shadow.dart';
 export 'src/foundations/feedback/seed_scale_feedback.dart'
     hide seedLastInputWasPointer;
 export 'src/foundations/feedback/seed_control.dart';
+export 'src/foundations/feedback/seed_haptic.dart';
 
 // Localization
-export 'src/localization/seed_localizations.dart';
+export 'src/localization/seed_localizations.dart' hide seedWebDisabledHint;
 
 // Theme
 export 'src/theme/seed_theme_data.dart';
@@ -201,7 +202,7 @@ export 'src/components/overlay/seed_dialog.dart' hide seedDialogWithBody;
 export 'src/components/overlay/seed_bottom_sheet.dart';
 export 'src/components/overlay/seed_menu.dart';
 export 'src/components/overlay/seed_menu_sheet.dart';
-export 'src/components/overlay/seed_side_panel.dart';
+export 'src/components/overlay/seed_side_panel.dart' hide seedSidePanelWithFade;
 export 'src/components/popover/seed_popover.dart';
 
 // Components - Feedback

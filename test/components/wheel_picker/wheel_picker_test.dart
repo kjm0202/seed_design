@@ -1136,9 +1136,10 @@ void main() {
   });
 
   group('selection band rendering', () {
-    for (final time in [false, true]) {
+    for (final name in ['WheelPicker', 'TimePicker', 'Custom text']) {
+      final time = name == 'TimePicker';
       testWidgets(
-        '${time ? "TimePicker" : "WheelPicker"} changes glyph color at the selection band edge',
+        '$name changes glyph color at the selection band edge during wheel travel',
         (tester) async {
           final capture = GlobalKey();
           await tester.pumpWidget(
@@ -1153,7 +1154,13 @@ void main() {
                     : SeedWheelPicker(
                         showFog: false,
                         columns: [
-                          SeedWheelColumn.value(
+                          SeedWheelColumn.value<String>(
+                            itemBuilder: name == 'Custom text'
+                                ? (_, label, _) => Text(
+                                    label,
+                                    style: const TextStyle(fontSize: 22),
+                                  )
+                                : null,
                             items: ['8', '9'],
                             semanticsLabel: 'Hour',
                           ),

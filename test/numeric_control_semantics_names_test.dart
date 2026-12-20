@@ -46,7 +46,8 @@ void main() {
           defaultValues: const RangeValues(40, 40),
           semanticsLabel: 'Price',
           thumbSemanticsLabelBuilder: _priceThumbName,
-          semanticsValueFormatter: (value, index) => 'thumb $index $value',
+          semanticsValueFormatter: (value, index) =>
+              'thumb $index ${value.toStringAsFixed(1)}',
           onValuesChange: changes.add,
           onValuesCommit: commits.add,
         ),

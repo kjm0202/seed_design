@@ -97,6 +97,8 @@ class SeedTextField extends StatefulWidget {
     this.labelWeight = SeedFieldLabelWeight.medium,
     this.description,
     this.errorMessage,
+    this.invalid,
+    this.semanticsLabel,
     this.required = false,
     this.showRequiredIndicator,
     this.indicator,
@@ -156,6 +158,7 @@ class SeedTextField extends StatefulWidget {
     this.onReset,
     this.forceErrorText,
   }) : maxLines = maxLines == _implicitMaxLines ? 1 : maxLines,
+       _isTextarea = false,
        _hasExplicitMaxLines = maxLines != _implicitMaxLines,
        onValueChanged = onValueChange ?? onValueChanged,
        assert(onValueChange == null || onValueChanged == null),
@@ -166,7 +169,8 @@ class SeedTextField extends StatefulWidget {
 
   /// Creates a multiline textarea field that auto-resizes by default,
   /// matching React's `<TextFieldTextarea>`.
-  /// Creates a multiline TextField in the React TextFieldTextarea style.
+  /// With [autoResize] off and no explicit line or height bounds, the
+  /// default editor scrolls within the multiline height.
   /// Unlike the default constructor, [autoResize] defaults true, [maxLines]
   /// defaults null and [keyboardType] defaults to multiline. All controlled,
   /// validation, callback and Flutter input settings otherwise match [SeedTextField].
@@ -179,6 +183,8 @@ class SeedTextField extends StatefulWidget {
     this.labelWeight = SeedFieldLabelWeight.medium,
     this.description,
     this.errorMessage,
+    this.invalid,
+    this.semanticsLabel,
     this.required = false,
     this.showRequiredIndicator,
     this.indicator,
@@ -237,7 +243,8 @@ class SeedTextField extends StatefulWidget {
     this.autofocus = false,
     this.onReset,
     this.forceErrorText,
-  }) : _hasExplicitMaxLines = true,
+  }) : _isTextarea = true,
+       _hasExplicitMaxLines = true,
        onValueChanged = onValueChange ?? onValueChanged,
        assert(onValueChange == null || onValueChanged == null),
        assert(
@@ -258,6 +265,14 @@ class SeedTextField extends StatefulWidget {
       description,
       errorMessage,
       placeholder;
+
+  /// Marks the editor invalid independently of an error message. Explicit
+  /// false hides [errorMessage]. Omitting this preserves its forced Form error.
+  /// [forceErrorText], validator errors and grapheme overflow still apply.
+  final bool? invalid;
+
+  /// Accessible editor name when [label] is omitted.
+  final String? semanticsLabel;
 
   /// Text beside the label, as React TextField's `indicator`.
   final String? indicator;
@@ -298,6 +313,7 @@ class SeedTextField extends StatefulWidget {
   // An omitted default of 1 does not cap an auto-resizing editor.
   static const _implicitMaxLines = -1;
   final bool _hasExplicitMaxLines;
+  final bool _isTextarea;
 
   /// Callbacks for user text edits and Flutter Form save, respectively.
   /// [onSaved] receives the live controller text.
@@ -451,11 +467,13 @@ class _SeedTextFieldState extends State<SeedTextField> with RestorationMixin {
   late TextEditingController _controller;
   late String _controllerInitialText;
   late String _controllerText;
+  late String _uncontrolledText;
   final FocusNode _focusNode = FocusNode();
   final GlobalKey<_TextControllerFormFieldState> _field = GlobalKey();
   @override
   void initState() {
     super.initState();
+    _uncontrolledText = widget.defaultValue ?? '';
     _restorableController = RestorableTextEditingController(
       text: widget.value ?? widget.defaultValue,
     );
@@ -514,10 +532,14 @@ class _SeedTextFieldState extends State<SeedTextField> with RestorationMixin {
       }
       _attach();
     }
-    if (widget.controller == null &&
-        widget.value != null &&
-        widget.value != _controller.text) {
-      _syncControlledValue(widget.value!);
+    if (widget.controller != null) return;
+    if (widget.value != null && oldWidget.value == null) {
+      _uncontrolledText = _controller.text;
+    }
+    final value =
+        widget.value ?? (oldWidget.value != null ? _uncontrolledText : null);
+    if (value != null && value != _controller.text) {
+      _syncControlledValue(value);
     }
   }
 
@@ -533,13 +555,16 @@ class _SeedTextFieldState extends State<SeedTextField> with RestorationMixin {
   Widget build(BuildContext context) =>
       UnmanagedRestorationScope(bucket: bucket, child: _buildField(context));
 
+  String? get _errorMessage =>
+      widget.invalid == false ? null : widget.errorMessage;
+
   Widget _buildField(BuildContext context) => _TextControllerFormField(
     key: _field,
     controller: _controller,
     controlledValue: widget.value,
     initialValue: widget.value ?? widget.defaultValue ?? _controllerInitialText,
     enabled: widget.enabled,
-    forceErrorText: widget.forceErrorText ?? widget.errorMessage,
+    forceErrorText: widget.forceErrorText ?? _errorMessage,
     validator: (_) => _field.currentState!._validateEditor((currentValue) {
       final error = widget.validator?.call(currentValue);
       if (error != null) return error;
@@ -568,6 +593,14 @@ class _SeedTextFieldState extends State<SeedTextField> with RestorationMixin {
       final maxCount = widget.maxGraphemeCount;
       final count = maxCount == null ? null : _controllerText.characters.length;
       final over = count != null && count > maxCount!;
+      final invalid =
+          widget.invalid == true ||
+          field.hasError ||
+          _errorMessage != null ||
+          over;
+      final input = widget._isTextarea
+          ? SeedTextInput.textarea
+          : SeedTextInput.new;
       return SeedField(
         label: widget.label,
         labelWeight: widget.labelWeight,
@@ -576,15 +609,16 @@ class _SeedTextFieldState extends State<SeedTextField> with RestorationMixin {
         readOnly: widget.readOnly,
         focusNode: widget.focusNode ?? _focusNode,
         helperText: widget.description,
-        errorMessage: field.errorText ?? widget.errorMessage,
+        errorMessage: field.errorText ?? _errorMessage,
         required: widget.required,
         showRequiredIndicator: widget.showRequiredIndicator,
-        isInvalid: over || field.hasError || widget.errorMessage != null,
+        invalid: invalid,
         characterCount: widget.hideCharacterCount ? null : count?.toString(),
         maxCharacterCount: widget.hideCharacterCount
             ? null
             : maxCount?.toString(),
-        child: SeedTextInput(
+        child: input(
+          semanticsLabel: widget.semanticsLabel,
           controller: _controller,
           hintText: widget.placeholder,
           enabled: widget.enabled,
@@ -635,7 +669,7 @@ class _SeedTextFieldState extends State<SeedTextField> with RestorationMixin {
           minLines: widget.minLines,
           autoResize: widget.autoResize,
           maxHeight: widget.maxHeight,
-          hasError: over || field.hasError || widget.errorMessage != null,
+          invalid: invalid,
           onChanged: (value) {
             if (field.value != value) field.didChange(value);
             widget.onChanged?.call(value);
@@ -783,8 +817,12 @@ class SeedFieldButton extends StatefulWidget {
     this.labelWeight = SeedFieldLabelWeight.medium,
     this.description,
     this.errorMessage,
+    this.invalid,
+    this.semanticsLabel,
     this.placeholder,
     this.showValueChips = true,
+    this.valueChild,
+    this.expanded,
     this.prefixIcon,
     this.suffixIcon,
     this.prefixText,
@@ -827,6 +865,19 @@ class SeedFieldButton extends StatefulWidget {
   /// Flutter extension: removable chips. False shows the values as plain text,
   /// like React's `FieldButtonValue`.
   final bool showValueChips;
+
+  /// Invalid trigger state. By default a supplied [errorMessage] implies
+  /// invalidity. Explicit false hides the message.
+  final bool? invalid;
+
+  /// Accessible trigger name, taking precedence over [label].
+  final String? semanticsLabel;
+
+  /// Whether the associated picker is open, for accessibility.
+  final bool? expanded;
+
+  /// Custom display in place of chips or joined text. Does not change [values].
+  final Widget? valueChild;
 
   /// Icons decorating the picker trigger before and after its value.
   final Widget? prefixIcon, suffixIcon;
@@ -900,11 +951,13 @@ class _SeedFieldButtonState extends State<SeedFieldButton> {
   Widget build(BuildContext context) {
     final enabled = widget.enabled && SeedControlScope.enabledOf(context);
     final values = widget.values ?? _chips.map((chip) => chip.label);
+    final invalid = widget.invalid ?? (widget.errorMessage != null);
     return SeedField(
+      invalid: invalid,
       label: widget.label,
       labelWeight: widget.labelWeight,
       helperText: widget.description,
-      errorMessage: widget.errorMessage,
+      errorMessage: invalid ? widget.errorMessage : null,
       required: widget.required,
       showRequiredIndicator: widget.showRequiredIndicator,
       indicatorText: widget.indicator,
@@ -913,7 +966,9 @@ class _SeedFieldButtonState extends State<SeedFieldButton> {
         placeholder: widget.placeholder,
         enabled: enabled,
         readOnly: widget.readOnly,
-        isError: widget.errorMessage != null,
+        invalid: invalid,
+        semanticsLabel: widget.semanticsLabel,
+        expanded: widget.expanded,
         prefixIcon: widget.prefixIcon,
         suffixIcon: widget.suffixIcon,
         // The official FieldButton renders a suffix icon only when one is given.
@@ -921,27 +976,29 @@ class _SeedFieldButtonState extends State<SeedFieldButton> {
         prefixText: widget.prefixText,
         suffixText: widget.suffixText,
         size: widget.size,
-        showClear: widget.showClear,
+        showClear: widget.showClear && values.isNotEmpty,
         onClear: _clearValues,
         onPressed: widget.onPressed,
-        valueChild: values.isEmpty || !widget.showValueChips
-            ? null
-            : Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Wrap(
-                  spacing: 4,
-                  runSpacing: 4,
-                  children: [
-                    for (final (index, label) in values.indexed)
-                      SeedChip(
-                        label: label,
-                        onDeleted: widget.readOnly || !enabled
-                            ? null
-                            : _deleteAction(index, label),
-                      ),
-                  ],
-                ),
-              ),
+        valueChild:
+            widget.valueChild ??
+            (values.isEmpty || !widget.showValueChips
+                ? null
+                : Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: [
+                        for (final (index, label) in values.indexed)
+                          SeedChip(
+                            label: label,
+                            onDeleted: widget.readOnly || !enabled
+                                ? null
+                                : _deleteAction(index, label),
+                          ),
+                      ],
+                    ),
+                  )),
       ),
     );
   }

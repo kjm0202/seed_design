@@ -82,6 +82,90 @@ const _ordered = [
 ];
 
 void main() {
+  testWidgets(
+    'Popover flips alignment on the same side and scales from the facing edge',
+    (tester) async {
+      const anchor = Key('reference');
+      const card = Key('floating');
+      await tester.pumpWidget(
+        seedApp(
+          Stack(
+            children: [
+              Positioned(
+                top: 120,
+                right: 48,
+                child: SeedPopoverTrigger(
+                  defaultOpen: true,
+                  align: SeedOverlayAlign.start,
+                  gutter: 19,
+                  flipFallbackPlacements: const [
+                    (side: SeedOverlaySide.bottom, align: SeedOverlayAlign.end),
+                  ],
+                  triggerBuilder: (_, _, _) =>
+                      const SizedBox(key: anchor, width: 60, height: 32),
+                  builder: (_) =>
+                      const SizedBox(key: card, width: 200, height: 80),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final reference = tester.getRect(find.byKey(anchor));
+      final popup = tester.getRect(find.byKey(card));
+      expect(popup.right, reference.right);
+      expect(popup.top, reference.bottom + 19);
+      final transforms = find.ancestor(
+        of: find.byKey(card),
+        matching: find.byType(Transform),
+      );
+      expect(
+        tester.widgetList<Transform>(transforms).map((t) => t.alignment),
+        contains(Alignment.topRight),
+      );
+    },
+  );
+
+  testWidgets(
+    'horizontal help card keeps its full width after a perpendicular flip',
+    (tester) async {
+      const anchor = Key('reference');
+      await tester.pumpWidget(
+        seedApp(
+          Stack(
+            children: [
+              Positioned(
+                top: 20,
+                left: 120,
+                child: SeedHelpBubbleTrigger(
+                  defaultOpen: true,
+                  maxWidth: 180,
+                  showCloseButton: false,
+                  title: 'A long sentence with enough text to wrap across several lines',
+                  align: SeedOverlayAlign.start,
+                  flipFallbackSides: const [SeedOverlaySide.right],
+                  triggerBuilder: (_, _, _) =>
+                      const SizedBox(key: anchor, width: 60, height: 32),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final reference = tester.getRect(find.byKey(anchor));
+      final card = tester.getRect(find.byType(SeedHelpBubble));
+      expect(card.left, reference.right + 12);
+      expect(card.width, 180);
+      final arrow = find.descendant(
+        of: find.byType(SeedHelpBubble),
+        matching: find.byType(RotatedBox),
+      );
+      expect(tester.getRect(arrow).left, reference.right + 4);
+    },
+  );
+
   group('ordered flip fallback', () {
     setUpAll(loadSeedTestFonts);
 

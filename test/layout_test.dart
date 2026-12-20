@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:ui' show SemanticsAction;
+
 import 'package:flutter/rendering.dart' show ShaderMaskLayer;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +11,125 @@ import 'support/seed_test_fonts.dart';
 import 'support/seed_test_host.dart';
 
 void main() {
+  testWidgets('SeedText pairs sizes with line heights before scaling', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      scaledApp(
+        const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SeedText('token', fontSize: SeedFontSize.t14),
+            SeedText('numeric', fontSize: 20),
+            SeedText('custom', fontSize: 17),
+            SeedText('raw', fontSize: 20, lineHeight: 1),
+            SeedText('style', fontSize: 20, style: TextStyle(height: 1.6)),
+          ],
+        ),
+        scale: 1.5,
+      ),
+    );
+    TextStyle style(String text) => tester.widget<Text>(find.text(text)).style!;
+    expect(style('token').height, SeedLineHeight.t14 / SeedFontSize.t14);
+    expect(style('numeric').height, SeedLineHeight.t7 / SeedFontSize.t7);
+    expect(style('custom').height, 1);
+    expect(style('raw').height, 1);
+    expect(style('style').height, 1.6);
+    expect(tester.getSize(find.text('token')).height, closeTo(90, 1));
+  });
+
+  testWidgets('SeedText keeps both sides of a single-line break', (
+    tester,
+  ) async {
+    const source = 'A \r\n\t B';
+    await tester.pumpWidget(
+      seedAppCentered(
+        const Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SeedText(source, maxLines: 1, selectable: true),
+            SeedText(source, maxLines: 2),
+          ],
+        ),
+      ),
+    );
+    final single = tester.widget<Text>(find.text('A B'));
+    expect(single.semanticsLabel, source);
+    expect(single.overflow, TextOverflow.ellipsis);
+    expect(find.text(source), findsOneWidget);
+  });
+
+  testWidgets('visually hidden content keeps heading and button semantics', (
+    tester,
+  ) async {
+    var taps = 0;
+    await tester.pumpWidget(
+      seedAppCentered(
+        SeedVisuallyHidden(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                container: true,
+                header: true,
+                child: const Text('Panel'),
+              ),
+              Semantics(
+                container: true,
+                button: true,
+                child: GestureDetector(
+                  onTap: () => taps++,
+                  child: const Text('Dismiss'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(tester.getSize(find.byType(SeedVisuallyHidden)), Size.zero);
+    expect(tester.renderObject(find.byType(SeedVisuallyHidden)), paintsNothing);
+    final heading = tester.getSemantics(find.bySemanticsLabel('Panel'));
+    expect(heading.getSemanticsData().flagsCollection.isHeader, isTrue);
+    final button = tester.getSemantics(find.bySemanticsLabel('Dismiss'));
+    expect(button.id, isNot(heading.id));
+    expect(button.getSemanticsData().flagsCollection.isButton, isTrue);
+    expect(button.rect.isEmpty, isFalse);
+    button.owner!.performAction(button.id, SemanticsAction.tap);
+    await tester.pump();
+    expect(taps, 1);
+  });
+
+  testWidgets('hidden controls cannot intercept pointer or keyboard focus', (
+    tester,
+  ) async {
+    final focus = FocusNode();
+    addTearDown(focus.dispose);
+    var taps = 0;
+    await tester.pumpWidget(
+      seedAppCentered(
+        SizedBox.square(
+          dimension: 100,
+          child: SeedVisuallyHidden(
+            child: Focus(
+              focusNode: focus,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => taps++,
+                child: const SizedBox.expand(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tapAt(tester.getCenter(find.byType(SeedVisuallyHidden)));
+    focus.requestFocus();
+    await tester.pump();
+    expect(focus.hasFocus, isFalse);
+    expect(taps, 0);
+  });
+
   group('Directional layout', () {
     for (final direction in TextDirection.values) {
       final rtl = direction == TextDirection.rtl;
@@ -87,6 +209,190 @@ void main() {
       expect(find.byType(InkWell), findsNothing);
       expect(find.byType(SeedFooterLinkText), findsOneWidget);
     });
+    testWidgets('divider inset uses 16 logical pixels on both ends', (
+      tester,
+    ) async {
+      for (final axis in Axis.values) {
+        await tester.pumpWidget(
+          fontApp(
+            SizedBox.square(
+              dimension: 100,
+              child: Center(child: SeedDivider(direction: axis, inset: true)),
+            ),
+          ),
+        );
+        final line = find.descendant(
+          of: find.byType(SeedDivider),
+          matching: find.byType(ColoredBox),
+        );
+        expect(
+          tester.getSize(line),
+          axis == Axis.horizontal ? const Size(68, 1) : const Size(1, 68),
+        );
+      }
+    });
+
+    testWidgets('Box can cancel its padding without shifting content', (
+      tester,
+    ) async {
+      const inset = EdgeInsetsDirectional.fromSTEB(6, 4, 18, 8);
+      for (final direction in TextDirection.values) {
+        await tester.pumpWidget(
+          seedAppCentered(
+            Directionality(
+              textDirection: direction,
+              child: const Padding(
+                key: Key('parent'),
+                padding: inset,
+                child: SeedBox(
+                  padding: inset,
+                  bleed: inset,
+                  color: Color(0xff008080),
+                  child: SizedBox(key: Key('content'), width: 100, height: 40),
+                ),
+              ),
+            ),
+          ),
+        );
+        final parent = tester.getRect(find.byKey(const Key('parent')));
+        final box = find.byType(SeedBox);
+        expect(parent.size, const Size(124, 52));
+        expect(
+          tester.getRect(box),
+          inset.resolve(direction).deflateRect(parent),
+        );
+        expect(
+          tester.getRect(find.byKey(const Key('content'))),
+          tester.getRect(box),
+        );
+        expect(
+          tester.getRect(
+            find.descendant(of: box, matching: find.byType(DecoratedBox)),
+          ),
+          parent,
+        );
+      }
+    });
+
+    testWidgets('Box forwards hits throughout the extended surface', (
+      tester,
+    ) async {
+      const inset = EdgeInsets.fromLTRB(8, 4, 20, 12);
+      final hits = <Offset>[];
+      await tester.pumpWidget(
+        seedAppCentered(
+          SizedBox(
+            width: 160,
+            height: 80,
+            child: Padding(
+              key: const Key('parent'),
+              padding: inset,
+              child: SeedBox(
+                bleed: inset,
+                hideFrom: SeedBreakpoint.lg,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: (event) => hits.add(event.localPosition),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final parent = tester.getRect(find.byKey(const Key('parent')));
+      final points = [
+        const Offset(1, 1),
+        const Offset(159, 79),
+        const Offset(90, 42),
+      ];
+      for (final point in points) {
+        await tester.tapAt(parent.topLeft + point);
+      }
+      await tester.tapAt(parent.topLeft - const Offset(1, 1));
+      expect(hits, points);
+    });
+
+    testWidgets('Box passes shadow layers to its decoration', (tester) async {
+      final shadows = const SeedShadows.light().s2;
+      await tester.pumpWidget(
+        fontApp(SeedBox(width: 100, height: 20, boxShadow: shadows)),
+      );
+      final box = tester.widget<DecoratedBox>(
+        find.descendant(
+          of: find.byType(SeedBox),
+          matching: find.byType(DecoratedBox),
+        ),
+      );
+      expect((box.decoration as BoxDecoration).boxShadow, shadows);
+    });
+
+    testWidgets('AspectRatio centers direct text content', (tester) async {
+      for (final child in const [Text('ratio'), SeedText('ratio')]) {
+        await tester.pumpWidget(
+          fontApp(SizedBox(width: 160, child: SeedAspectRatio(child: child))),
+        );
+        expect(
+          tester.getCenter(find.text('ratio')),
+          tester.getCenter(find.byType(SeedAspectRatio)),
+        );
+      }
+    });
+
+    testWidgets(
+      'AspectRatio defaults direct images to cover and honors explicit fits',
+      (tester) async {
+        final bytes = base64Decode(
+          'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==',
+        );
+        for (final fit in [null, BoxFit.contain]) {
+          await tester.pumpWidget(
+            fontApp(
+              SizedBox(
+                width: 160,
+                child: SeedAspectRatio(
+                  child: Image.memory(
+                    bytes,
+                    fit: fit,
+                    semanticLabel: 'preview',
+                  ),
+                ),
+              ),
+            ),
+          );
+          final image = tester.widget<Image>(find.byType(Image));
+          expect(
+            tester.widget<RawImage>(find.byType(RawImage)).fit,
+            fit ?? BoxFit.cover,
+          );
+          expect(image.semanticLabel, 'preview');
+        }
+      },
+    );
+
+    testWidgets(
+      'LayoutContent aligns narrow children to the limited region start',
+      (tester) async {
+        addTearDown(tester.view.reset);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1000, 600);
+        for (final direction in TextDirection.values) {
+          await tester.pumpWidget(
+            fontApp(
+              Directionality(
+                textDirection: direction,
+                child: const SeedLayoutContent(
+                  child: SizedBox(key: Key('body'), width: 100, height: 20),
+                ),
+              ),
+            ),
+          );
+          final body = tester.getRect(find.byKey(const Key('body')));
+          expect(body.width, 100);
+          expect(body.left, direction == TextDirection.ltr ? 140 : 760);
+        }
+      },
+    );
+
     testWidgets('AspectRatio defaults to 4 / 3', (tester) async {
       await tester.pumpWidget(
         fontApp(const SizedBox(width: 400, child: SeedAspectRatio())),
@@ -283,6 +589,7 @@ void main() {
           SizedBox(
             width: 300,
             child: SeedResponsivePair(
+              gap: 8,
               children: [
                 SeedButton(label: 'A', onPressed: () {}),
                 SeedButton(label: 'B', onPressed: () {}),
@@ -306,6 +613,7 @@ void main() {
           SizedBox(
             width: 200,
             child: SeedResponsivePair(
+              gap: 8,
               children: [
                 SeedButton(label: 'A long first label', onPressed: () {}),
                 SeedButton(label: 'B', onPressed: () {}),

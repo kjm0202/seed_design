@@ -15,7 +15,129 @@ Widget _host(Widget child, {Locale locale = const Locale('en', 'US')}) =>
     );
 
 void main() {
+  test('range exclusions inspect every civil day across a date-line shift', () {
+    final end = DateTime(2011, 12, 31);
+    final selection = SeedDateSelection(
+      start: DateTime(2011, 12, 29),
+      end: end,
+    );
+    bool skipped(DateTime date) =>
+        date.year == 2011 && date.month == 12 && date.day == 30;
+    expect(seedExcludeDates(skipped)(end, selection), isFalse);
+    expect(
+      seedExcludeDates(skipped, scope: SeedExcludeDatesScope.selection)(
+        end,
+        selection,
+      ),
+      isTrue,
+    );
+  });
+
   final skipsDecember30 = DateTime(2011, 12, 30).day != 30;
+
+  test('date helpers compare calendar fields and format SEED keys', () {
+    final local = DateTime(2024, 2, 9, 23, 59);
+    final utc = DateTime.utc(2024, 2, 9);
+    expect(seedCompareDates(local, utc), 0);
+    expect(seedIsSameDate(local, utc), isTrue);
+    expect(seedIsSameDate(null, utc), isFalse);
+    expect(seedIsSameDate(local, null), isFalse);
+    expect(seedIsSameDate(null, null), isFalse);
+    expect(seedCompareDates(local, DateTime.utc(2024, 3)), lessThan(0));
+    expect(seedCompareDates(local, DateTime.utc(2023, 12, 31)), greaterThan(0));
+    expect(seedDateKey(local), '2024-02-09');
+    expect(seedDateKey(DateTime.utc(7, 12, 1)), '7-12-01');
+    final proposal = SeedDateSelection(dates: [utc, DateTime.utc(2024, 3)]);
+    expect(seedMaxSelectionCount(1)(local, proposal), isFalse);
+  });
+
+  test('inclusive constraints preserve UTC days across a date-line shift', () {
+    final friday = DateTime.utc(2011, 12, 30, 23);
+    final saturday = DateTime.utc(2011, 12, 31);
+    const proposal = SeedDateSelection();
+    expect(seedCompareDates(friday, saturday), lessThan(0));
+    expect(seedIsSameDate(friday, saturday), isFalse);
+    expect(seedDateOnOrAfter(saturday)(friday, proposal), isFalse);
+    expect(seedDateOnOrBefore(friday)(saturday, proposal), isFalse);
+    final midnight = seedDateOnly(friday);
+    expect(seedDateKey(midnight), '2011-12-30');
+    expect(midnight.isUtc, skipsDecember30);
+    expect(seedDateOnOrAfter(friday)(midnight, proposal), isTrue);
+    expect(seedDateOnOrBefore(friday)(midnight, proposal), isTrue);
+    expect(seedDateOnly(saturday), DateTime(2011, 12, 31));
+  });
+
+  testWidgets('a UTC selection and upper bound never spill into Saturday', (
+    tester,
+  ) async {
+    final friday = DateTime.utc(2011, 12, 30, 19);
+    final cells = <int, SeedDateCellInfo>{};
+    await tester.pumpWidget(
+      _host(
+        SeedDatePicker(
+          defaultValue: friday,
+          today: friday,
+          lastDate: friday,
+          visibleRange: SeedDatePickerLayout.week,
+          weekStartsOn: DateTime.friday,
+          dateCellContent: (_, info) {
+            cells[info.date.day] = info;
+            return Text(info.label);
+          },
+        ),
+      ),
+    );
+    expect(cells[30]?.selected, skipsDecember30 ? isNull : isTrue);
+    expect(cells[31]!.selected, isFalse);
+    expect(cells[31]!.today, isFalse);
+    expect(cells[31]!.unavailable, isTrue);
+    expect(cells[31]!.focusTarget, skipsDecember30);
+    expect(cells.values.where((cell) => cell.focusTarget), hasLength(1));
+  });
+
+  testWidgets('a UTC range start remains distinct from the next local date', (
+    tester,
+  ) async {
+    final friday = DateTime.utc(2011, 12, 30);
+    SeedDateRange? selected;
+    await tester.pumpWidget(
+      _host(
+        SeedDatePicker.range(
+          defaultValue: SeedDateRange(start: friday),
+          rangeStartReadOnly: true,
+          onValueChange: (range) => selected = range,
+          dateCellContent: (_, info) => Text(info.label),
+        ),
+      ),
+    );
+    await tester.tap(find.text('31'));
+    await tester.pump();
+    expect(seedIsSameDate(selected?.start, friday), isTrue);
+    expect(selected?.end, DateTime(2011, 12, 31));
+  });
+
+  testWidgets('Page Up moves backward past an absent calendar day', (
+    tester,
+  ) async {
+    final controller = SeedDatePickerController();
+    addTearDown(controller.dispose);
+    final selections = <DateTime?>[];
+    await tester.pumpWidget(
+      _host(
+        SeedDatePicker(
+          controller: controller,
+          defaultViewDate: DateTime(2012, 1),
+          onValueChange: selections.add,
+        ),
+      ),
+    );
+    controller.focusDate(DateTime.utc(2012, 1, 30));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(selections, [DateTime(2011, 12, skipsDecember30 ? 29 : 30)]);
+  });
 
   testWidgets('custom cells keep a skipped date empty and select unique days', (
     tester,

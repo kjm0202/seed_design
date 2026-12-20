@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../components/input/seed_required_indicator.dart';
+import '../../components/input/seed_field_decorations.dart';
 import '../../localization/seed_localizations.dart';
 import '../../theme/seed_theme.dart';
 import '../dimensions/seed_dimension.dart';
@@ -92,13 +92,20 @@ class SeedFieldset extends StatelessWidget {
         container: true,
         explicitChildNodes: true,
         label: label,
+        // The error replaces the visible description. Keep the description
+        // associated with the group as React does via aria-describedby.
+        hint: errorMessage == null ? null : description,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (label != null || indicator != null || required)
               Padding(
-                padding: const EdgeInsets.only(bottom: SeedDimension.x2),
+                padding: const EdgeInsets.only(
+                  left: SeedDimension.x0_5,
+                  right: SeedDimension.x0_5,
+                  bottom: SeedDimension.x2,
+                ),
                 child: Row(
                   crossAxisAlignment: required
                       ? CrossAxisAlignment.start
@@ -154,7 +161,9 @@ class SeedFieldset extends StatelessWidget {
                   children: [
                     // Centers the icon on the first line of text.
                     Padding(
-                      padding: EdgeInsets.only(top: textScaler.scale(1.5)),
+                      padding: EdgeInsets.only(
+                        top: fieldIconInset(textScaler, typography.t4Regular),
+                      ),
                       child: ExcludeSemantics(
                         child: IconTheme(
                           data: IconThemeData(

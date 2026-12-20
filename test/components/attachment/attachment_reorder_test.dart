@@ -1,3 +1,6 @@
+import 'dart:ui' show Tristate;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
@@ -620,7 +623,7 @@ void main() {
         expect(tester.getCenter(_imageTile(2)), from);
         await gesture.up();
         await tester.pump();
-        expect(calls, reduced ? [(1, 3)] : isEmpty);
+        expect(calls, [(1, 3)]);
         if (reduced) expect(tester.getCenter(_imageTile(1)), to);
         await tester.pumpAndSettle();
         expect(calls, [(1, 3)]);
@@ -1013,6 +1016,151 @@ void main() {
       readOnly: readOnly,
     );
 
+    for (final direction in TextDirection.values) {
+      testWidgets(
+        'Tab reenters the strip at the correct offscreen end in $direction',
+        (tester) async {
+          final before = FocusNode();
+          final after = FocusNode();
+          addTearDown(before.dispose);
+          addTearDown(after.dispose);
+          await tester.pumpWidget(
+            host(
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextButton(
+                    focusNode: before,
+                    onPressed: () {},
+                    child: const Text('Before'),
+                  ),
+                  SeedAttachmentInput(
+                    items: [for (var i = 0; i < 8; i++) file('f$i')],
+                    showTrigger: false,
+                    onReorder: (_, _) {},
+                  ),
+                  TextButton(
+                    focusNode: after,
+                    onPressed: () {},
+                    child: const Text('After'),
+                  ),
+                ],
+              ),
+              width: 320,
+              direction: direction,
+            ),
+          );
+          await tester.pumpAndSettle();
+          final viewport = find.byType(CustomScrollView);
+          final rect = tester.getRect(viewport);
+
+          Future<void> enter(int index, {required bool reverse}) async {
+            (reverse ? after : before).requestFocus();
+            await tester.pumpAndSettle();
+            if (reverse) {
+              await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+            }
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            if (reverse) {
+              await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+            }
+            await tester.pumpAndSettle();
+            final item = find.byKey(ValueKey('f$index'));
+            expect(
+              find.descendant(
+                of: item,
+                matching: find.byElementPredicate(
+                  (e) => e == primaryFocus?.context,
+                ),
+              ),
+              findsOneWidget,
+            );
+            expect(primaryFocus!.rect.left, greaterThanOrEqualTo(rect.left));
+            expect(primaryFocus!.rect.right, lessThanOrEqualTo(rect.right));
+          }
+
+          await enter(7, reverse: true);
+          await enter(0, reverse: false);
+        },
+      );
+    }
+
+    testWidgets('Tab crosses disabled gaps without building the entire strip', (
+      tester,
+    ) async {
+      final after = FocusNode();
+      addTearDown(after.dispose);
+      await tester.pumpWidget(
+        host(
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SeedAttachmentInput(
+                items: [
+                  for (var i = 0; i < 40; i++)
+                    file('f$i', enabled: const {1, 15, 20, 37}.contains(i)),
+                ],
+                showTrigger: false,
+                onRemove: (_) {},
+                onReorder: (_, _) {},
+              ),
+              TextButton(
+                focusNode: after,
+                onPressed: () {},
+                child: const Text('After'),
+              ),
+            ],
+          ),
+          width: 300,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('f20'), skipOffstage: false),
+        findsNothing,
+      );
+      Future<void> step(int index, bool action, {bool reverse = false}) async {
+        if (reverse) {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        if (reverse) {
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        }
+        await tester.pumpAndSettle();
+        final current = find.byElementPredicate(
+          (e) => e == primaryFocus?.context,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(ValueKey('f$index')),
+            matching: current,
+          ),
+          findsOneWidget,
+          reason: '$index, remove $action, reverse $reverse',
+        );
+        expect(
+          primaryFocus!.context
+                  ?.findAncestorWidgetOfExactType<SeedPressable>() !=
+              null,
+          action,
+        );
+      }
+
+      const active = [1, 15, 20, 37];
+      for (final index in active) {
+        await step(index, false);
+        await step(index, true);
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(after.hasPrimaryFocus, isTrue);
+      for (final index in active.reversed) {
+        await step(index, true, reverse: true);
+        await step(index, false, reverse: true);
+      }
+    });
+
     List<int>? customActions(WidgetTester tester, String text) => tester
         .getSemantics(find.text(text))
         .getSemanticsData()
@@ -1039,6 +1187,140 @@ void main() {
       );
       return messages;
     }
+
+    testWidgets('moving an unnamed image keeps its name and hides removal', (
+      tester,
+    ) async {
+      final announcements = recordAnnouncements(tester);
+      final calls = <(int, int)>[];
+      await tester.pumpWidget(
+        host(
+          SeedAttachmentInput(
+            showTrigger: false,
+            items: const [
+              SeedAttachmentItem(id: 'a'),
+              SeedAttachmentItem(id: 'b'),
+            ],
+            onRemove: (_) {},
+            onReorder: (from, to) => calls.add((from, to)),
+          ),
+        ),
+      );
+      final tile = find.byKey(const ValueKey('a'));
+      final removeId = CustomSemanticsAction.getIdentifier(
+        const CustomSemanticsAction(label: 'Remove file'),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(
+        tester.getSemantics(tile).getSemanticsData().customSemanticsActionIds,
+        contains(removeId),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(
+        find.descendant(of: tile, matching: find.byIcon(Icons.close_rounded)),
+        findsNothing,
+      );
+      expect(
+        tester.getSemantics(tile).getSemanticsData().customSemanticsActionIds,
+        isNot(contains(removeId)),
+      );
+      expect(
+        tester
+            .widgetList<Opacity>(
+              find.descendant(of: tile, matching: find.byType(Opacity)),
+            )
+            .map((o) => o.opacity),
+        contains(.5),
+      );
+      final ring = find.descendant(
+        of: tile,
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is DecoratedBox &&
+              w.position == DecorationPosition.foreground &&
+              w.decoration is BoxDecoration &&
+              (w.decoration as BoxDecoration).border != null,
+        ),
+      );
+      expect(tester.getSize(ring).width, 80);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      expect(announcements, [
+        'Started reordering Image 1.',
+        'Moved Image 1 to position 2.',
+      ]);
+      expect(calls, [(0, 2)]);
+      expect(find.byIcon(Icons.close_rounded), findsNWidgets(2));
+    });
+
+    testWidgets('pointer pickup, cancel and drop announce the original image', (
+      tester,
+    ) async {
+      final announcements = recordAnnouncements(tester);
+      await tester.pumpWidget(
+        host(
+          SeedAttachmentInput(
+            showTrigger: false,
+            items: const [
+              SeedAttachmentItem(id: 'a'),
+              SeedAttachmentItem(id: 'b'),
+            ],
+            onReorder: (_, _) {},
+          ),
+        ),
+      );
+      final from = tester.getCenter(find.byKey(const ValueKey('a')));
+      final first = await _holdImageTile(tester, from);
+      await first.moveBy(const Offset(70, 0));
+      await tester.pump();
+      await first.cancel();
+      await tester.pumpAndSettle();
+      final second = await _holdImageTile(tester, from);
+      await second.moveBy(const Offset(92, 0));
+      await tester.pump();
+      await second.up();
+      await tester.pumpAndSettle();
+      expect(announcements, [
+        'Started reordering Image 1.',
+        'Canceled reordering Image 1.',
+        'Started reordering Image 1.',
+        'Moved Image 1 to position 2.',
+      ]);
+    });
+
+    testWidgets(
+      'a changed neighbor cancels a still in-range keyboard destination',
+      (tester) async {
+        final entries = [file('a'), file('b'), file('c'), file('d')];
+        final calls = <(int, int)>[];
+        Future<void> show() => tester.pumpWidget(
+          host(
+            SeedAttachmentInput(
+              showTrigger: false,
+              items: entries,
+              onReorder: (from, to) => calls.add((from, to)),
+            ),
+          ),
+        );
+        await show();
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        expect(find.text('3 / 4'), findsOneWidget);
+        entries.removeAt(1);
+        await show();
+        expect(find.text('3 / 3'), findsNothing);
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.pump();
+        expect(calls, isEmpty);
+      },
+    );
 
     testWidgets('parent removal cancels a provisional keyboard reorder', (
       tester,
@@ -1075,6 +1357,124 @@ void main() {
       expect(find.text('b.pdf'), findsOneWidget);
       expect(find.text('3 / 3'), findsNothing);
       expect(calls, isEmpty);
+    });
+
+    testWidgets(
+      'moving and restoring a file keeps its handle focused across frames',
+      (tester) async {
+        var entries = [file('a'), file('b'), file('c')];
+        final calls = <(int, int)>[];
+        await tester.pumpWidget(
+          host(
+            StatefulBuilder(
+              builder: (context, setState) => SeedAttachmentInput(
+                items: entries,
+                showTrigger: false,
+                extendSafeAreaX: true,
+                onReorder: (from, to) {
+                  calls.add((from, to));
+                  setState(() {
+                    final next = entries.toList();
+                    next.insert(to > from ? to - 1 : to, next.removeAt(from));
+                    entries = next;
+                  });
+                },
+              ),
+            ),
+            width: 360,
+          ),
+        );
+
+        Future<void> press(LogicalKeyboardKey key) async {
+          await tester.sendKeyEvent(key);
+          await tester.pumpAndSettle();
+        }
+
+        await press(LogicalKeyboardKey.tab);
+        final handle = FocusManager.instance.primaryFocus;
+        int focusedId() {
+          expect(FocusManager.instance.primaryFocus, same(handle));
+          final node = tester.getSemantics(find.byKey(const ValueKey('a')));
+          expect(
+            node.getSemanticsData().flagsCollection.isFocused,
+            Tristate.isTrue,
+          );
+          return node.id;
+        }
+
+        // Web must send a new focus request when the DOM parent changes.
+        Matcher afterMove(int id) => kIsWeb ? isNot(id) : equals(id);
+
+        await press(LogicalKeyboardKey.space);
+        final initial = focusedId();
+        await press(LogicalKeyboardKey.arrowLeft);
+        expect(focusedId(), initial);
+        await press(LogicalKeyboardKey.arrowRight);
+        final second = focusedId();
+        expect(second, afterMove(initial));
+        expect(find.text('2 / 3'), findsOneWidget);
+        await press(LogicalKeyboardKey.arrowRight);
+        final third = focusedId();
+        expect(third, afterMove(second));
+        expect(find.text('3 / 3'), findsOneWidget);
+        await press(LogicalKeyboardKey.escape);
+        expect(focusedId(), afterMove(third));
+        expect(find.text('3 / 3'), findsNothing);
+        expect(calls, isEmpty);
+
+        await press(LogicalKeyboardKey.space);
+        await press(LogicalKeyboardKey.arrowRight);
+        final preview = focusedId();
+        await press(LogicalKeyboardKey.space);
+        expect(focusedId(), preview);
+        expect(calls, [(0, 2)]);
+        expect(entries.map((item) => item.id), ['b', 'a', 'c']);
+      },
+    );
+
+    testWidgets('leaving the handle cancels a keyboard preview', (
+      tester,
+    ) async {
+      final outside = FocusNode();
+      addTearDown(outside.dispose);
+      await tester.pumpWidget(
+        host(
+          Column(
+            children: [
+              SeedAttachmentInput(
+                items: [file('a'), file('b'), file('c')],
+                showTrigger: false,
+                onReorder: (_, _) => fail('Blur must not commit the preview'),
+              ),
+              Focus(focusNode: outside, child: const Text('Outside')),
+            ],
+          ),
+        ),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      final handle = FocusManager.instance.primaryFocus!;
+      for (final tab in [true, false]) {
+        handle.requestFocus();
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+        expect(find.text('2 / 3'), findsOneWidget);
+        if (tab) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        } else {
+          outside.requestFocus();
+        }
+        await tester.pumpAndSettle();
+        expect(handle.hasFocus, isFalse);
+        if (!tab) expect(outside.hasPrimaryFocus, isTrue);
+        expect(find.text('2 / 3'), findsNothing);
+        expect(
+          tester.getTopLeft(find.byKey(const ValueKey('a'))).dx,
+          lessThan(tester.getTopLeft(find.byKey(const ValueKey('b'))).dx),
+        );
+      }
     });
 
     testWidgets(

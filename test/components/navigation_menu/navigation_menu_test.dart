@@ -107,6 +107,125 @@ bool _focusOnTrigger() =>
 void main() {
   setUpAll(loadSeedTestFonts);
 
+  testWidgets('closed flyout preserves local state without keeping focus', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        Center(
+          child: SeedNavigationMenu(
+            child: _root('a', 'Alpha', [const TextField()]),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Alpha'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Draft');
+    await tester.tap(find.text('Alpha'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    expect(_focusInContent(), isFalse);
+    await tester.tap(find.text('Alpha'));
+    await tester.pumpAndSettle();
+    expect(find.text('Draft'), findsOneWidget);
+  });
+
+  testWidgets('an unlabelled flyout uses direct trigger text', (tester) async {
+    await tester.pumpWidget(
+      _app(
+        const Center(
+          child: SeedNavigationMenu(
+            defaultValue: 'a',
+            child: SeedNavigationMenuRoot(
+              value: 'a',
+              trigger: SeedNavigationMenuTrigger(child: Text('Products')),
+              content: SeedNavigationMenuContent(
+                children: [SeedNavigationMenuItem(label: 'Apps')],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final surface = find
+        .descendant(
+          of: find.byType(SeedNavigationMenuContent),
+          matching: find.byType(Semantics),
+        )
+        .first;
+    expect(tester.widget<Semantics>(surface).properties.label, 'Products');
+  });
+
+  testWidgets('navigation items override inherited size and tone', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _app(
+        Center(
+          child: SeedNavigationMenu(
+            defaultValue: 'a',
+            child: _root('a', 'Alpha', [
+              const SeedNavigationMenuItem(
+                label: 'Delete',
+                size: SeedMenuSize.small,
+                tone: SeedNavigationMenuItemTone.critical,
+                prefixIcon: Icon(Icons.delete),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final label = find.text('Delete');
+    expect(
+      tester.widget<Text>(label).style!.color,
+      tester.element(label).seedColor.fg.critical,
+    );
+    expect(IconTheme.of(tester.element(find.byIcon(Icons.delete))).size, 18);
+  });
+
+  testWidgets('hover stays open while resting between trigger and flyout', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_app(_menu()));
+    final mouse = await _mouse(tester);
+    final trigger = find.byType(SeedNavigationMenuTrigger).first;
+    await mouse.moveTo(tester.getCenter(trigger));
+    await tester.pump(const Duration(milliseconds: 210));
+    await tester.pumpAndSettle();
+    await mouse.moveTo(
+      tester.getRect(trigger).bottomCenter + const Offset(0, 4),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(find.text('A1'), findsOneWidget);
+    await mouse.moveTo(tester.getCenter(find.text('A1')));
+    await tester.pump();
+    expect(
+      tester
+          .widget<AnimatedContainer>(
+            find
+                .descendant(
+                  of: find.byType(SeedNavigationMenuItem).first,
+                  matching: find.byType(AnimatedContainer),
+                )
+                .first,
+          )
+          .duration,
+      Duration.zero,
+    );
+    await mouse.moveTo(
+      tester.getRect(trigger).bottomCenter + const Offset(0, 4),
+    );
+    await mouse.moveTo(const Offset(700, 580));
+    await tester.pump(const Duration(milliseconds: 110));
+    await tester.pumpAndSettle();
+    expect(find.text('A1'), findsNothing);
+  });
+
   group('hover', () {
     testWidgets('opens after 200ms and closes 100ms after leaving', (
       tester,
@@ -390,6 +509,21 @@ void main() {
       expect(FocusManager.instance.primaryFocus, same(trigger));
     });
 
+    testWidgets('reverse Tab from first item returns directly to the trigger', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_app(_menu()));
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(_focusedItem(), 'A1');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      expect(_focusOnTrigger(), isTrue);
+    });
+
     testWidgets('Enter moves focus in, Tab walks items, Escape returns', (
       tester,
     ) async {
@@ -418,6 +552,23 @@ void main() {
         'a',
       );
     });
+
+    testWidgets(
+      'reopening a retained flyout by keyboard focuses its first item',
+      (tester) async {
+        await tester.pumpWidget(_app(_menu()));
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        for (var i = 0; i < 2; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await tester.pumpAndSettle();
+          expect(_focusedItem(), 'A1');
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          expect(_focusOnTrigger(), isTrue);
+        }
+      },
+    );
 
     testWidgets('selecting by keyboard closes and returns focus', (
       tester,
@@ -682,6 +833,14 @@ void main() {
       final trigger = tester.getRect(find.byType(SeedNavigationMenuTrigger));
       final content = tester.getRect(find.byType(SeedNavigationMenuContent));
       expect(content.right, moreOrLessEquals(trigger.right));
+      final transforms = find.ancestor(
+        of: find.byType(SeedNavigationMenuContent),
+        matching: find.byType(Transform),
+      );
+      expect(
+        tester.widgetList<Transform>(transforms).map((t) => t.alignment),
+        contains(Alignment.topLeft),
+      );
     });
   });
 

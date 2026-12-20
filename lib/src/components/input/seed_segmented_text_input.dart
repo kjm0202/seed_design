@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show SemanticsAction;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, listEquals;
 import 'package:flutter/rendering.dart'
     show FlexParentData, OverflowBoxFit, RenderFlex, RenderProxyBox;
 import 'package:flutter/scheduler.dart';
@@ -15,6 +17,8 @@ import '../../foundations/feedback/seed_control.dart';
 import '../../foundations/motion/seed_motion.dart';
 import '../../foundations/radius/seed_radius.dart';
 import '../../theme/seed_theme.dart';
+import 'seed_editable_semantics_stub.dart'
+    if (dart.library.js_interop) 'seed_editable_semantics_web.dart';
 import 'seed_field.dart';
 import 'seed_text_field.dart';
 
@@ -113,7 +117,9 @@ String? _normalizeBirthDate(
 /// masked, read-only or disabled segment; Backspace in an empty segment
 /// moves to the previous segment and deletes its last character; arrow keys
 /// at a segment edge move between segments. Korean IME composition is never
-/// rewritten while it is composing; it is normalized when committed.
+/// rewritten while it is composing. Only the committed value is normalized
+/// and proposed. Reordering keyed segments preserves value positions except
+/// when moving an active IME draft, which retains its keyed backing value.
 ///
 /// Inside a [SeedField] the field label names the group, and the field's
 /// disabled, read-only, invalid and required states apply as in
@@ -184,8 +190,8 @@ class SeedSegmentedTextInput extends StatefulWidget {
   /// Whether every segment is disabled (default false).
   final bool disabled;
 
-  /// Whether every segment is read-only (default false). Navigation and
-  /// selection keep working; the value never changes.
+  /// Whether every segment is read-only (default false). Read-only
+  /// segments still support navigation and selection.
   final bool readOnly;
 
   /// Whether to paint the invalid stroke and expose invalid semantics.
@@ -234,7 +240,9 @@ class SeedSegmentedTextInputSegment extends StatelessWidget {
   /// [staticSuffix] show fixed content around the input and are hidden from
   /// assistive technologies. [sizing] (default fit) and [align] (default
   /// start) lay out the segment. [disabled] and [readOnly] apply to this
-  /// segment only, like the native input attributes in React.
+  /// segment only. Omit either to inherit that restriction from [SeedField].
+  /// An explicit false overrides the Field but never unlocks a disabled or
+  /// read-only root, form or control scope.
   const SeedSegmentedTextInputSegment({
     super.key,
     required this.length,
@@ -249,10 +257,15 @@ class SeedSegmentedTextInputSegment extends StatelessWidget {
     this.staticSuffix,
     this.sizing = SeedSegmentedTextInputSizing.fit,
     this.align = SeedSegmentedTextInputAlign.start,
-    this.disabled = false,
-    this.readOnly = false,
+    bool? disabled,
+    bool? readOnly,
     this.onTap,
-  }) : staticText = null,
+    this.onFocus,
+  }) : disabled = disabled ?? false,
+       readOnly = readOnly ?? false,
+       _inheritsDisabled = disabled == null,
+       _inheritsReadOnly = readOnly == null,
+       staticText = null,
        assert(length > 0),
        assert(placeholder == null || placeholderWidget == null);
 
@@ -277,6 +290,9 @@ class SeedSegmentedTextInputSegment extends StatelessWidget {
        staticSuffix = null,
        disabled = false,
        readOnly = false,
+       _inheritsDisabled = true,
+       _inheritsReadOnly = true,
+       onFocus = null,
        onTap = null;
 
   /// Number of user-perceived characters (grapheme clusters) in this segment.
@@ -321,10 +337,18 @@ class SeedSegmentedTextInputSegment extends StatelessWidget {
   /// Alignment of the segment content (default start).
   final SeedSegmentedTextInputAlign align;
 
-  /// Whether this segment alone is disabled.
+  final bool _inheritsDisabled, _inheritsReadOnly;
+
+  /// Called when the segment gains focus, including keyboard navigation
+  /// and automatic advancement from the preceding segment.
+  final VoidCallback? onFocus;
+
+  /// Omit to inherit [SeedField.disabled]. An explicit false enables this
+  /// segment unless the root, form or control scope disables it.
   final bool disabled;
 
-  /// Whether this segment alone is read-only.
+  /// Omit to inherit [SeedField.readOnly]. An explicit false permits editing
+  /// unless the root or form is read-only.
   final bool readOnly;
 
   /// Called for each tap on the editable part of this segment, including
@@ -497,6 +521,10 @@ class _SegmentedFormFieldState extends FormFieldState<List<String>> {
 
   bool get _controlled => widget.controlled || widget.value != null;
 
+  // A keyed layout change is not a user edit. Keep save/validate in sync
+  // without marking the field dirty or dispatching another change callback.
+  void _reorder(List<String> values) => setValue(List.unmodifiable(values));
+
   @override
   void didUpdateWidget(SeedSegmentedTextInputFormField oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -582,10 +610,39 @@ class _Editor {
   _Snapshot? composition;
   Object? pasteRequest;
   bool adjusting = false;
+  SeedEditableSemantics? webSemantics;
+
+  void syncWebSemantics(
+    _SeedSegmentedTextInputState state,
+    BuildContext context, {
+    required bool syncValue,
+  }) {
+    webSemantics ??= SeedEditableSemantics(
+      () => focusNode.hasPrimaryFocus,
+      () => _strip(controller.text),
+      emptyMarker: _kEmptySentinel,
+      onCompositionEnd: (advance) {
+        if (composition == null) {
+          // A cancelled browser composition may have produced no input.
+          // Apply any parent value deferred while this editor was busy.
+          state._scheduleResync();
+        } else {
+          state._editorChanged(this, advance: advance && focusNode.hasFocus);
+        }
+      },
+    );
+    webSemantics!.attach(
+      context,
+      inputMode: state._configs[index].inputMode,
+      readOnly: state._segReadOnly(index),
+      syncValue: syncValue,
+    );
+  }
 
   bool get composing {
     final composingRange = controller.value.composing;
-    return composingRange.isValid && !composingRange.isCollapsed;
+    return (composingRange.isValid && !composingRange.isCollapsed) ||
+        webSemantics?.composing == true;
   }
 
   TextEditingValue displayValue(String body, {TextSelection? selection}) {
@@ -606,6 +663,7 @@ class _Editor {
   }
 
   void dispose() {
+    webSemantics?.dispose();
     controller.dispose();
     focusNode.dispose();
   }
@@ -646,6 +704,7 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
   final List<_Editor> _editors = [];
   final _contentKey = GlobalKey();
   List<SeedSegmentedTextInputSegment> _configs = const [];
+  bool _controlDisabled = false;
   bool _rootDisabled = false;
   bool _rootReadOnly = false;
   TextDirection _textDirection = TextDirection.ltr;
@@ -668,11 +727,21 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
 
   String _valueAt(int index) => _at(_values, index);
 
-  bool _segDisabled(int index) =>
-      _rootDisabled || (index < _configs.length && _configs[index].disabled);
+  bool _segDisabled(int index) {
+    final segment = _configs[index];
+    return segment.disabled ||
+        (_rootDisabled &&
+            (segment._inheritsDisabled || widget.disabled || _controlDisabled));
+  }
 
-  bool _segReadOnly(int index) =>
-      _rootReadOnly || (index < _configs.length && _configs[index].readOnly);
+  bool _segReadOnly(int index) {
+    final segment = _configs[index];
+    return segment.readOnly ||
+        (_rootReadOnly &&
+            (segment._inheritsReadOnly ||
+                widget.readOnly ||
+                widget._form != null));
+  }
 
   String Function(String) _normalizer(SeedSegmentedTextInputSegment config) =>
       config.normalize ??
@@ -732,18 +801,41 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
         if (matched[i] case final _Editor editor when editor.index != i)
           editor.index,
     };
-    if (widget.value == null && moved.isNotEmpty) {
-      final values = _uncontrolled;
-      _uncontrolled = [
+    // Normally values are positional. Keep active IME drafts with their
+    // editors, and never transfer a masked value to a different plain field.
+    // Explicitly revealing the same field still works.
+    final form = widget._form;
+    final uncontrolled = form is _SegmentedFormFieldState
+        ? !form._controlled
+        : widget.value == null;
+    bool displacedSecret(int i) =>
+        i < previousConfigs.length &&
+        previousConfigs[i].masked &&
+        (i >= matched.length ||
+            (!_configs[i].masked && matched[i] != previous[i]));
+    if (uncontrolled &&
+        (moved.any((i) => previous[i].composing) ||
+            previousConfigs.asMap().keys.any(displacedSecret))) {
+      final values = _values;
+      final reordered = [
         for (var i = 0; i < matched.length; i++)
           if (matched[i] case final _Editor editor)
             _at(values, editor.index)
           else
-            moved.contains(i) ? '' : _at(values, i),
+            moved.contains(i) || displacedSecret(i) ? '' : _at(values, i),
         ...values.skip(math.max(previous.length, matched.length)),
       ];
+      if (form is _SegmentedFormFieldState) {
+        form._reorder(reordered);
+      } else {
+        _uncontrolled = reordered;
+      }
+      _valuesChanged = true;
     }
 
+    // A paste may update a plain segment without ever giving it focus.
+    // Leave grouped autofill, explicit hints and masked inputs to the engine.
+    final syncPlain = kIsWeb && AutofillGroup.maybeOf(context) == null;
     final removed = previous.toSet();
     _editors.clear();
     for (var i = 0; i < _configs.length; i++) {
@@ -766,10 +858,22 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
           editor.index != i || editor.usesSentinel != usesSentinel;
       editor.index = i;
       editor.usesSentinel = usesSentinel;
+      if (kIsWeb) {
+        editor.syncWebSemantics(
+          this,
+          context,
+          syncValue:
+              syncPlain &&
+              !config.masked &&
+              (config.autofillHints?.isEmpty ?? true),
+        );
+      }
       _editors.add(editor);
     }
     if (removed.isNotEmpty) {
       for (final editor in removed) {
+        editor.webSemantics?.dispose();
+        editor.webSemantics = null;
         editor.index = -1;
         editor.pasteRequest = null;
         editor.composition = null;
@@ -876,21 +980,21 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
     editor.focusNode.requestFocus();
   }
 
-  void _editorChanged(_Editor editor) {
+  void _editorChanged(_Editor editor, {bool advance = false}) {
     if (editor.adjusting || !mounted || editor.composing) return;
     final index = editor.index;
     if (index < 0) return;
     final value = editor.controller.value;
     final composition = editor.composition;
     if (composition != null) {
-      // EditableText clears the controller directly on Done and blur, past
-      // the formatter. In both cases let Flutter finish the focus change.
+      // Done and blur clear a draft outside the formatter. Only advance
+      // for an explicit browser composition end in the active editor.
       editor.composition = null;
       editor.controller.value = _commitComposition(
         editor,
         composition,
         _strip(value.text),
-        advance: false,
+        advance: advance,
       );
       return;
     }
@@ -926,7 +1030,8 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
     if (_unpairedSurrogate.hasMatch(newValue.text)) return oldValue;
     if (_segReadOnly(index) || _segDisabled(index)) return oldValue;
     // Never rewrite text or selection while an IME is composing.
-    if (newValue.composing.isValid && !newValue.composing.isCollapsed) {
+    if ((newValue.composing.isValid && !newValue.composing.isCollapsed) ||
+        editor.webSemantics?.composing == true) {
       editor.pasteRequest = null;
       editor.composition ??= _snapshotOf(oldValue);
       return newValue;
@@ -984,13 +1089,32 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
         }
         return _commitTyping(index, raw, selection, snapshot);
       }
-      if (inserted.isNotEmpty && !keepsSuffix) {
-        final text =
-            (_isBirthDate(config)
-                ? _normalizeBirthDate(raw, config.length)
-                : null) ??
-            normalize(raw);
-        return _distribute(index, text, inFormatter: true);
+      if (inserted.isNotEmpty) {
+        // The system menu supplies an edit instead of a paste intent.
+        // Inspect the inserted portion before mixing in existing digits.
+        if (_isBirthDate(config)) {
+          // Only a whole replacement can be a compact OS autofill.
+          final date = _normalizeBirthDate(
+            inserted,
+            config.length,
+            allowCompact: prefix.isEmpty && suffix.isEmpty,
+          );
+          if (date != null) return _distribute(index, date, inFormatter: true);
+        }
+        final pasted = normalize(inserted);
+        if (pasted.isEmpty) return oldValue;
+        if (!keepsSuffix) {
+          return _distribute(index, prefix + pasted, inFormatter: true);
+        }
+        final next = _wellFormed(prefix + pasted + suffix);
+        if (next.characters.length > config.length) return oldValue;
+        _propose({index: next});
+        return editor.displayValue(
+          next,
+          selection: TextSelection.collapsed(
+            offset: prefix.length + pasted.length,
+          ),
+        );
       }
       return _commitTyping(index, raw, selection, snapshot);
     }
@@ -1047,6 +1171,7 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
             ? _normalizeBirthDate(raw, config.length)
             : null) ??
         _normalizer(config)(raw);
+    if (raw.isNotEmpty && text.isEmpty) return _editors[index].controller.value;
     return _distribute(index, text, inFormatter: true);
   }
 
@@ -1139,11 +1264,9 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
     }
     if (!_segReadOnly(prev)) {
       final value = _valueAt(prev);
-      if (value.isNotEmpty) {
-        final next = value.characters.skipLast(1).string;
-        _propose({prev: next});
-        _setEditorBody(prev, next);
-      }
+      final next = value.characters.skipLast(1).string;
+      _propose({prev: next});
+      if (value.isNotEmpty) _setEditorBody(prev, next);
     }
     _focusSegment(prev);
     return true;
@@ -1156,8 +1279,12 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
     bool advance = true,
   }) {
     final index = editor.index;
-    if (_segReadOnly(index) || _segDisabled(index)) {
-      return editor.displayValue(_valueAt(index));
+    // A controller clearing its composing range on blur can finish a draft
+    // entered before a Field lock. Never replace a newer parent value.
+    final current = _valueAt(index);
+    if ((_segReadOnly(index) || _segDisabled(index)) &&
+        current != snapshot.value) {
+      return editor.displayValue(current);
     }
     final config = _configs[index];
     final normalize = _normalizer(config);
@@ -1176,6 +1303,7 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
 
     final length = next.characters.length;
     if (length > config.length) {
+      if (current != snapshot.value) return editor.displayValue(current);
       return editor.displayValue(
         snapshot.value,
         selection: TextSelection(
@@ -1184,7 +1312,14 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
         ),
       );
     }
-    _propose({index: next});
+    // Cancelling a draft in a previously unfilled segment must not turn
+    // the default empty list into a list of empty strings, or overwrite a
+    // newer value supplied by the parent while the IME was active.
+    if (next != snapshot.value) {
+      _propose({index: next});
+    } else if (current != next) {
+      return editor.displayValue(current);
+    }
 
     if (advance &&
         length == config.length &&
@@ -1337,10 +1472,11 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
   @override
   Widget build(BuildContext context) {
     final field = SeedFieldScope.maybeOf(context);
+    _controlDisabled =
+        !SeedControlScope.enabledOf(context) ||
+        widget._form?.widget.enabled == false;
     _rootDisabled =
-        widget.disabled ||
-        (field?.disabled ?? false) ||
-        !SeedControlScope.enabledOf(context);
+        widget.disabled || (field?.disabled ?? false) || _controlDisabled;
     _rootReadOnly = widget.readOnly || (field?.readOnly ?? false);
     final invalid = widget.invalid || (field?.isInvalid ?? false);
     final required = widget.required || (field?.required ?? false);
@@ -1375,6 +1511,7 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
       caretHeight: isLarge ? 20.0 : 17.0,
       contentMinHeight: (isLarge ? SeedDimension.x13 : SeedDimension.x10) - 4,
       required: required,
+      hint: field?.hint,
       invalid: invalid,
     );
 
@@ -1422,12 +1559,12 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
           );
 
     final showFocus = _focused && !_rootReadOnly;
-    final strokeWidth = showFocus || invalid ? 2.0 : 1.0;
+    final radius = isLarge ? SeedBorderRadius.r3 : SeedBorderRadius.r2;
     final strokeColor = invalid
         ? colors.stroke.criticalSolid
         : showFocus
         ? colors.stroke.neutralContrast
-        : colors.stroke.neutralWeak;
+        : Colors.transparent;
     final paddingX = isLarge ? SeedDimension.x4 : SeedDimension.x3_5;
 
     final Widget root = AnimatedContainer(
@@ -1437,13 +1574,17 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
         minHeight: isLarge ? SeedDimension.x13 : SeedDimension.x10,
       ),
       // React paints the stroke as an overlay; keep content in place.
-      padding: EdgeInsets.symmetric(horizontal: paddingX - strokeWidth),
+      padding: EdgeInsets.symmetric(horizontal: paddingX - 1),
       decoration: BoxDecoration(
         color: _rootDisabled || _rootReadOnly
             ? colors.bg.disabled
             : colors.bg.transparent,
-        borderRadius: isLarge ? SeedBorderRadius.r3 : SeedBorderRadius.r2,
-        border: Border.all(color: strokeColor, width: strokeWidth),
+        borderRadius: radius,
+        border: Border.all(color: colors.stroke.neutralWeak),
+      ),
+      foregroundDecoration: BoxDecoration(
+        borderRadius: radius,
+        border: Border.all(color: strokeColor, width: 2),
       ),
       clipBehavior: Clip.hardEdge,
       child: _SegmentRow(
@@ -1462,6 +1603,9 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
       child: Focus(
         canRequestFocus: false,
         skipTraversal: true,
+        // The row only tracks focus. Its semantics would absorb the bounds
+        // of a lone editor or suffix that can merge into a parent node.
+        includeSemantics: false,
         onFocusChange: (focused) {
           if (_focused != focused) setState(() => _focused = focused);
         },
@@ -1539,6 +1683,9 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
       readOnly: readOnly,
       onTap: onTap,
       onTapAlwaysCalled: onTap != null,
+      // Web selects the entire value on focus, overriding the caret chosen
+      // by _focusSegment and making the next edit replace the whole segment.
+      selectAllOnFocus: kIsWeb ? false : null,
       obscureText: config.masked,
       keyboardType: config.inputMode,
       autofillHints: hints,
@@ -1583,11 +1730,18 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
     input = Focus(
       canRequestFocus: false,
       skipTraversal: true,
+      onFocusChange: (focused) {
+        if (focused) config.onFocus?.call();
+      },
       onKeyEvent: (_, event) => _handleKey(index, event),
       child: input,
     );
     input = Semantics(
+      // A non-empty identifier creates a semantics boundary. Masked
+      // segments already own one to map selections to whole graphemes.
+      identifier: config.masked ? null : editor.webSemantics?.id,
       label: config.semanticsLabel,
+      hint: styles.hint,
       isRequired: styles.required ? true : null,
       validationResult: styles.invalid
           ? SemanticsValidationResult.invalid
@@ -1597,8 +1751,11 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
     if (config.masked) {
       input = ValueListenableBuilder<TextEditingValue>(
         valueListenable: editor.controller,
-        builder: (context, value, child) =>
-            _MaskedSegmentSemantics(text: value.text, child: child!),
+        builder: (context, value, child) => _MaskedSegmentSemantics(
+          text: value.text,
+          identifier: editor.webSemantics?.id,
+          child: child!,
+        ),
         child: input,
       );
     }
@@ -1713,7 +1870,8 @@ class _SeedSegmentedTextInputState extends State<SeedSegmentedTextInput> {
             _buildStaticAffix(config.staticPrefix!, styles, end: false),
           Flexible(
             key: const ValueKey('value'),
-            flex: fill ? 1 : 0,
+            // Measure a compact editor before capping its trailing decoration.
+            flex: stretchValue ? 1 : 0,
             fit: stretchValue ? FlexFit.tight : FlexFit.loose,
             child: valueContainer,
           ),
@@ -1835,28 +1993,41 @@ class _RenderSegmentRow extends RenderFlex {
 }
 
 class _MaskedSegmentSemantics extends SingleChildRenderObjectWidget {
-  const _MaskedSegmentSemantics({required this.text, required Widget child})
-    : super(child: child);
+  const _MaskedSegmentSemantics({
+    required this.text,
+    required this.identifier,
+    required Widget child,
+  }) : super(child: child);
 
   final String text;
+  final String? identifier;
 
   @override
   _RenderMaskedSegmentSemantics createRenderObject(BuildContext context) =>
-      _RenderMaskedSegmentSemantics(text);
+      _RenderMaskedSegmentSemantics(text, identifier);
 
   @override
   void updateRenderObject(
     BuildContext context,
     _RenderMaskedSegmentSemantics renderObject,
   ) {
-    renderObject.text = text;
+    renderObject
+      ..text = text
+      ..identifier = identifier;
   }
 }
 
 class _RenderMaskedSegmentSemantics extends RenderProxyBox {
-  _RenderMaskedSegmentSemantics(this._text);
+  _RenderMaskedSegmentSemantics(this._text, this._identifier);
 
   String _text;
+  String? _identifier;
+
+  set identifier(String? value) {
+    if (_identifier == value) return;
+    _identifier = value;
+    markNeedsSemanticsUpdate();
+  }
 
   set text(String value) {
     if (_text == value) return;
@@ -1868,6 +2039,7 @@ class _RenderMaskedSegmentSemantics extends RenderProxyBox {
   void describeSemanticsConfiguration(SemanticsConfiguration config) {
     super.describeSemanticsConfiguration(config);
     config.isSemanticBoundary = true;
+    if (_identifier != null) config.identifier = _identifier!;
   }
 
   @override
@@ -1930,12 +2102,14 @@ class _Styles {
     required this.caretWidth,
     required this.caretHeight,
     required this.contentMinHeight,
+    required this.hint,
     required this.required,
     required this.invalid,
   });
 
   final TextStyle value, placeholder, separator, staticText;
   final double caretWidth, caretHeight, contentMinHeight;
+  final String? hint;
   final bool required, invalid;
 }
 
@@ -1966,12 +2140,14 @@ class _MaskedDots extends StatelessWidget {
         ? OverflowBox(
             minWidth: caretWidth,
             maxWidth: caretWidth,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: filledColor,
-                borderRadius: BorderRadius.circular(caretWidth),
+            child: _BlinkingCaret(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: filledColor,
+                  borderRadius: BorderRadius.circular(caretWidth),
+                ),
+                child: SizedBox(width: caretWidth, height: caretHeight),
               ),
-              child: SizedBox(width: caretWidth, height: caretHeight),
             ),
           )
         : null,
@@ -2005,4 +2181,43 @@ class _MaskedDots extends StatelessWidget {
       ),
     );
   }
+}
+
+class _BlinkingCaret extends StatefulWidget {
+  const _BlinkingCaret({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_BlinkingCaret> createState() => _BlinkingCaretState();
+}
+
+class _BlinkingCaretState extends State<_BlinkingCaret> {
+  Timer? _timer;
+  bool _visible = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context) ||
+        !TickerMode.valuesOf(context).enabled) {
+      _timer?.cancel();
+      _timer = null;
+      _visible = true;
+    } else {
+      _timer ??= Timer.periodic(const Duration(milliseconds: 500), (timer) {
+        setState(() => _visible = timer.tick.isEven);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      Opacity(opacity: _visible ? 1 : 0, child: widget.child);
 }

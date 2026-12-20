@@ -232,6 +232,43 @@ void main() {
     }
   }
 
+  testWidgets('input button fades its error stroke over the base in 100 ms', (
+    tester,
+  ) async {
+    Future<void> show(bool invalid) => tester.pumpWidget(
+      seedAppSized(SeedInputButton(value: 'value', invalid: invalid)),
+    );
+    BorderSide overlay() {
+      final box = tester
+          .widgetList<DecoratedBox>(_borderOf(SeedInputButton))
+          .singleWhere(
+            (item) => item.position == DecorationPosition.foreground,
+          );
+      return ((box.decoration as BoxDecoration).border! as Border).top;
+    }
+
+    await show(false);
+    final position = tester.getRect(find.text('value'));
+    expect(overlay().color.a, 0);
+    await show(true);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(overlay().width, 2);
+    expect(overlay().color.a, inExclusiveRange(0, 1));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(
+      overlay().color,
+      tester
+          .element(find.byType(SeedInputButton))
+          .seedColor
+          .stroke
+          .criticalSolid,
+    );
+    expect(tester.getRect(find.text('value')), position);
+    await show(false);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(overlay().color.a, 0);
+  });
+
   testWidgets(
     'the disabled InputButton and FieldButton already retain the error stroke',
     (tester) async {
@@ -251,19 +288,62 @@ void main() {
         await tester.pumpWidget(seedAppSized(widget));
         await tester.pumpAndSettle();
         final border = _borderOf(SeedInputButton);
-        final colors = tester.element(border).seedColor;
+        final colors = tester.element(border.first).seedColor;
+        final layers = tester.widgetList<DecoratedBox>(border);
         final decor =
-            tester.widget<DecoratedBox>(border).decoration as BoxDecoration;
+            layers
+                    .singleWhere(
+                      (box) => box.position == DecorationPosition.foreground,
+                    )
+                    .decoration
+                as BoxDecoration;
+        final background =
+            layers
+                    .singleWhere(
+                      (box) => box.position == DecorationPosition.background,
+                    )
+                    .decoration
+                as BoxDecoration;
+        expect(background.border, Border.all(color: colors.stroke.neutralWeak));
         expect(
           decor.border,
           Border.all(color: colors.stroke.criticalSolid, width: 2),
         );
-        expect(decor.color, colors.bg.disabled);
-        await tester.tap(border);
+        expect(background.color, colors.bg.disabled);
+        await tester.tap(border.first);
         expect(activations, 0);
       }
     },
   );
+
+  for (final (size, height) in [
+    (SeedTextInputSize.large, 56.0),
+    (SeedTextInputSize.medium, 46.0),
+  ]) {
+    testWidgets('${size.name} underline adds padding outside its minimum', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedTextInput(
+            size: size,
+            variant: SeedTextInputVariant.underline,
+            defaultValue: 'one',
+          ),
+        ),
+      );
+      final box = _borderOf(SeedTextInput);
+      expect(tester.getSize(box).height, height);
+      await tester.tapAt(tester.getTopLeft(box) + const Offset(5, 3));
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(_editor).focusNode.hasFocus, isTrue);
+      expect(tester.getSize(box).height, height);
+      expect(
+        tester.getCenter(_editor).dy,
+        closeTo(tester.getCenter(box).dy, 1),
+      );
+    });
+  }
 
   for (final (size, minHeight, textInset) in [
     (SeedTextInputSize.large, 110.0, 22.0),
@@ -309,6 +389,10 @@ void main() {
           ),
           width: 360,
         ),
+      );
+      expect(
+        tester.getRect(find.byIcon(Icons.star)).right,
+        lessThan(tester.getRect(find.text('prefix')).left),
       );
       final box = _borderOf(SeedTextInput);
       for (final text in ['one', 'one\ntwo\nthree\nfour\nfive']) {

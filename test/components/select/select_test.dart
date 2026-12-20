@@ -39,6 +39,352 @@ const _fruit = [
 void main() {
   setUpAll(loadSeedTestFonts);
 
+  testWidgets(
+    'description changes keep the standalone popup and ancestor label',
+    (tester) async {
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      Future<void> mount(String? description) async {
+        await tester.pumpWidget(
+          _narrowHost(
+            SeedField(
+              label: 'Fruit',
+              focusNode: focus,
+              child: SeedSelect(groups: _items, description: description),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await mount('Pick one');
+      await tester.tap(find.text('Fruit'));
+      await tester.pumpAndSettle();
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(
+        tester
+            .widget<SeedInputButton>(find.byType(SeedInputButton))
+            .semanticsLabel,
+        'Fruit',
+      );
+      await tester.tap(find.byType(SeedInputButton));
+      await tester.pumpAndSettle();
+      await mount(null);
+      expect(find.text('Apple'), findsOneWidget);
+      await mount('Choose one');
+      await tester.tap(find.text('Apple'));
+      await tester.pumpAndSettle();
+      expect(find.text('Banana'), findsNothing);
+      expect(find.text('Apple'), findsOneWidget);
+    },
+  );
+
+  for (final readOnly in [false, true]) {
+    testWidgets(
+      'required reaches the independent trigger with readOnly=$readOnly',
+      (tester) async {
+        Future<void> mount({
+          bool? required,
+          bool decorated = false,
+          bool mark = false,
+        }) async {
+          final select = SeedSelect(
+            groups: _items,
+            semanticsLabel: 'Choose fruit',
+            required: required,
+            readOnly: readOnly,
+            label: decorated ? 'Fruit' : null,
+            showRequiredIndicator: mark,
+          );
+          await tester.pumpWidget(
+            _narrowHost(
+              decorated ? SeedField(required: true, child: select) : select,
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        bool isRequired() {
+          final node = tester.getSemantics(
+            find.bySemanticsLabel('Choose fruit'),
+          );
+          expect(node.flagsCollection.isButton, isTrue);
+          return node.flagsCollection.isRequired.toBoolOrNull() == true;
+        }
+
+        await mount();
+        expect(isRequired(), isFalse);
+        await mount(required: true);
+        expect(isRequired(), isTrue);
+        await mount(decorated: true);
+        expect(isRequired(), isTrue);
+        expect(find.text('*'), findsNothing);
+        await mount(decorated: true, required: false, mark: true);
+        expect(isRequired(), isFalse);
+        expect(find.text('*'), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets(
+    'multiple selection preserves duplicate entries until toggled off',
+    (tester) async {
+      final changes = <List<String>>[];
+      final sets = <Set<String>>[];
+      await tester.pumpWidget(
+        _narrowHost(
+          SeedSelect(
+            groups: _items,
+            multiple: true,
+            defaultValue: const ['apple', 'apple'],
+            onValueChange: changes.add,
+            onValuesChanged: sets.add,
+          ),
+        ),
+      );
+      expect(find.text('Apple, Apple'), findsOneWidget);
+      await tester.tap(find.byType(SeedInputButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(MenuItemButton, 'Banana'));
+      await tester.pumpAndSettle();
+      expect(find.text('Apple, Apple, Banana'), findsOneWidget);
+      await tester.tap(find.widgetWithText(MenuItemButton, 'Apple'));
+      await tester.pumpAndSettle();
+      expect(changes, [
+        ['apple', 'apple', 'banana'],
+        ['banana'],
+      ]);
+      expect(sets, [
+        {'apple', 'banana'},
+        {'banana'},
+      ]);
+    },
+  );
+
+  testWidgets('right placement centers content vertically by default', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _narrowHost(
+        const SeedSelect(groups: _items, side: SeedOverlaySide.right),
+      ),
+    );
+    await tester.tap(find.byType(SeedInputButton));
+    await tester.pumpAndSettle();
+    final trigger = tester.getRect(find.byType(SeedInputButton));
+    final menu = tester.getRect(find.byType(SingleChildScrollView));
+    expect(menu.left, greaterThan(trigger.right));
+    expect(menu.center.dy, closeTo(trigger.center.dy, 0.5));
+  });
+
+  for (final size in [SeedInputButtonSize.large, SeedInputButtonSize.medium]) {
+    testWidgets('value reserves the chevron gap for $size', (tester) async {
+      await tester.pumpWidget(
+        _narrowHost(
+          SeedSelect(
+            groups: _items,
+            size: size,
+            placeholder: 'A long placeholder that will be truncated',
+          ),
+        ),
+      );
+      final label = tester.getRect(
+        find.text('A long placeholder that will be truncated'),
+      );
+      final arrow = tester.getRect(find.byIcon(Icons.keyboard_arrow_down));
+      expect(
+        arrow.left - label.right,
+        size == SeedInputButtonSize.large ? 10 : 8,
+      );
+    });
+  }
+
+  testWidgets(
+    'a custom suffix rotates beside a formatted value and clear action',
+    (tester) async {
+      await tester.pumpWidget(
+        _narrowHost(
+          SeedSelect<String>(
+            groups: _items,
+            defaultValue: const ['apple'],
+            showClear: true,
+            semanticsLabel: 'Fruit',
+            size: SeedInputButtonSize.medium,
+            suffixIcon: const Icon(Icons.star, semanticLabel: 'Decoration'),
+            valueBuilder: (_, items) => Text('Count ${items.length}'),
+          ),
+        ),
+      );
+      final suffix = find.byIcon(Icons.star);
+      expect(tester.getSize(suffix), const Size.square(16));
+      expect(find.byIcon(Icons.keyboard_arrow_down), findsNothing);
+      expect(find.bySemanticsLabel(RegExp('Fruit')), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('Decoration')), findsNothing);
+      expect(find.text('Count 1'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.cancel));
+      await tester.pumpAndSettle();
+      expect(find.text('Count 0'), findsOneWidget);
+      expect(find.byIcon(Icons.cancel), findsNothing);
+      expect(find.text('Apple'), findsNothing);
+      for (final open in [true, false]) {
+        await tester.tapAt(tester.getCenter(suffix));
+        await tester.pumpAndSettle();
+        final rotation = tester.widget<AnimatedRotation>(
+          find.ancestor(of: suffix, matching: find.byType(AnimatedRotation)),
+        );
+        expect(rotation.turns, open ? .5 : 0);
+        expect(find.text('Apple'), open ? findsOneWidget : findsNothing);
+      }
+    },
+  );
+
+  testWidgets('hiding the suffix preserves required and invalid semantics', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _narrowHost(
+        const SeedSelect(
+          groups: _items,
+          semanticsLabel: 'Fruit',
+          suffixIcon: null,
+          required: true,
+          invalid: true,
+        ),
+      ),
+    );
+    expect(find.byIcon(Icons.keyboard_arrow_down), findsNothing);
+    expect(find.byType(AnimatedRotation), findsNothing);
+    final node = tester.getSemantics(find.bySemanticsLabel('Fruit'));
+    expect(node.flagsCollection.isRequired.toBoolOrNull(), isTrue);
+    expect(
+      node.getSemanticsData().validationResult,
+      SemanticsValidationResult.invalid,
+    );
+  });
+
+  testWidgets('each option switches its decorative indicator with selection', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _narrowHost(
+        const SeedSelect<String>(
+          multiple: true,
+          defaultOpen: true,
+          defaultValue: ['b', 'c', 'd'],
+          groups: [
+            SeedSelectGroup(
+              items: [
+                SeedSelectItem(
+                  value: 'a',
+                  label: 'Apple',
+                  selected: Icon(Icons.star, semanticLabel: 'Decoration'),
+                  unselected: Icon(Icons.add),
+                ),
+                SeedSelectItem(value: 'b', label: 'Banana', selected: null),
+                SeedSelectItem(
+                  value: 'c',
+                  label: 'Cherry',
+                  enabled: false,
+                  selected: Icon(Icons.info),
+                ),
+                SeedSelectItem(value: 'd', label: 'Date'),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.check), findsOneWidget);
+    expect(
+      tester
+          .widget<MenuItemButton>(find.widgetWithText(MenuItemButton, 'Banana'))
+          .trailingIcon,
+      isNull,
+    );
+    final disabled = tester.element(find.byIcon(Icons.info));
+    expect(IconTheme.of(disabled).color, disabled.seedColor.fg.disabled);
+    expect(tester.getSize(find.byIcon(Icons.add)), const Size.square(14));
+    expect(find.byIcon(Icons.star), findsNothing);
+    await tester.tap(find.text('Apple'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.add), findsNothing);
+    final star = tester.element(find.byIcon(Icons.star));
+    expect(IconTheme.of(star).color, star.seedColor.fg.neutral);
+    expect(find.bySemanticsLabel('Apple'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('Decoration')), findsNothing);
+    await tester.tapAt(tester.getCenter(find.byIcon(Icons.star)));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.star), findsNothing);
+    expect(find.byIcon(Icons.add), findsOneWidget);
+  });
+
+  testWidgets('a decorated const Select follows ancestor validation', (
+    tester,
+  ) async {
+    for (final invalid in [false, true, false]) {
+      await tester.pumpWidget(
+        _narrowHost(
+          SeedField(
+            invalid: invalid,
+            child: const SeedSelect(
+              groups: _items,
+              semanticsLabel: 'Choose fruit',
+              description: 'Pick one',
+              errorMessage: 'Hidden',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Hidden'), findsNothing);
+      expect(
+        tester
+            .getSemantics(find.bySemanticsLabel('Choose fruit'))
+            .getSemanticsData()
+            .validationResult,
+        invalid
+            ? SemanticsValidationResult.invalid
+            : SemanticsValidationResult.none,
+      );
+    }
+  });
+
+  testWidgets('invalid controls the error footer and trigger validation', (
+    tester,
+  ) async {
+    Future<void> mount(bool invalid, String? message) async {
+      await tester.pumpWidget(
+        _narrowHost(
+          SeedSelect(
+            groups: _items,
+            label: 'Fruit',
+            semanticsLabel: 'Choose fruit',
+            description: 'Pick one',
+            invalid: invalid,
+            errorMessage: message,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    SemanticsValidationResult validation() => tester
+        .getSemantics(find.bySemanticsLabel('Choose fruit'))
+        .getSemanticsData()
+        .validationResult;
+    await mount(false, 'Required');
+    expect(find.text('Pick one'), findsOneWidget);
+    expect(find.text('Required'), findsNothing);
+    expect(validation(), SemanticsValidationResult.none);
+    await mount(true, null);
+    expect(validation(), SemanticsValidationResult.invalid);
+    expect(find.text('Pick one'), findsOneWidget);
+    await mount(true, 'Required');
+    expect(find.text('Required'), findsOneWidget);
+    expect(find.text('Pick one'), findsNothing);
+  });
+
   group('Select positioning, trigger and option interaction', () {
     const legacyAlignment = Alignment.bottomLeft;
     const choices = [
@@ -446,20 +792,19 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Pick'));
         await tester.pumpAndSettle();
-        final list = tester.getTopLeft(find.text('One'));
+        // Measure the padded list itself. On web, a DecoratedBox ancestor
+        // can span the entire app instead of just the popup.
         final surface = tester.getRect(
-          find
-              .ancestor(
-                of: find.text('One'),
-                matching: find.byType(DecoratedBox),
-              )
-              .last,
+          find.widgetWithText(SingleChildScrollView, 'One'),
         );
+        final anchor = tester.getRect(find.byType(SeedInputButton));
+        expect(tester.view.physicalSize.height - anchor.bottom, space);
         expect(surface.height, 154, reason: 'the size this threshold assumes');
-        expect(
-          list.dy < tester.getRect(find.byType(SeedInputButton)).top,
-          flipsUp,
-        );
+        if (flipsUp) {
+          expect(surface.bottom, lessThanOrEqualTo(anchor.top));
+        } else {
+          expect(surface.top, greaterThanOrEqualTo(anchor.bottom));
+        }
       });
     }
 
@@ -564,6 +909,42 @@ void main() {
       });
     }
 
+    testWidgets(
+      'touch cancellation animates the option even with a mouse attached',
+      (tester) async {
+        await pumpSelect(tester);
+        await tester.tap(find.text('Pick'));
+        await tester.pumpAndSettle();
+        final mouse = await tester.createGesture(
+          kind: ui.PointerDeviceKind.mouse,
+        );
+        await mouse.addPointer(location: const Offset(790, 590));
+        addTearDown(mouse.removePointer);
+        final option = find.ancestor(
+          of: find.text('One'),
+          matching: find.byType(MenuItemButton),
+        );
+        AnimatedPadding highlight() => tester.widget<AnimatedPadding>(
+          find
+              .descendant(of: option, matching: find.byType(AnimatedPadding))
+              .first,
+        );
+        final touch = await tester.startGesture(tester.getCenter(option));
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(highlight().padding, const EdgeInsets.symmetric(horizontal: 8));
+        expect(highlight().duration, SeedDuration.colorTransition);
+        await touch.cancel();
+        await tester.pump();
+        expect(highlight().padding, EdgeInsets.zero);
+        expect(highlight().duration, SeedDuration.colorTransition);
+        await tester.pumpAndSettle();
+        await mouse.moveTo(tester.getCenter(option));
+        await tester.pumpAndSettle();
+        expect(highlight().padding, const EdgeInsets.symmetric(horizontal: 8));
+        expect(highlight().duration, Duration.zero);
+      },
+    );
+
     testWidgets('highlight insets by marginX and skips disabled options', (
       tester,
     ) async {
@@ -597,8 +978,6 @@ void main() {
     });
   });
   group('value formatting and typeahead', () {
-    setUpAll(loadSeedTestFonts);
-
     const fruits = [
       SeedSelectGroup<String>(
         items: [
@@ -770,8 +1149,6 @@ void main() {
     );
   });
   group('keyboard and focus', () {
-    setUpAll(loadSeedTestFonts);
-
     for (final width in [390.0, 800.0]) {
       testWidgets(
         'default Select keeps keyboard in menu and closes on Escape $width',
@@ -1580,9 +1957,15 @@ void main() {
     );
     final decoration = surface.decoration! as BoxDecoration;
     expect(decoration.color, colors.bg.disabled);
+    final outlines = tester.widgetList<DecoratedBox>(
+      find.descendant(of: trigger, matching: find.byType(DecoratedBox)),
+    );
     expect(
-      (decoration.border! as Border).top,
-      BorderSide(color: colors.stroke.criticalSolid, width: 2),
+      outlines
+          .map((box) => box.decoration)
+          .whereType<BoxDecoration>()
+          .map((decoration) => decoration.border),
+      contains(Border.all(color: colors.stroke.criticalSolid, width: 2)),
     );
     await tester.tap(trigger);
     await tester.pumpAndSettle();

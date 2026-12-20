@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -65,7 +66,17 @@ Future<void> _tapSegment(WidgetTester tester, int index) async {
   expect(_editable(tester, index).focusNode.hasFocus, isTrue);
 }
 
-Future<void> _keyboardPaste(WidgetTester tester) async {
+Future<void> _requestPaste(WidgetTester tester) async {
+  // The browser owns Ctrl+V. Exercise the Flutter clipboard action directly
+  // for pending requests. Browser edits are tested via updateEditingValue.
+  if (kIsWeb) {
+    Actions.invoke(
+      FocusManager.instance.primaryFocus!.context!,
+      const PasteTextIntent(SelectionChangedCause.keyboard),
+    );
+    await tester.pump();
+    return;
+  }
   await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
   await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
   await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
@@ -388,9 +399,18 @@ void main() {
         expect(editor.widget.focusNode.hasFocus, isTrue);
         expect(editor.textEditingValue.text, '12');
 
-        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-        await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        if (kIsWeb) {
+          // Web delegates Ctrl+Z to the browser. Verify the retained history
+          // through Flutter's undo action even without a browser key event.
+          Actions.invoke(
+            editor.widget.focusNode.context!,
+            const UndoTextIntent(SelectionChangedCause.keyboard),
+          );
+        } else {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        }
         await tester.pump();
         expect(editor.textEditingValue.text, '1');
       }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
@@ -616,9 +636,11 @@ void main() {
                     ],
                   ),
                   if (showKeypad)
-                    GestureDetector(
-                      onTap: () => setState(() => showKeypad = false),
-                      child: const Text('Hide keypad'),
+                    TextFieldTapRegion(
+                      child: GestureDetector(
+                        onTap: () => setState(() => showKeypad = false),
+                        child: const Text('Hide keypad'),
+                      ),
                     ),
                 ],
               ),
@@ -648,7 +670,12 @@ void main() {
         await tester.pump();
         expect(taps, [0, 0, 0]);
         expect(changes, isEmpty);
-        expect(tester.testTextInput.isVisible, isFalse);
+        if (kIsWeb) {
+          // Web attaches a read-only DOM input for selection.
+          expect(tester.testTextInput.setClientArgs!['readOnly'], isTrue);
+        } else {
+          expect(tester.testTextInput.isVisible, isFalse);
+        }
       },
     );
   });
@@ -701,7 +728,7 @@ void main() {
           ),
         );
         await _tapSegment(tester, 0);
-        await _keyboardPaste(tester);
+        await _requestPaste(tester);
         expect(clipboardRequests, 1);
         expect(changes, isEmpty);
         rebuild(() => changed = true);
@@ -741,7 +768,7 @@ void main() {
       );
       await tester.pumpWidget(app());
       await _tapSegment(tester, 0);
-      await _keyboardPaste(tester);
+      await _requestPaste(tester);
       await tester.pumpWidget(app());
       pending.complete('12');
       await tester.pumpAndSettle();
@@ -771,8 +798,8 @@ void main() {
         ),
       );
       await _tapSegment(tester, 0);
-      await _keyboardPaste(tester);
-      await _keyboardPaste(tester);
+      await _requestPaste(tester);
+      await _requestPaste(tester);
       expect(requests, 2);
       newer.complete('34');
       await tester.pumpAndSettle();
@@ -803,13 +830,20 @@ void main() {
         ),
       );
       await _tapSegment(tester, 0);
-      _editor(tester).showToolbar();
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Paste'));
-      await tester.pump();
-      expect(requests, 1);
-      expect(changes, isEmpty);
-      pending.complete('12');
+      if (kIsWeb) {
+        // The browser menu supplies the edit without a Flutter clipboard read.
+        tester.testTextInput.updateEditingValue(_value('12'));
+        await tester.pump();
+        expect(requests, 0);
+      } else {
+        _editor(tester).showToolbar();
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Paste'));
+        await tester.pump();
+        expect(requests, 1);
+        expect(changes, isEmpty);
+        pending.complete('12');
+      }
       await tester.pumpAndSettle();
       expect(_text(tester, 0), '12');
       expect(changes, [
@@ -829,7 +863,7 @@ void main() {
 
     for (final clipboard in [true, false]) {
       testWidgets('keeps whole graphemes during '
-          '${clipboard ? 'keyboard paste' : 'native text insertion'}', (
+          '${clipboard ? 'clipboard action' : 'native text insertion'}', (
         tester,
       ) async {
         const text = '😀$accent${family}Z';
@@ -845,7 +879,7 @@ void main() {
         );
         await _tapSegment(tester, 0);
         if (clipboard) {
-          await _keyboardPaste(tester);
+          await _requestPaste(tester);
         } else {
           tester.testTextInput.updateEditingValue(_value(text));
         }
@@ -937,7 +971,7 @@ void main() {
         baseOffset: 1,
         extentOffset: 2,
       );
-      await _keyboardPaste(tester);
+      await _requestPaste(tester);
       await tester.pumpAndSettle();
       expect(_text(tester, 0), 'A${accent}B');
       expect(changes, [

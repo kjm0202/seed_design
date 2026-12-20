@@ -548,6 +548,28 @@ void main() {
           } else if (action != 'shiftTab') {
             expect(events, contains('false:escapeKey'));
           }
+          if (action == 'escape' || action == 'tab') {
+            final before = events.toList();
+            for (final key in [
+              LogicalKeyboardKey.enter,
+              LogicalKeyboardKey.space,
+              LogicalKeyboardKey.arrowDown,
+              LogicalKeyboardKey.arrowUp,
+            ]) {
+              await tester.sendKeyEvent(key);
+              await tester.pumpAndSettle();
+              expect(controller.isOpen, isFalse, reason: key.debugName);
+              expect(events, before);
+            }
+            updateParent(() {
+              multiple = true;
+              enabled = true;
+            });
+            await tester.pumpAndSettle();
+            await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+            await tester.pumpAndSettle();
+            expect(controller.isOpen, isTrue);
+          }
           expect(hiddenIdle.hasFocus, isFalse);
           expect(tester.takeException(), isNull);
         } finally {

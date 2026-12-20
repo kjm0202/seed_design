@@ -1,3 +1,6 @@
+import 'dart:ui' show Tristate;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -62,7 +65,7 @@ void main() {
   });
 
   group('Keyboard input', () {
-    setUpAll(loadSeedTestFonts);
+    if (!kIsWeb) setUpAll(loadSeedTestFonts);
     Future<List<double>> commits(
       WidgetTester tester, {
       int jumpMultiplier = 10,
@@ -84,6 +87,106 @@ void main() {
       await tester.pump();
       return commits;
     }
+
+    testWidgets(
+      'page jump sorts crossed thumbs and the next key follows focus',
+      (tester) async {
+        final events = <(String, List<double>)>[];
+        await tester.pumpWidget(
+          seedAppSized(
+            SeedSlider(
+              defaultValues: const [40, 45],
+              minStepsBetweenThumbs: 5,
+              onValuesCommit: (values) => events.add(('commit', values)),
+              onValuesChange: (values) => events.add(('change', values)),
+            ),
+          ),
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+        await tester.pumpAndSettle();
+        expect(_thumb(tester, '50').flagsCollection.isFocused, Tristate.isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pumpAndSettle();
+        expect(events.map((event) => event.$1), [
+          'commit',
+          'change',
+          'commit',
+          'change',
+        ]);
+        expect(events.map((event) => event.$2), [
+          [45, 50],
+          [45, 50],
+          [45, 51],
+          [45, 51],
+        ]);
+      },
+    );
+
+    testWidgets('keyboard endpoints snap and follow allowed input order', (
+      tester,
+    ) async {
+      final commits = <List<double>>[];
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedSlider(
+            defaultValues: const [6],
+            max: 10,
+            step: 3,
+            onValuesCommit: commits.add,
+          ),
+        ),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.end);
+      await tester.pump();
+      expect(commits.single, [9]);
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedSlider(
+            values: const [10],
+            allowedValues: const [20, 10, 30, 15],
+            onValuesCommit: commits.add,
+          ),
+        ),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.home);
+      await tester.sendKeyEvent(LogicalKeyboardKey.end);
+      expect(commits, [
+        [9],
+        [20],
+        [15],
+      ]);
+    });
+
+    testWidgets(
+      'off-grid defaults stay visible and negative ties round up on input',
+      (tester) async {
+        await tester.pumpWidget(
+          seedAppSized(const SeedSlider(defaultValues: [23], step: 10)),
+        );
+        expect(_thumb(tester, '23').value, '23');
+        expect(tester.widget<Slider>(find.byType(Slider)).value, 23);
+        final changes = <List<double>>[];
+        await tester.pumpWidget(
+          seedAppSized(
+            SeedSlider(
+              min: -9.75,
+              max: 10.25,
+              step: 0.5,
+              values: const [-9.75],
+              onValuesChange: changes.add,
+            ),
+          ),
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+        expect(changes.single, [-4.7]);
+      },
+    );
 
     testWidgets('supports the official keyboard keys', (tester) async {
       final log = await commits(tester);
@@ -217,6 +320,244 @@ void main() {
   });
 
   group('Pointer interactions and commits', () {
+    for (final active in [false, true]) {
+      testWidgets(
+        'shrinking a controlled list cancels the range press (active=$active)',
+        (tester) async {
+          final values = <double>[20, 80];
+          final changes = <List<double>>[], commits = <List<double>>[];
+          Widget host() => seedAppSized(
+            SeedSlider(
+              values: values,
+              onValuesChange: changes.add,
+              onValuesCommit: commits.add,
+            ),
+          );
+          await tester.pumpWidget(host());
+          final range = find.byType(RangeSlider);
+          final touch = await tester.startGesture(
+            _at(tester, range, active ? 80 : 65),
+          );
+          if (active) {
+            await touch.moveTo(_at(tester, range, 90));
+            expect(changes.single, [20, 90]);
+          }
+          values.removeLast();
+          await tester.pumpWidget(host());
+          await tester.pump(const Duration(milliseconds: 200));
+          final single = find.byType(Slider);
+          await touch.moveTo(_at(tester, single, 50));
+          await touch.up();
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          expect(changes, hasLength(active ? 1 : 0));
+          expect(commits, isEmpty);
+          await tester.tapAt(_at(tester, single, 70));
+          await tester.pumpAndSettle();
+          expect(commits.single, [70]);
+        },
+      );
+    }
+
+    testWidgets(
+      'small horizontal movement starts immediately outside a scrollable',
+      (tester) async {
+        final changes = <List<double>>[];
+        await tester.pumpWidget(
+          seedAppSized(
+            SeedSlider(defaultValues: const [20], onValuesChange: changes.add),
+          ),
+        );
+        final touch = await tester.startGesture(
+          tester.getCenter(find.byType(Slider)),
+        );
+        await touch.moveBy(const Offset(3, 0));
+        expect(changes.single, [51]);
+        await touch.up();
+        await tester.pumpAndSettle();
+      },
+    );
+
+    Future<(ScrollController, List<List<double>>, List<List<double>>)>
+    pumpScrollableSlider(WidgetTester tester) async {
+      final changes = <List<double>>[], commits = <List<double>>[];
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      await tester.pumpWidget(
+        seedAppSized(
+          ListView(
+            controller: scroll,
+            children: [
+              SeedSlider(
+                defaultValues: const [20],
+                onValuesChange: changes.add,
+                onValuesCommit: commits.add,
+              ),
+              const SizedBox(height: 1500),
+            ],
+          ),
+        ),
+      );
+      return (scroll, changes, commits);
+    }
+
+    for (final held in [false, true]) {
+      testWidgets(
+        'vertical scroll after horizontal jitter stops track input (held=$held)',
+        (tester) async {
+          final (scroll, changes, commits) = await pumpScrollableSlider(tester);
+          final touch = await tester.startGesture(
+            tester.getCenter(find.byType(Slider)),
+          );
+          await touch.moveBy(const Offset(2, 0));
+          expect(changes, isEmpty);
+          if (held) {
+            await tester.pump(const Duration(milliseconds: 160));
+            expect(changes.single, [50]);
+          }
+          await touch.moveBy(const Offset(0, -30));
+          await touch.moveBy(const Offset(35, -60));
+          await tester.pump(const Duration(milliseconds: 200));
+          await touch.up();
+          await tester.pumpAndSettle();
+          expect(scroll.offset, greaterThan(0));
+          expect(
+            changes,
+            held
+                ? [
+                    [50],
+                  ]
+                : isEmpty,
+          );
+          expect(commits, changes);
+        },
+      );
+    }
+
+    testWidgets('vertical scrolling over the track makes no proposal', (
+      tester,
+    ) async {
+      final (scroll, changes, commits) = await pumpScrollableSlider(tester);
+      await tester.dragFrom(
+        tester.getCenter(find.byType(Slider)),
+        const Offset(0, -90),
+      );
+      await tester.pumpAndSettle();
+      expect(scroll.offset, greaterThan(0));
+      expect(changes, isEmpty);
+      expect(commits, isEmpty);
+    });
+
+    testWidgets('minimum gap constrains the accessibility preview and action', (
+      tester,
+    ) async {
+      final changes = <List<double>>[], commits = <List<double>>[];
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedSlider(
+            defaultValues: const [50, 80],
+            step: 5,
+            minStepsBetweenThumbs: 6,
+            onValuesChange: changes.add,
+            onValuesCommit: commits.add,
+          ),
+        ),
+      );
+      final thumb = _thumb(tester, '50');
+      expect(thumb.getSemanticsData().increasedValue, '50');
+      expect(thumb.getSemanticsData().decreasedValue, '45');
+      _owner(tester).performAction(thumb.id, SemanticsAction.increase);
+      await tester.pump();
+      expect(changes, isEmpty);
+      expect(commits, isEmpty);
+      _owner(tester).performAction(thumb.id, SemanticsAction.decrease);
+      await tester.pump();
+      expect(changes.single, [45, 80]);
+      expect(commits, changes);
+    });
+
+    for (final rtl in [false, true]) {
+      testWidgets(
+        'drag rejects short gaps and keeps the crossed thumb (rtl=$rtl)',
+        (tester) async {
+          final changes = <List<double>>[], commits = <List<double>>[];
+          await tester.pumpWidget(
+            seedAppSized(
+              Directionality(
+                textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
+                child: SeedSlider(
+                  defaultValues: const [20, 80],
+                  step: 5,
+                  minStepsBetweenThumbs: 2,
+                  onValuesChange: changes.add,
+                  onValuesCommit: commits.add,
+                ),
+              ),
+            ),
+          );
+          Offset at(double v) =>
+              _at(tester, find.byType(RangeSlider), rtl ? 100 - v : v);
+          final drag = await tester.startGesture(at(20));
+          await drag.moveTo(at(75));
+          await tester.pump();
+          expect(changes, isEmpty);
+          await drag.moveTo(at(90));
+          await tester.pump();
+          await drag.moveTo(at(95));
+          await tester.pump();
+          expect(changes, [
+            [80, 90],
+            [80, 95],
+          ]);
+          expect(commits, isEmpty);
+          await drag.up();
+          await tester.pumpAndSettle();
+          expect(commits, [changes.last]);
+        },
+      );
+    }
+
+    testWidgets('marker press honors delay, click, drag and cancellation', (
+      tester,
+    ) async {
+      final changes = <List<double>>[], commits = <List<double>>[];
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedSlider(
+            defaultValues: const [20],
+            markers: const [SeedSliderMarker(50, 'middle')],
+            dragStartDelayInMilliseconds: 300,
+            onValuesChange: changes.add,
+            onValuesCommit: commits.add,
+          ),
+        ),
+      );
+      final center = tester.getCenter(find.text('middle'));
+      final press = await tester.startGesture(center);
+      await tester.pump(const Duration(milliseconds: 299));
+      expect(changes, isEmpty);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(changes.single, [50]);
+      expect(commits, isEmpty);
+      await press.moveTo(_at(tester, find.byType(Slider), 80));
+      await press.up();
+      await tester.pumpAndSettle();
+      expect(commits.single, [80]);
+      final cancel = await tester.startGesture(center);
+      await cancel.cancel();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(changes, [
+        [50],
+        [80],
+      ]);
+      await tester.tapAt(center);
+      await tester.pumpAndSettle();
+      expect(commits, [
+        [80],
+        [50],
+      ]);
+    });
+
     for (final range in [false, true]) {
       final slider = find.byType(range ? RangeSlider : Slider);
 
@@ -381,6 +722,7 @@ void main() {
                 builder: (field) => SeedSlider(
                   values: field.value,
                   fieldLabel: label ? 'Level' : null,
+                  invalid: field.hasError,
                   errorMessage: field.errorText,
                   onValuesChange: (values) {
                     changes.add(values);
@@ -536,7 +878,7 @@ void main() {
   });
 
   group('Allowed values', () {
-    setUpAll(loadSeedTestFonts);
+    if (!kIsWeb) setUpAll(loadSeedTestFonts);
 
     testWidgets('Slider arrow keys step through allowed values', (
       tester,
@@ -640,7 +982,9 @@ void main() {
       );
       final slider = tester.widget<RangeSlider>(find.byType(RangeSlider));
       slider.onChanged!(const RangeValues(55, 60));
-      slider.onChangeEnd!(const RangeValues(55, 60));
+      expect(value, isNull);
+      expect(committed, isNull);
+      slider.onChanged!(const RangeValues(40, 60));
       await tester.pump();
       expect(value, const RangeValues(40, 60));
       expect(committed, value);
@@ -844,6 +1188,23 @@ void main() {
   });
 
   group('Numeric precision and range normalization', () {
+    for (final (span, count) in [
+      (32.0, 0x1fffffffffffff),
+      // Recomputing this count from the step gives 1000000015.0000001.
+      (100.0, 1000000015),
+    ]) {
+      testWidgets('explicit divisions preserve all $count intervals', (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          seedAppSized(
+            SeedSlider(max: span, divisions: count, defaultValues: const [0]),
+          ),
+        );
+        expect(tester.widget<Slider>(find.byType(Slider)).divisions, count);
+      });
+    }
+
     testWidgets(
       'native-sized steps, offsets and division counts preserve values',
       (tester) async {
@@ -852,14 +1213,37 @@ void main() {
           (const SeedSlider(step: 1e-18), 50.0, null),
           (const SeedSlider(step: 1e-308), 50.0, null),
           (const SeedSlider(step: .1), 50.0, 1000),
+          (const SeedSlider(step: 5, divisions: 4), 50.0, 20),
+          (
+            const SeedSlider(divisions: 4, allowedValues: [0, 50, 100]),
+            50.0,
+            null,
+          ),
+          (const SeedSlider(max: double.minPositive, divisions: 4), 0.0, null),
           (const SeedSlider(max: 1e20, defaultValues: [5e19]), 5e19, null),
           (
             const SeedSlider(min: 1e20, max: 2e20, defaultValues: [1.5e20]),
             1.5e20,
             null,
           ),
+          if (!kIsWeb)
+            (
+              SeedSlider(
+                min: -8,
+                max: 24,
+                divisions: int.parse('0x7fffffffffffffff'),
+              ),
+              8.0,
+              null,
+            ),
           (
-            const SeedSlider(min: -8, max: 24, divisions: 0x7fffffffffffffff),
+            const SeedSlider(min: -8, max: 24, divisions: 0x20000000000000),
+            8.0,
+            null,
+          ),
+          // A step spanning 2^53 intervals exceeds Material's safe count.
+          (
+            const SeedSlider(min: -8, max: 24, step: 32 / 0x20000000000000),
             8.0,
             null,
           ),
@@ -934,7 +1318,16 @@ void main() {
             ),
           );
           final slider = tester.widget<Slider>(find.byType(Slider));
-          expect(slider.value, closeTo(expected, expected * 1e-15));
+          expect(slider.value, initial);
+          // Explicit defaults stay off-grid until a user adjustment.
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+          await tester.pump();
+          expect(
+            tester.widget<Slider>(find.byType(Slider)).value,
+            closeTo(expected + step, expected * 1e-15),
+          );
         }
         expect(tester.widget<Slider>(find.byType(Slider)).divisions, isNull);
       },
@@ -1167,10 +1560,7 @@ SemanticsNode _thumb(WidgetTester tester, String value) {
 
 Offset _at(WidgetTester tester, Finder finder, double value) {
   final rect = tester.getRect(finder);
-  return Offset(
-    rect.left + 10 + (rect.width - 20) * value / 100,
-    rect.center.dy,
-  );
+  return Offset(rect.left + rect.width * value / 100, rect.center.dy);
 }
 
 SemanticsNode? actionNode(SemanticsNode node, SemanticsAction action) {

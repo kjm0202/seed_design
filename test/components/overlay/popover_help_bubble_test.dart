@@ -1,4 +1,4 @@
-import 'dart:ui' show PointerDeviceKind;
+import 'dart:ui' show PointerDeviceKind, SemanticsAction;
 
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
@@ -36,6 +36,456 @@ const _outside = Offset(12, 550);
 const _escape = LogicalKeyboardKey.escape;
 
 void main() {
+  for (final kind in ['Menu', 'Popover', 'HelpBubble']) {
+    testWidgets('$kind button owns expanded state and one tap action', (
+      tester,
+    ) async {
+      var taps = 0;
+      Widget trigger(BuildContext _, bool _, VoidCallback toggle) => SizedBox(
+        width: 160,
+        child: SeedButton(
+          label: 'Show',
+          onPressed: () {
+            taps++;
+            toggle();
+          },
+        ),
+      );
+      Widget popup(BuildContext _) => const Text('Content');
+      await _mount(
+        tester,
+        Center(
+          child: switch (kind) {
+            'Menu' => SeedMenuTrigger(triggerBuilder: trigger, builder: popup),
+            'Popover' => SeedPopoverTrigger(
+              triggerBuilder: trigger,
+              builder: popup,
+            ),
+            _ => SeedHelpBubbleTrigger(
+              triggerBuilder: trigger,
+              title: 'Content',
+            ),
+          },
+        ),
+      );
+      final button = find.byType(SeedButton);
+      for (final expanded in [false, true]) {
+        final node = tester.getSemantics(button);
+        expect(
+          node,
+          isSemantics(
+            label: 'Show',
+            isButton: true,
+            hasTapAction: true,
+            hasExpandedState: true,
+            isExpanded: expanded,
+          ),
+        );
+        node.owner!.performAction(node.id, SemanticsAction.tap);
+        await tester.pumpAndSettle();
+        expect(taps, expanded ? 2 : 1);
+        expect(find.text('Content'), expanded ? findsNothing : findsOneWidget);
+      }
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(taps, 3);
+      expect(find.text('Content'), findsOneWidget);
+    });
+  }
+
+  testWidgets('disabled trigger has expanded state without a tap action', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      Center(
+        child: SeedPopoverTrigger(
+          triggerBuilder: (_, _, _) =>
+              const SeedButton(label: 'Unavailable', onPressed: null),
+          builder: (_) => const Text('Content'),
+        ),
+      ),
+    );
+    expect(
+      tester.getSemantics(find.byType(SeedButton)),
+      isSemantics(
+        label: 'Unavailable',
+        isButton: true,
+        isEnabled: false,
+        hasTapAction: false,
+        hasExpandedState: true,
+        isExpanded: false,
+      ),
+    );
+  });
+
+  testWidgets(
+    'explicit child nodes preserve independent popover trigger actions',
+    (tester) async {
+      final taps = <String>[];
+      await _mount(
+        tester,
+        SeedPopoverTrigger(
+          triggerBuilder: (_, _, toggle) => Semantics(
+            explicitChildNodes: true,
+            child: Row(
+              children: [
+                for (final label in ['Other', 'Open'])
+                  TextButton(
+                    onPressed: () {
+                      taps.add(label);
+                      if (label == 'Open') toggle();
+                    },
+                    child: Text(label),
+                  ),
+              ],
+            ),
+          ),
+          builder: (_) => const Text('Content'),
+        ),
+      );
+      for (final label in ['Other', 'Open']) {
+        final node = tester.getSemantics(find.text(label));
+        expect(node, isSemantics(label: label, hasTapAction: true));
+        node.owner!.performAction(node.id, SemanticsAction.tap);
+        await tester.pumpAndSettle();
+        expect(taps, [label]);
+        taps.clear();
+      }
+      expect(find.text('Content'), findsOneWidget);
+    },
+  );
+
+  for (final kind in ['Menu', 'Popover', 'HelpBubble']) {
+    testWidgets('$kind returns to the opener and tabs past the trigger group', (
+      tester,
+    ) async {
+      final opener = FocusNode();
+      final after = FocusNode();
+      addTearDown(opener.dispose);
+      addTearDown(after.dispose);
+      final reasons = <SeedOverlayDismissReason>[];
+      void changed(bool open, SeedOverlayDismissReason reason) {
+        if (!open) reasons.add(reason);
+      }
+
+      Widget trigger(BuildContext _, bool _, VoidCallback toggle) => Semantics(
+        explicitChildNodes: true,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextButton(onPressed: () {}, child: const Text('Other')),
+            TextButton(
+              focusNode: opener,
+              onPressed: toggle,
+              child: const Text('Open'),
+            ),
+            TextButton(onPressed: () {}, child: const Text('More')),
+            const TextButton(onPressed: null, child: Text('Disabled')),
+          ],
+        ),
+      );
+      await _mount(
+        tester,
+        Column(
+          children: [
+            switch (kind) {
+              'Menu' => SeedMenuTrigger(
+                triggerBuilder: trigger,
+                onOpenChange: changed,
+                builder: (_) => const SeedMenu(
+                  groups: [
+                    SeedMenuGroupData(items: [SeedMenuItemData(label: 'Item')]),
+                  ],
+                ),
+              ),
+              'Popover' => SeedPopoverTrigger(
+                triggerBuilder: trigger,
+                onOpenChange: changed,
+                builder: (_) => const Text('Content'),
+              ),
+              _ => SeedHelpBubbleTrigger(
+                triggerBuilder: trigger,
+                onOpenChange: changed,
+                title: 'Content',
+                showCloseButton: false,
+              ),
+            },
+            const SizedBox(height: 200),
+            TextButton(
+              focusNode: after,
+              onPressed: () {},
+              child: const Text('After'),
+            ),
+          ],
+        ),
+      );
+      opener.requestFocus();
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      if (kind == 'HelpBubble') {
+        expect(opener.hasPrimaryFocus, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+      }
+      expect(opener.hasFocus, isFalse);
+      if (kind != 'Menu') {
+        expect(
+          Focus.of(tester.element(find.text('Content'))).hasPrimaryFocus,
+          isTrue,
+        );
+      }
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      expect(opener.hasPrimaryFocus, isTrue);
+      expect(reasons, isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(opener.hasFocus, isFalse);
+      expect(after.hasFocus, isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(after.hasPrimaryFocus, isTrue);
+      expect(reasons, [SeedOverlayDismissReason.focusOut]);
+    });
+  }
+
+  testWidgets('HelpBubble Tab visits the surface before its close button', (
+    tester,
+  ) async {
+    final trigger = FocusNode();
+    final after = FocusNode();
+    addTearDown(trigger.dispose);
+    addTearDown(after.dispose);
+    final reasons = <SeedOverlayDismissReason>[];
+    await _mount(
+      tester,
+      Column(
+        children: [
+          SeedHelpBubbleTrigger(
+            triggerBuilder: (_, _, toggle) => TextButton(
+              focusNode: trigger,
+              onPressed: toggle,
+              child: const Text('Open'),
+            ),
+            title: 'Help',
+            onOpenChange: (open, reason) {
+              if (!open) reasons.add(reason);
+            },
+          ),
+          const SizedBox(height: 200),
+          TextButton(
+            focusNode: after,
+            onPressed: () {},
+            child: const Text('After'),
+          ),
+        ],
+      ),
+    );
+    trigger.requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(trigger.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(Focus.of(tester.element(find.text('Help'))).hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(
+      Focus.of(tester.element(find.byIcon(Icons.close_rounded)))
+          .hasPrimaryFocus,
+      isTrue,
+    );
+    expect(reasons, isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(after.hasPrimaryFocus, isTrue);
+    expect(reasons, [SeedOverlayDismissReason.focusOut]);
+  });
+
+  testWidgets('controlled child gets one dismissal per parent exit', (
+    tester,
+  ) async {
+    final closes = <SeedOverlayDismissReason>[];
+    Future<void> render(bool open, SeedOverlaySide side) => _mount(
+      tester,
+      SeedOverlayScope(
+        close: (_) {},
+        isOpen: open,
+        isPopover: true,
+        side: side,
+        child: SeedPopoverTrigger(
+          open: true,
+          autoFocus: false,
+          triggerBuilder: _trigger,
+          onOpenChange: (open, reason) {
+            if (!open) closes.add(reason);
+          },
+          builder: (_) => const SeedPopover(titleText: 'Child'),
+        ),
+      ),
+    );
+    await render(true, SeedOverlaySide.top);
+    await render(false, SeedOverlaySide.top);
+    await render(false, SeedOverlaySide.bottom);
+    expect(closes, [SeedOverlayDismissReason.parentClosed]);
+    await render(true, SeedOverlaySide.bottom);
+    await render(false, SeedOverlaySide.bottom);
+    expect(closes, List.filled(2, SeedOverlayDismissReason.parentClosed));
+  });
+
+  testWidgets('shared toolbar accepts taps and focus until focus leaves it', (
+    tester,
+  ) async {
+    final toolbar = FocusNode();
+    final first = FocusNode();
+    final second = FocusNode();
+    final outside = FocusNode();
+    for (final node in [toolbar, first, second, outside]) {
+      addTearDown(node.dispose);
+    }
+    final closes = <SeedOverlayDismissReason>[];
+    Object? group;
+    Future<void> render() => _mount(
+      tester,
+      Column(
+        children: [
+          TapRegion(
+            groupId: group,
+            child: Focus(
+              focusNode: toolbar,
+              canRequestFocus: false,
+              child: Row(
+                children: [
+                  TextButton(
+                    focusNode: first,
+                    onPressed: first.requestFocus,
+                    child: const Text('First'),
+                  ),
+                  TextButton(
+                    focusNode: second,
+                    onPressed: second.requestFocus,
+                    child: const Text('Second'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          TextButton(
+            focusNode: outside,
+            onPressed: () {},
+            child: const Text('Outside'),
+          ),
+          SeedPopoverTrigger(
+            defaultOpen: true,
+            sharedFocusNode: toolbar,
+            triggerBuilder: _trigger,
+            onOpenChange: (open, reason) {
+              if (!open) closes.add(reason);
+            },
+            builder: (context) {
+              group = SeedOverlayScope.maybeOf(context)!.tapGroup;
+              return const SeedPopover(titleText: 'Child');
+            },
+          ),
+        ],
+      ),
+    );
+    await render();
+    expect(group, isNotNull);
+    await render();
+    await tester.tap(find.text('First'));
+    await tester.pumpAndSettle();
+    expect(first.hasPrimaryFocus, isTrue);
+    second.requestFocus();
+    await tester.pumpAndSettle();
+    expect(second.hasPrimaryFocus, isTrue);
+    expect(closes, isEmpty);
+    outside.requestFocus();
+    await tester.pumpAndSettle();
+    expect(closes, [SeedOverlayDismissReason.focusOut]);
+    expect(outside.hasPrimaryFocus, isTrue);
+  });
+
+  testWidgets('closing a modal requests dismissal of a controlled popover', (
+    tester,
+  ) async {
+    final modal = SeedOverlayController();
+    addTearDown(modal.dispose);
+    final closes = <SeedOverlayDismissReason>[];
+    await _mount(
+      tester,
+      Center(
+        child: SeedDialogTrigger(
+          controller: modal,
+          responsive: false,
+          triggerBuilder: _trigger,
+          builder: (_) => SeedDialog(
+            title: 'Parent',
+            content: SeedPopoverTrigger(
+              open: true,
+              autoFocus: false,
+              triggerBuilder: _trigger,
+              onOpenChange: (open, reason) {
+                if (!open) closes.add(reason);
+              },
+              builder: (_) => const SeedPopover(titleText: 'Child'),
+            ),
+          ),
+        ),
+      ),
+    );
+    modal.open();
+    await tester.pumpAndSettle();
+    expect(find.text('Child'), findsOneWidget);
+    modal.close();
+    await tester.pumpAndSettle();
+    expect(closes, [SeedOverlayDismissReason.parentClosed]);
+    expect(find.text('Child'), findsNothing);
+  });
+
+  testWidgets('a direct focus move out of a menu requests dismissal once', (
+    tester,
+  ) async {
+    final external = FocusNode();
+    addTearDown(external.dispose);
+    final closes = <SeedOverlayDismissReason>[];
+    await _mount(
+      tester,
+      Column(
+        children: [
+          SeedMenuTrigger(
+            defaultOpen: true,
+            triggerBuilder: _trigger,
+            onOpenChange: (open, reason) {
+              if (!open) closes.add(reason);
+            },
+            builder: (_) => const SeedMenu(
+              groups: [
+                SeedMenuGroupData(items: [SeedMenuItemData(label: 'Option')]),
+              ],
+            ),
+          ),
+          TextButton(
+            focusNode: external,
+            onPressed: () {},
+            child: const Text('Elsewhere'),
+          ),
+        ],
+      ),
+    );
+    expect(find.text('Option'), findsOneWidget);
+    external.requestFocus();
+    await tester.pumpAndSettle();
+    expect(external.hasPrimaryFocus, isTrue);
+    expect(closes, [SeedOverlayDismissReason.focusOut]);
+    expect(find.text('Option'), findsNothing);
+  });
+
   for (final helpBubble in [false, true]) {
     testWidgets(
       'external focus dismisses ${helpBubble ? 'HelpBubble' : 'Popover'} once',
@@ -233,6 +683,9 @@ void main() {
     );
     parent.open();
     await tester.pumpAndSettle();
+    final retained = find.text('Child bubble', skipOffstage: false);
+    expect(retained, findsOneWidget);
+    expect(find.text('Child bubble'), findsNothing);
     child.open();
     await tester.pumpAndSettle();
     expect(find.text('Child bubble').hitTestable(), findsOneWidget);
@@ -241,6 +694,8 @@ void main() {
     expect(child.isOpen, isFalse);
     expect(parent.isOpen, isTrue);
     expect(closed, ['child:outside']);
+    expect(retained, findsOneWidget);
+    expect(find.text('Child bubble'), findsNothing);
     await tester.tapAt(_outside);
     await tester.pumpAndSettle();
     expect(closed, ['child:outside', 'parent:outside']);

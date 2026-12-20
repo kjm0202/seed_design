@@ -8,6 +8,121 @@ const _label = 'Choice number two';
 const _width = 140.0;
 
 void main() {
+  testWidgets(
+    'formatted floating captions retain accessible text and loading width',
+    (tester) async {
+      const caption = TextSpan(
+        text: 'New ',
+        children: [
+          TextSpan(
+            text: '5',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ],
+      );
+      for (final floating in [true, false]) {
+        Size? original;
+        for (final active in [true, false]) {
+          final button = floating
+              ? SeedFloatingActionButton(
+                  icon: const Icon(Icons.add),
+                  labelSpan: caption,
+                  extended: active,
+                  onPressed: () {},
+                )
+              : SeedContextualFloatingButton(
+                  labelSpan: caption,
+                  loading: !active,
+                  onPressed: () {},
+                );
+          await tester.pumpWidget(seedAppCentered(button));
+          await tester.pump(const Duration(seconds: 1));
+          final finder = find.byWidget(button);
+          expect(tester.getSemantics(finder).label, 'New 5');
+          if (active) {
+            original = tester.getSize(finder);
+            expect(tester.widget<Text>(find.text('New 5')).textSpan, caption);
+          } else if (floating) {
+            expect(tester.getSize(finder).width, 56);
+          } else {
+            expect(tester.getSize(finder), original);
+          }
+        }
+      }
+    },
+  );
+
+  testWidgets('outline strokes add width to natural text buttons', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      koreanAppCentered(
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final variant in [
+              SeedButtonVariant.brandSolid,
+              SeedButtonVariant.brandOutline,
+              SeedButtonVariant.neutralOutline,
+            ])
+              SeedButton(label: 'Buy', variant: variant, onPressed: () {}),
+          ],
+        ),
+      ),
+    );
+    final buttons = find.byType(SeedButton);
+    final solid = tester.getSize(buttons.first);
+    for (final i in [1, 2]) {
+      expect(
+        tester.getSize(buttons.at(i)),
+        Size(solid.width + 2, solid.height),
+      );
+    }
+  });
+
+  testWidgets('reaction label and count can omit the heart and its gap', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      koreanAppCentered(
+        const SeedReactionButton(
+          label: 'Like',
+          count: 3,
+          showPrefixIcon: false,
+        ),
+      ),
+    );
+    expect(find.byIcon(Icons.favorite_border_rounded), findsNothing);
+    expect(
+      tester.getRect(find.text('Like')).left -
+          tester.getRect(find.byType(SeedReactionButton)).left,
+      14,
+    );
+    expect(find.text('3'), findsOneWidget);
+  });
+
+  testWidgets('oversized contextual icon keeps its 44dp surface', (
+    tester,
+  ) async {
+    for (final loading in [false, true]) {
+      await tester.pumpWidget(
+        koreanAppCentered(
+          SeedContextualFloatingButton.iconOnly(
+            icon: const Icon(Icons.add, size: 56),
+            semanticsLabel: 'Add',
+            loading: loading,
+            onPressed: () {},
+          ),
+        ),
+      );
+      expect(
+        tester.getSize(find.byType(SeedContextualFloatingButton)),
+        const Size.square(44),
+      );
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   const presets = {
     SeedButtonSize.xsmall: 32.0,
     SeedButtonSize.small: 36.0,
@@ -15,6 +130,30 @@ void main() {
     SeedButtonSize.large: 52.0,
   };
   for (final size in presets.keys) {
+    testWidgets('$size icon bleed offsets only the recipe padding', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        koreanAppCentered(
+          SeedButton.iconOnly(
+            icon: const Icon(Icons.add),
+            onPressed: () {},
+            size: size,
+            bleed: true,
+          ),
+        ),
+      );
+      final padding = [6, 8, 10, 14][size.index];
+      expect(
+        tester.getSize(find.byType(SeedButton)),
+        Size(size.height - 2 * padding, size.height),
+      );
+      expect(
+        tester.getSize(find.byType(SeedPressable)),
+        Size.square(size.height),
+      );
+    });
+
     testWidgets('$size icon-only surface includes its outline', (tester) async {
       const variants = [
         SeedButtonVariant.brandSolid,
@@ -119,8 +258,9 @@ void main() {
       expect(iconRect.right, lessThan(labelRect.left));
       expect(labelRect.right, lessThanOrEqualTo(controlRect.right));
 
-      final suffix = find.byIcon(Icons.chevron_right);
-      if (suffix.evaluate().isNotEmpty) {
+      if (control is SeedTextButton || control is SeedToggleButton) {
+        final suffix = find.byIcon(Icons.chevron_right);
+        expect(suffix, findsOneWidget);
         final suffixRect = tester.getRect(suffix);
         expect(suffixRect.left, greaterThan(labelRect.right));
         expect(suffixRect.right, lessThan(controlRect.right));

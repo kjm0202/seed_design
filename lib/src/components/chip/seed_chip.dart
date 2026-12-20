@@ -1,5 +1,6 @@
 import 'dart:ui' show SemanticsRole;
 
+import 'package:flutter/semantics.dart' show SemanticsValidationResult;
 import 'package:material_ui/material_ui.dart';
 
 import '../../foundations/colors/seed_color_scheme.dart';
@@ -117,6 +118,11 @@ class SeedChip extends StatefulWidget {
 
   /// Indicates a mixed checkbox state, independent of [checked].
   final bool indeterminate;
+
+  /// Overrides Enter activation for a chip used inside a composite control
+  /// such as a tab list. By default buttons accept Enter and Space, whereas
+  /// checkbox and radio chips use Space.
+  final bool? activateOnEnter;
   final bool? _selected;
 
   /// Deprecated selection alias; reflects initial/controlled configuration.
@@ -126,6 +132,9 @@ class SeedChip extends StatefulWidget {
   /// Deprecated alias callback; use [onCheckedChange] for toggles.
   @Deprecated('Use onCheckedChange instead.')
   final ValueChanged<bool>? onSelected;
+
+  /// Marks a toggle as required or invalid for accessibility.
+  final bool required, invalid;
 
   /// Ordinary button activation when no selection callback is provided.
   final VoidCallback? onPressed;
@@ -176,6 +185,9 @@ class SeedChip extends StatefulWidget {
     this.defaultChecked,
     this.onCheckedChange,
     this.indeterminate = false,
+    this.activateOnEnter,
+    this.required = false,
+    this.invalid = false,
     @Deprecated('Use checked instead.') bool? selected,
     @Deprecated('Use onCheckedChange instead.') this.onSelected,
     this.onPressed,
@@ -199,28 +211,29 @@ class SeedChip extends StatefulWidget {
        assert(onSelected == null || onCheckedChange == null);
 
   const SeedChip._radioItem({
+    super.key,
     required this.label,
-    required bool selected,
+    required this._selected,
     required this.onSelected,
     this.prefix,
+    this.suffix,
+    this.prefixAvatar,
+    this.prefixImage,
+    this.semanticsLabel,
+    required this._iconOnly,
     this.enabled = true,
     this.focusNode,
     this.variant = SeedChipVariant.solid,
     this.size = SeedChipSize.medium,
-    // Named parameters cannot be private initializing formals.
-    // ignore: prefer_initializing_formals
-  }) : _selected = selected,
+  }) : activateOnEnter = null,
        checked = null,
        defaultChecked = null,
        onCheckedChange = null,
        indeterminate = false,
        onPressed = null,
        onDeleted = null,
-       suffix = null,
-       prefixAvatar = null,
-       prefixImage = null,
-       semanticsLabel = null,
-       _iconOnly = false,
+       required = false,
+       invalid = false,
        _radioItem = true;
 
   /// Creates a square icon-only chip with a required [semanticsLabel].
@@ -236,6 +249,9 @@ class SeedChip extends StatefulWidget {
     this.defaultChecked,
     this.onCheckedChange,
     this.indeterminate = false,
+    this.activateOnEnter,
+    this.required = false,
+    this.invalid = false,
     @Deprecated('Use checked instead.') bool? selected,
     @Deprecated('Use onCheckedChange instead.') this.onSelected,
     this.onPressed,
@@ -276,6 +292,9 @@ class _SeedChipState extends State<SeedChip> {
       widget.onCheckedChange?.call(next);
     }
     widget.onSelected?.call(next);
+    if (widget.onSelected == null && widget.onCheckedChange == null) {
+      widget.onPressed?.call();
+    }
   }
 
   @override
@@ -284,26 +303,15 @@ class _SeedChipState extends State<SeedChip> {
     final onSelect = widget._toggle || widget.onSelected != null
         ? _handleSelection
         : null;
-    if (widget._iconOnly) {
-      return _SeedChipControl.iconOnly(
-        icon: widget.prefix!,
-        semanticsLabel: widget.semanticsLabel!,
-        focusNode: widget.focusNode,
-        selected: checked,
-        indeterminate: widget.indeterminate,
-        checkboxSemantics: widget._toggle,
-        onSelect: onSelect,
-        onPressed: widget.onPressed,
-        variant: widget.variant,
-        size: widget.size,
-        enabled: widget.enabled,
-      );
-    }
     return _SeedChipControl(
+      iconOnly: widget._iconOnly,
+      required: widget._toggle && widget.required,
+      invalid: widget._toggle && widget.invalid,
       label: widget.label,
       selected: checked,
       indeterminate: widget.indeterminate,
       checkboxSemantics: widget._toggle,
+      activateOnEnter: widget.activateOnEnter,
       radioSemantics: widget._radioItem,
       onSelect: onSelect,
       onPressed: widget.onPressed,
@@ -314,7 +322,7 @@ class _SeedChipState extends State<SeedChip> {
       prefixImage: widget.prefixImage,
       variant: widget.variant,
       size: widget.size,
-      enabled: widget.enabled,
+      enabled: widget.enabled && SeedControlScope.enabledOf(context),
       semanticsLabel: widget.semanticsLabel,
       focusNode: widget.focusNode,
     );
@@ -329,6 +337,8 @@ class _SeedChipControl extends StatelessWidget {
   final bool selected;
   final bool indeterminate;
   final bool checkboxSemantics;
+  final bool? activateOnEnter;
+  final bool required, invalid;
 
   /// Chip.RadioItem: role radio in a mutually exclusive group.
   final bool radioSemantics;
@@ -346,10 +356,14 @@ class _SeedChipControl extends StatelessWidget {
   final Widget? prefixAvatar, prefixImage;
 
   const _SeedChipControl({
+    required this._iconOnly,
+    required this.required,
+    required this.invalid,
     required this.label,
     this.selected = false,
     this.indeterminate = false,
     this.checkboxSemantics = false,
+    this.activateOnEnter,
     this.radioSemantics = false,
     this.onSelect,
     this.onPressed,
@@ -363,28 +377,7 @@ class _SeedChipControl extends StatelessWidget {
     this.focusNode,
     this.prefixAvatar,
     this.prefixImage,
-  }) : _iconOnly = false;
-
-  const _SeedChipControl.iconOnly({
-    required Widget icon,
-    required String this.semanticsLabel,
-    this.focusNode,
-    this.selected = false,
-    this.indeterminate = false,
-    this.checkboxSemantics = false,
-    this.onSelect,
-    this.onPressed,
-    this.variant = SeedChipVariant.solid,
-    this.size = SeedChipSize.medium,
-    this.enabled = true,
-  }) : prefix = icon,
-       label = '',
-       suffix = null,
-       onDeleted = null,
-       prefixAvatar = null,
-       prefixImage = null,
-       radioSemantics = false,
-       _iconOnly = true;
+  });
 
   bool get _isClickable => enabled && (onSelect != null || onPressed != null);
 
@@ -410,13 +403,23 @@ class _SeedChipControl extends StatelessWidget {
     // Put the override on the caption so the delete action keeps its own node.
     final useCaptionSemantics = onDeleted != null && semanticsLabel != null;
     return SeedPressable(
-      semanticsLabel: useCaptionSemantics ? null : semanticsLabel,
+      semanticsLabel: useCaptionSemantics || required ? null : semanticsLabel,
+      semanticsValidationResult: invalid
+          ? SemanticsValidationResult.invalid
+          : SemanticsValidationResult.none,
       focusNode: focusNode,
       enabled: _isClickable,
+      focusBorderRadius: size.borderRadius,
+      disabledMouseCursor: SystemMouseCursors.forbidden,
       selected: !checkboxSemantics && !radioSemantics && onSelect != null
           ? selected
           : null,
-      checked: (checkboxSemantics || radioSemantics) && onSelect != null
+      activateOnEnter:
+          activateOnEnter ?? (!checkboxSemantics && !radioSemantics),
+      checked:
+          (checkboxSemantics || radioSemantics) &&
+              onSelect != null &&
+              !indeterminate
           ? selected
           : null,
       inMutuallyExclusiveGroup: radioSemantics ? true : null,
@@ -428,7 +431,7 @@ class _SeedChipControl extends StatelessWidget {
           colors: colors,
           isPressed: isPressed,
         );
-        return Opacity(
+        final content = Opacity(
           opacity: enabled ? 1 : 0.5,
           child: AnimatedContainer(
             duration: SeedDuration.colorTransition,
@@ -547,6 +550,16 @@ class _SeedChipControl extends StatelessWidget {
             ),
           ),
         );
+        // Keep the slots and delete focus mounted as validation changes.
+        final overrideLabel = required && !useCaptionSemantics
+            ? semanticsLabel
+            : null;
+        return Semantics(
+          isRequired: required ? true : null,
+          label: overrideLabel,
+          excludeSemantics: overrideLabel != null,
+          child: content,
+        );
       },
     );
   }
@@ -613,8 +626,41 @@ class SeedChipOption<T> {
     required this.value,
     required this.label,
     this.prefix,
+    this.prefixAvatar,
+    this.prefixImage,
+    this.suffix,
+    this.semanticsLabel,
+    this.onPressed,
     this.enabled = true,
-  });
+  }) : _iconOnly = false;
+
+  /// Creates an icon-only radio item with an accessible name.
+  const SeedChipOption.iconOnly({
+    required this.value,
+    required Widget icon,
+    required String this.semanticsLabel,
+    this.onPressed,
+    this.enabled = true,
+  }) : prefix = icon,
+       label = '',
+       suffix = null,
+       prefixAvatar = null,
+       prefixImage = null,
+       _iconOnly = true;
+
+  final bool _iconOnly;
+
+  /// Optional leading avatar or image, with the same precedence as [SeedChip].
+  final Widget? prefixAvatar, prefixImage;
+
+  /// Optional trailing icon.
+  final Widget? suffix;
+
+  /// Accessible name overriding the visible label.
+  final String? semanticsLabel;
+
+  /// Called for each enabled activation, including reselection.
+  final VoidCallback? onPressed;
 
   /// Unique selection identity compared using `==`.
   final T value;
@@ -646,6 +692,7 @@ class SeedChipRadioGroup<T> extends StatefulWidget {
     @Deprecated('Use onValueChange instead.') ValueChanged<T>? onChanged,
     this.enabled = true,
     this.controlled = false,
+    this.invalid = false,
     this.label,
     this.description,
     this.variant = SeedChipVariant.solid,
@@ -675,6 +722,9 @@ class SeedChipRadioGroup<T> extends StatefulWidget {
   /// [enabled] defaults true; [controlled] defaults false.
   final bool enabled, controlled;
 
+  /// Marks the radio group invalid for accessibility.
+  final bool invalid;
+
   /// Visible group label and optional supporting description.
   final String? label, description;
 
@@ -700,38 +750,61 @@ class _SeedChipRadioGroupState<T> extends State<SeedChipRadioGroup<T>> {
 
   // Official Chip.RadioRoot renders role="radiogroup".
   @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    role: SemanticsRole.radioGroup,
-    label: widget.semanticsLabel ?? widget.label,
-    child: SeedFieldset(
-      label: widget.label,
-      description: widget.description,
-      enabled: widget.enabled,
-      child: SeedChoiceGroup(
-        selectedIndex: widget.options.indexWhere((item) => item.value == value),
-        enabled: widget.options
-            .map((item) => widget.enabled && item.enabled)
-            .toList(),
-        onSelected: (index) => _change(widget.options[index].value),
-        builder: (context, nodes) => Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (var i = 0; i < widget.options.length; i++)
-              SeedChip._radioItem(
-                label: widget.options[i].label,
-                prefix: widget.options[i].prefix,
-                enabled: widget.enabled && widget.options[i].enabled,
-                focusNode: nodes[i],
-                selected: widget.options[i].value == value,
-                onSelected: (_) => _change(widget.options[i].value),
-                variant: widget.variant,
-                size: widget.size,
-              ),
-          ],
+  Widget build(BuildContext context) {
+    final enabled = widget.enabled && SeedControlScope.enabledOf(context);
+    return Semantics(
+      container: true,
+      role: SemanticsRole.radioGroup,
+      enabled: enabled,
+      hint: seedWebDisabledHint(context, enabled),
+      validationResult: widget.invalid
+          ? SemanticsValidationResult.invalid
+          : SemanticsValidationResult.none,
+      label: widget.semanticsLabel ?? widget.label,
+      child: SeedFieldset(
+        label: widget.label,
+        description: widget.description,
+        enabled: enabled,
+        child: SeedChoiceGroup(
+          itemIds: SeedChoiceGroup.idsFor(
+            widget.options.map((item) => item.value),
+          ),
+          selectedIndex: widget.options.indexWhere(
+            (item) => item.value == value,
+          ),
+          enabled: widget.options
+              .map((item) => enabled && item.enabled)
+              .toList(),
+          onSelected: (index) => _change(widget.options[index].value),
+          builder: (context, nodes) => Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (var i = 0; i < widget.options.length; i++)
+                SeedChip._radioItem(
+                  key: ObjectKey(nodes[i]),
+                  label: widget.options[i].label,
+                  prefix: widget.options[i].prefix,
+                  prefixAvatar: widget.options[i].prefixAvatar,
+                  prefixImage: widget.options[i].prefixImage,
+                  suffix: widget.options[i].suffix,
+                  semanticsLabel: widget.options[i].semanticsLabel,
+                  iconOnly: widget.options[i]._iconOnly,
+                  enabled: enabled && widget.options[i].enabled,
+                  focusNode: nodes[i],
+                  selected: widget.options[i].value == value,
+                  onSelected: (_) {
+                    final item = widget.options[i];
+                    item.onPressed?.call();
+                    _change(item.value);
+                  },
+                  variant: widget.variant,
+                  size: widget.size,
+                ),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

@@ -152,7 +152,8 @@ class SeedTopNavigation extends StatelessWidget implements PreferredSizeWidget {
             Theme.of(context).platform == TargetPlatform.iOS);
     final bool effectiveCenterTitle = centerTitle ?? cupertino;
     final bool centerInSafeArea = cupertino && effectiveCenterTitle;
-    final bool hasSubtitle = subtitle != null || subtitleWidget != null;
+    final bool hasSubtitle =
+        (subtitle?.isNotEmpty ?? false) || subtitleWidget != null;
     final bool isTransparent = tone == SeedTopNavigationButtonTone.transparent;
     final TextScaler clampedScaler =
         titleTextScaler ??
@@ -197,7 +198,12 @@ class SeedTopNavigation extends StatelessWidget implements PreferredSizeWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           )
-        : title;
+        : title == null
+        ? null
+        : DefaultTextStyle.merge(
+            style: TextStyle(color: titleColor),
+            child: title!,
+          );
 
     final Gradient? effectiveGradient =
         backgroundGradient ??
@@ -243,23 +249,39 @@ class SeedTopNavigation extends StatelessWidget implements PreferredSizeWidget {
       );
     }
 
+    // A plain area child has no negative button margin in the recipe.
+    double edgeInset(Widget child) =>
+        SeedDimension.x4 - _SeedAppBarSlotLayout._edgeMargin(child);
+
+    // Unlike actions, leading accepts a single widget. A compact row of
+    // icon buttons represents the same AppBar.Left group as direct buttons.
+    final groupedIcons =
+        effectiveLeading is Row &&
+        effectiveLeading.mainAxisSize == MainAxisSize.min &&
+        effectiveLeading.children.isNotEmpty &&
+        effectiveLeading.children.every(
+          (child) => child is SeedTopNavigationIconButton,
+        );
     final toolbarLeading = effectiveLeading == null
         ? null
         : Padding(
-            padding: centerInSafeArea
-                ? const EdgeInsetsDirectional.only(start: SeedDimension.x1_5)
-                : const EdgeInsets.only(left: SeedDimension.x1_5),
-            child: effectiveLeading,
+            padding: centerInSafeArea && !groupedIcons
+                ? EdgeInsetsDirectional.only(start: edgeInset(effectiveLeading))
+                : const EdgeInsetsDirectional.only(start: SeedDimension.x1_5),
+            // NavigationToolbar gives the leading slot a tight height.
+            child:
+                !centerInSafeArea &&
+                    _SeedAppBarSlotLayout._edgeMargin(effectiveLeading) > 0
+                ? Center(widthFactor: 1, child: effectiveLeading)
+                : effectiveLeading,
           );
-    final toolbarTrailing =
-        effectiveActions == null ||
-            (centerInSafeArea && effectiveActions.isEmpty)
+    final toolbarTrailing = effectiveActions == null || effectiveActions.isEmpty
         ? null
         : Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               ...effectiveActions,
-              const SizedBox(width: SeedDimension.x1_5),
+              SizedBox(width: edgeInset(effectiveActions.last)),
             ],
           );
 
@@ -338,16 +360,15 @@ class _SeedCenteredTitleLayout extends MultiChildLayoutDelegate {
     if (hasChild(_SeedToolbarPart.leading)) {
       final leading = layoutChild(
         _SeedToolbarPart.leading,
-        BoxConstraints(
-          maxWidth: size.width,
-          minHeight: size.height,
-          maxHeight: size.height,
-        ),
+        BoxConstraints.loose(size),
       );
       leadingWidth = leading.width;
       positionChild(
         _SeedToolbarPart.leading,
-        Offset(rtl ? size.width - leading.width : 0, 0),
+        Offset(
+          rtl ? size.width - leading.width : 0,
+          (size.height - leading.height) / 2,
+        ),
       );
     }
     if (hasChild(_SeedToolbarPart.trailing)) {

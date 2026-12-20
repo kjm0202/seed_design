@@ -1,10 +1,18 @@
 import 'dart:async';
 
 import 'package:flutter/gestures.dart'
-    show PointerDeviceKind, PointerEnterEvent, PointerExitEvent;
+    show
+        GestureBinding,
+        PointerDeviceKind,
+        PointerEnterEvent,
+        PointerExitEvent,
+        PointerEvent;
+import 'package:flutter/services.dart'
+    show HardwareKeyboard, KeyDownEvent, LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import '../../foundations/dimensions/seed_dimension.dart';
+import '../../foundations/feedback/seed_item_highlight.dart';
 import '../../foundations/feedback/seed_scale_feedback.dart';
 import '../../foundations/motion/seed_motion.dart';
 import '../../foundations/radius/seed_radius.dart';
@@ -174,12 +182,12 @@ class _SeedNavigationMenuScope extends InheritedWidget {
     return scope!;
   }
 
-  SeedMenuSize resolvedSize(BuildContext context) =>
-      size == SeedMenuSize.responsive
+  SeedMenuSize resolvedSize(BuildContext context, [SeedMenuSize? override]) =>
+      (override ?? size) == SeedMenuSize.responsive
       ? (MediaQuery.sizeOf(context).width >= 1280
             ? SeedMenuSize.small
             : SeedMenuSize.medium)
-      : size;
+      : override ?? size;
 
   @override
   bool updateShouldNotify(_SeedNavigationMenuScope oldWidget) =>
@@ -335,7 +343,16 @@ class _SeedNavigationMenuRootState extends State<SeedNavigationMenuRoot> {
     _requestClose();
   }
 
+  int? _gapPointer;
+
+  void _stopTrackingGap() {
+    if (_gapPointer == null) return;
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_trackGap);
+    _gapPointer = null;
+  }
+
   void _cancelTimers() {
+    _stopTrackingGap();
     _openTimer?.cancel();
     _closeTimer?.cancel();
     _openTimer = null;
@@ -387,6 +404,7 @@ class _SeedNavigationMenuRootState extends State<SeedNavigationMenuRoot> {
 
   void _hoverEnter(PointerEnterEvent event) {
     if (event.kind != PointerDeviceKind.mouse || !_enabled) return;
+    _stopTrackingGap();
     _closeTimer?.cancel();
     if (_isOpen) return;
     _openTimer?.cancel();
@@ -404,13 +422,64 @@ class _SeedNavigationMenuRootState extends State<SeedNavigationMenuRoot> {
     _openTimer?.cancel();
     if (!_isOpen || _reason != _OpenReason.hover) return;
     _closeTimer?.cancel();
+    _stopTrackingGap();
+    if (_inGap(event.position)) {
+      _gapPointer = event.pointer;
+      GestureBinding.instance.pointerRouter.addGlobalRoute(_trackGap);
+      return;
+    }
+    _scheduleClose();
+  }
+
+  // Use the actual bounds after flip and shift. While crossing the shared
+  // strip between the two surfaces, even a stationary pointer is safe.
+  bool _inGap(Offset point) {
+    Rect? bounds(FocusNode node) {
+      final box = node.context?.findRenderObject();
+      if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+      return Rect.fromPoints(
+        box.localToGlobal(Offset.zero),
+        box.localToGlobal(box.size.bottomRight(Offset.zero)),
+      );
+    }
+
+    final trigger = bounds(_triggerGuard);
+    final content = bounds(_contentGuard);
+    if (trigger == null || content == null) return false;
+    final sharedX =
+        point.dx >= trigger.left &&
+        point.dx < trigger.right &&
+        point.dx >= content.left &&
+        point.dx < content.right;
+    final sharedY =
+        point.dy >= trigger.top &&
+        point.dy < trigger.bottom &&
+        point.dy >= content.top &&
+        point.dy < content.bottom;
+    return (sharedX &&
+            (point.dy >= trigger.bottom && point.dy < content.top ||
+                point.dy >= content.bottom && point.dy < trigger.top)) ||
+        (sharedY &&
+            (point.dx >= content.right && point.dx < trigger.left ||
+                point.dx >= trigger.right && point.dx < content.left));
+  }
+
+  void _trackGap(PointerEvent event) {
+    if (event.pointer != _gapPointer || _inGap(event.position)) return;
+    _stopTrackingGap();
+    _scheduleClose();
+  }
+
+  void _scheduleClose() {
     _closeTimer = Timer(_closeDelay, () {
       if (mounted && _reason == _OpenReason.hover) _requestClose();
     });
   }
 
   void _contentEnter(PointerEnterEvent event) {
-    if (event.kind == PointerDeviceKind.mouse) _closeTimer?.cancel();
+    if (event.kind != PointerDeviceKind.mouse) return;
+    _stopTrackingGap();
+    _closeTimer?.cancel();
   }
 
   void _focusFirstItem() {
@@ -445,8 +514,15 @@ class _SeedNavigationMenuRootState extends State<SeedNavigationMenuRoot> {
       state: this,
       open: open,
       disabled: widget.disabled,
+      triggerLabel: switch (widget.trigger) {
+        SeedNavigationMenuTrigger(:final semanticsLabel, :final child) =>
+          semanticsLabel ??
+              (child is Text ? child.semanticsLabel ?? child.data : null),
+        _ => null,
+      },
       child: SeedAnchoredOverlay(
         open: open,
+        unmountOnExit: false,
         side: side,
         align: widget.align ?? _scope.align,
         gap: widget.gutter,
@@ -466,7 +542,7 @@ class _SeedNavigationMenuRootState extends State<SeedNavigationMenuRoot> {
         exitScale: 0.95,
         enterCurve: SeedCurves.enter,
         exitCurve: SeedCurves.exit,
-        scaleFromAnchor: true,
+        scaleFromPlacement: true,
         enterDuration: SeedDuration.d3,
         exitDuration: SeedDuration.d2,
         onOpenChange: (next, reason) {
@@ -474,9 +550,33 @@ class _SeedNavigationMenuRootState extends State<SeedNavigationMenuRoot> {
         },
         triggerBuilder: (context, _, _) => widget.trigger,
         overlayBuilder: (context) {
-          if (_pendingFocus) _focusFirstItem();
+          // Retained content rebuilds offstage before the portal reopens.
+          if (_pendingFocus &&
+              SeedOverlayScope.maybeOf(context)?.isOpen == true) {
+            _focusFirstItem();
+          }
           return Focus(
             focusNode: _contentGuard,
+            onKeyEvent: (_, event) {
+              if (!_focusManaged ||
+                  event is! KeyDownEvent ||
+                  event.logicalKey != LogicalKeyboardKey.tab ||
+                  !HardwareKeyboard.instance.isShiftPressed) {
+                return KeyEventResult.ignored;
+              }
+              final current = FocusManager.instance.primaryFocus;
+              if (current == null ||
+                  current.enclosingScope != _contentGuard.enclosingScope) {
+                return KeyEventResult.ignored;
+              }
+              if (current.previousFocus()) return KeyEventResult.handled;
+              // Unlike a popover, the disclosure surface is not a Tab stop.
+              for (final target in _triggerGuard.traversalDescendants) {
+                target.requestFocus();
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
             canRequestFocus: false,
             skipTraversal: true,
             child: MouseRegion(
@@ -496,11 +596,13 @@ class _SeedNavigationMenuRootScope extends InheritedWidget {
     required this.state,
     required this.open,
     required this.disabled,
+    required this.triggerLabel,
     required super.child,
   });
 
   final _SeedNavigationMenuRootState state;
   final bool open, disabled;
+  final String? triggerLabel;
 
   static _SeedNavigationMenuRootScope of(BuildContext context, String name) {
     final scope = context
@@ -516,7 +618,8 @@ class _SeedNavigationMenuRootScope extends InheritedWidget {
   bool updateShouldNotify(_SeedNavigationMenuRootScope oldWidget) =>
       state != oldWidget.state ||
       open != oldWidget.open ||
-      disabled != oldWidget.disabled;
+      disabled != oldWidget.disabled ||
+      triggerLabel != oldWidget.triggerLabel;
 }
 
 /// The button that discloses its [SeedNavigationMenuRoot]'s flyout (React
@@ -617,7 +720,8 @@ class SeedNavigationMenuContent extends StatelessWidget {
   /// Cap on the scrolling height, 480 by default.
   final double maxHeight;
 
-  /// Optional accessible name of the flyout.
+  /// Optional accessible name of the flyout. Defaults to the trigger's
+  /// explicit label or direct text unless a group already names the flyout.
   final String? semanticsLabel;
 
   @override
@@ -642,10 +746,16 @@ class SeedNavigationMenuContent extends StatelessWidget {
       }
       rows.add(children[i]);
     }
+    final triggerLabel = context
+        .dependOnInheritedWidgetOfExactType<_SeedNavigationMenuRootScope>()
+        ?.triggerLabel;
+    final repeatsGroup = children.whereType<SeedNavigationMenuGroup>().any(
+      (group) => group.label == triggerLabel,
+    );
     return Semantics(
       container: true,
       explicitChildNodes: true,
-      label: semanticsLabel,
+      label: semanticsLabel ?? (repeatsGroup ? null : triggerLabel),
       child: Container(
         width: size == SeedMenuSize.small ? 200 : 240,
         constraints: BoxConstraints(maxHeight: maxHeight),
@@ -721,6 +831,15 @@ class SeedNavigationMenuGroup extends StatelessWidget {
   }
 }
 
+/// Color variant for a navigation menu destination.
+enum SeedNavigationMenuItemTone {
+  /// Standard label and icons.
+  neutral,
+
+  /// Critical label and icons.
+  critical,
+}
+
 /// A destination in a flyout (React `NavigationMenu.Item` with `ItemBody`,
 /// `ItemLabel`, `ItemDescription` and prefix/suffix icons).
 ///
@@ -738,6 +857,8 @@ class SeedNavigationMenuItem extends StatelessWidget {
     this.description,
     this.prefixIcon,
     this.suffixIcon,
+    this.size,
+    this.tone = SeedNavigationMenuItemTone.neutral,
     this.current = false,
     this.disabled = false,
     this.onTap,
@@ -754,6 +875,12 @@ class SeedNavigationMenuItem extends StatelessWidget {
 
   /// Optional trailing widget such as an icon or badge (18px/16px icons).
   final Widget? suffixIcon;
+
+  /// Optional item sizing override. Defaults to the provider's size.
+  final SeedMenuSize? size;
+
+  /// Label and icon color variant. Disabled styling takes precedence.
+  final SeedNavigationMenuItemTone tone;
 
   /// Whether this item is the current page.
   final bool current;
@@ -773,15 +900,18 @@ class SeedNavigationMenuItem extends StatelessWidget {
       'SeedNavigationMenuItem',
     );
     final small =
-        _SeedNavigationMenuScope.of(context).resolvedSize(context) ==
+        _SeedNavigationMenuScope.of(context).resolvedSize(context, size) ==
         SeedMenuSize.small;
-    final foreground = disabled ? colors.fg.disabled : colors.fg.neutral;
+    final foreground = disabled
+        ? colors.fg.disabled
+        : tone == SeedNavigationMenuItemTone.critical
+        ? colors.fg.critical
+        : colors.fg.neutral;
     return SeedPressable(
       enabled: !disabled,
       enableScale: false,
       selected: current ? true : null,
-      focusRingInside: true,
-      focusBorderRadius: SeedBorderRadius.r3,
+      paintFocusRing: false,
       onTap: () {
         onTap?.call();
         if (root.state.mounted) root.state._requestClose();
@@ -790,7 +920,10 @@ class SeedNavigationMenuItem extends StatelessWidget {
         children: [
           Positioned.fill(
             child: AnimatedContainer(
-              duration: SeedDuration.d3,
+              duration: seedItemHighlightDuration(
+                context,
+                pointerKind: SeedInteractionState.maybeOf(context)?.pointerKind,
+              ),
               curve: SeedCurves.easing,
               margin: EdgeInsets.symmetric(
                 horizontal: engaged && !disabled ? SeedDimension.x2 : 0,
@@ -803,6 +936,17 @@ class SeedNavigationMenuItem extends StatelessWidget {
               ),
             ),
           ),
+          if (SeedInteractionState.maybeOf(context)?.focusVisible ?? false)
+            Positioned.fill(
+              left: SeedDimension.x2,
+              right: SeedDimension.x2,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: SeedBorderRadius.r3,
+                  border: Border.all(color: colors.stroke.focusRing, width: 2),
+                ),
+              ),
+            ),
           SeedContentScale(
             child: Padding(
               padding: EdgeInsets.symmetric(

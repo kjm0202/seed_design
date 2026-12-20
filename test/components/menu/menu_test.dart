@@ -63,6 +63,166 @@ void main() {
     ),
   );
 
+  testWidgets(
+    'disabled blocks trigger and arrow opens but allows external control',
+    (tester) async {
+      final controller = SeedOverlayController();
+      final focus = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focus.dispose);
+      final requests = <bool>[];
+      await tester.pumpWidget(
+        seedAppCentered(
+          SeedMenuTrigger(
+            controller: controller,
+            disabled: true,
+            onOpenChange: (open, _) => requests.add(open),
+            triggerBuilder: (_, _, toggle) => TextButton(
+              focusNode: focus,
+              onPressed: toggle,
+              child: const Text('Trigger'),
+            ),
+            builder: (_) => const Text('Popup'),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Trigger'));
+      focus.requestFocus();
+      await tester.pumpAndSettle();
+      for (final key in [
+        LogicalKeyboardKey.enter,
+        LogicalKeyboardKey.arrowDown,
+        LogicalKeyboardKey.arrowUp,
+      ]) {
+        await tester.sendKeyEvent(key);
+        await tester.pumpAndSettle();
+      }
+      expect(requests, isEmpty);
+      expect(controller.isOpen, isFalse);
+      controller.open();
+      await tester.pumpAndSettle();
+      expect(find.text('Popup'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(requests, [false]);
+      expect(controller.isOpen, isFalse);
+    },
+  );
+
+  testWidgets('menu follows a resizing separate anchor while open', (
+    tester,
+  ) async {
+    final width = ValueNotifier<double>(176);
+    addTearDown(width.dispose);
+    await tester.pumpWidget(
+      seedAppCentered(
+        SeedMenuTrigger(
+          defaultOpen: true,
+          matchReferenceWidth: true,
+          anchor: ValueListenableBuilder<double>(
+            valueListenable: width,
+            builder: (_, value, _) => SizedBox(width: value, height: 20),
+          ),
+          triggerBuilder: (_, _, _) => const SizedBox(width: 80, height: 32),
+          builder: (_) => const SeedMenu(
+            groups: [
+              SeedMenuGroupData(items: [SeedMenuItemData(label: 'Action')]),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(SeedMenu)).width, 176);
+    width.value = 312;
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(SeedMenu)).width, 312);
+  });
+
+  testWidgets('trigger drags request outside once without a follow-up toggle', (
+    tester,
+  ) async {
+    final reasons = <SeedOverlayDismissReason>[];
+    await tester.pumpWidget(
+      seedAppCentered(
+        SeedMenuTrigger(
+          open: true,
+          onOpenChange: (_, reason) => reasons.add(reason),
+          triggerBuilder: (_, _, toggle) =>
+              TextButton(onPressed: toggle, child: const Text('Trigger')),
+          builder: (_) => const Text('Popup'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final trigger = find.text('Trigger');
+    final drag = await tester.startGesture(tester.getCenter(trigger));
+    await drag.moveBy(const Offset(10, 0));
+    expect(reasons, isEmpty);
+    await drag.moveBy(const Offset(1, 0));
+    expect(reasons, [SeedOverlayDismissReason.outside]);
+    await drag.up();
+    await tester.pumpAndSettle();
+    final shortDrag = await tester.startGesture(tester.getCenter(trigger));
+    await shortDrag.moveBy(const Offset(6, 0));
+    expect(reasons, hasLength(1));
+    await shortDrag.up();
+    await tester.pumpAndSettle();
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    expect(reasons, [
+      SeedOverlayDismissReason.outside,
+      SeedOverlayDismissReason.outside,
+      SeedOverlayDismissReason.trigger,
+    ]);
+  });
+
+  testWidgets('menu links expose a destination and activate with Enter', (
+    tester,
+  ) async {
+    final destination = Uri.parse('https://example.com/guide');
+    var activated = 0;
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      seedAppCentered(
+        SeedMenuTrigger(
+          triggerBuilder: (_, open, toggle) =>
+              TextButton(onPressed: toggle, child: const Text('Open')),
+          builder: (_) => SeedMenu(
+            groups: [
+              SeedMenuGroupData(
+                items: [
+                  SeedMenuItemData(
+                    label: 'Guide',
+                    linkUrl: destination,
+                    onTap: () => activated++,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    final node = tester.getSemantics(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics && widget.properties.linkUrl == destination,
+      ),
+    );
+    expect(node.flagsCollection.isLink, isTrue);
+    expect(node.getSemanticsData().linkUrl, destination);
+    semantics.dispose();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(activated, 1);
+    expect(find.byType(SeedMenu), findsNothing);
+  });
+
   testWidgets('a pointer-opened menu activates nothing until an arrow key', (
     tester,
   ) async {
@@ -411,6 +571,8 @@ void main() {
         );
         await tester.tap(find.text('Open sheet'));
         await tester.pumpAndSettle();
+        // Complete the opening guard before measuring a deliberate drag.
+        await tester.pump(const Duration(milliseconds: 500));
         final r = tester.getRect(find.byType(SeedMenuSheet));
         final gesture = await tester.startGesture(
           Offset(r.center.dx, r.top + 12),
@@ -643,6 +805,40 @@ void main() {
   });
 
   group('placement and Tab', () {
+    testWidgets('medium menu flips when only 220px remain on its right', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        seedApp(
+          Stack(
+            children: [
+              Positioned(
+                right: 236,
+                top: 100,
+                child: SeedMenuTrigger(
+                  side: SeedOverlaySide.right,
+                  triggerBuilder: (_, open, toggle) =>
+                      TextButton(onPressed: toggle, child: const Text('Open')),
+                  builder: (_) => const SeedMenu(
+                    groups: [
+                      SeedMenuGroupData(
+                        items: [SeedMenuItemData(label: 'Item')],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      final menu = tester.getRect(find.byType(SeedMenu));
+      expect(menu.width, 240);
+      expect(menu.right, lessThan(tester.getTopLeft(find.text('Open')).dx));
+    });
+
     setUpAll(loadSeedTestFonts);
 
     // React headless Popover.tsx:174-189 uses
@@ -870,6 +1066,28 @@ void main() {
           isTrue,
           reason: 'React Shift+Tab moves from menu to trigger',
         );
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+        final first = find.ancestor(
+          of: find.text('추가'),
+          matching: find.byType(SeedPressable),
+        );
+        expect(
+          tester.widget<SeedPressable>(first.first).focusNode?.hasPrimaryFocus,
+          isTrue,
+        );
+        final ring = find.descendant(
+          of: first.first,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is DecoratedBox &&
+                widget.decoration is BoxDecoration &&
+                (widget.decoration as BoxDecoration).border != null,
+          ),
+        );
+        expect(tester.getSize(ring.first).width, 224);
         expect(tester.takeException(), isNull);
       });
     }
@@ -914,6 +1132,16 @@ void main() {
             policy: OrderedTraversalPolicy(),
             child: Column(
               children: [
+                // Returning to the first route stop must not look like
+                // continuing forward from a skipped trigger.
+                if (skipTrigger)
+                  FocusTraversalOrder(
+                    order: const NumericFocusOrder(0),
+                    child: TextButton(
+                      onPressed: () {},
+                      child: const Text('Before'),
+                    ),
+                  ),
                 if (ordered)
                   FocusTraversalOrder(
                     order: const NumericFocusOrder(2),

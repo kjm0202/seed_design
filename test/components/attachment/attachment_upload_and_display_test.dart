@@ -22,6 +22,46 @@ void main() {
     sizeText: '2 KB',
   );
 
+  testWidgets(
+    'general upload metadata is visible unless an image is requested',
+    (tester) async {
+      const item = SeedAttachmentItem(
+        id: 'one',
+        name: 'report.pdf',
+        sizeText: '4 KB',
+      );
+      const image = SeedAttachmentItem(
+        id: 'two',
+        name: 'photo.jpg',
+        sizeText: '6 KB',
+        type: SeedAttachmentType.image,
+      );
+      for (final reorder in [false, true]) {
+        await tester.pumpWidget(
+          seedAppCentered(
+            SeedAttachmentInput(
+              items: [
+                item.copyWith(status: SeedAttachmentStatus.completed),
+                image,
+              ],
+              showTrigger: false,
+              onReorder: reorder ? (_, _) {} : null,
+            ),
+          ),
+        );
+        expect(find.text('report.pdf'), findsOneWidget);
+        expect(find.text('4 KB'), findsOneWidget);
+        expect(find.text('6 KB'), findsNothing);
+        expect(find.bySemanticsLabel('photo.jpg'), findsOneWidget);
+        expect(tester.getSize(find.byKey(const ValueKey('one'))).width, 160);
+      }
+      await tester.pumpWidget(
+        seedAppCentered(const SeedAttachmentDisplayField(entries: [item])),
+      );
+      expect(find.text('4 KB'), findsNothing);
+    },
+  );
+
   testWidgets('only upload previews use the file name as the image label', (
     tester,
   ) async {
@@ -112,13 +152,18 @@ void main() {
           status: status,
           progress: .5,
         );
-        for (final removable in [false, true]) {
+        for (final (removable, readOnly) in [
+          (false, false),
+          (true, false),
+          (true, true),
+        ]) {
           await tester.pumpWidget(
             seedAppCentered(
               RepaintBoundary(
                 key: boundaryKey,
                 child: SeedAttachmentInput(
                   items: [item],
+                  readOnly: readOnly,
                   showTrigger: false,
                   onRetry: (_) {},
                   onRemove: removable ? (_) {} : null,

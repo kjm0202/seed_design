@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/foundation.dart' show kIsWeb, mapEquals;
 import 'package:material_ui/material_ui.dart';
 
 import 'seed_number_format.dart';
@@ -167,7 +167,18 @@ enum SeedLabel {
   /// DatePicker `twoWeeks` next-two-weeks button (official
   /// `ariaLabels.nextTwoWeeks`).
   nextTwoWeeks,
+
+  /// Disabled state for controls whose web role omits this information.
+  disabled,
 }
+
+/// Flutter Web exposes enabled flags on buttons but currently drops them
+/// from tab and radio group roles. Supply a description without changing
+/// the accessible name, selection state or platform-native enabled flag.
+String? seedWebDisabledHint(BuildContext context, bool enabled) =>
+    kIsWeb && !enabled
+    ? SeedLocalizations.label(context, SeedLabel.disabled)
+    : null;
 
 /// Optional, captured localization overrides for SEED widgets.
 ///
@@ -352,6 +363,7 @@ class SeedLocalizations extends StatelessWidget {
     SeedLabel.reorderDropped: 'Moved {name} to position {position}.',
     SeedLabel.previousTwoWeeks: 'Previous two weeks',
     SeedLabel.nextTwoWeeks: 'Next two weeks',
+    SeedLabel.disabled: 'Disabled',
   };
   static const _korean = <SeedLabel, String>{
     SeedLabel.pageNumber: '{page}페이지',
@@ -408,6 +420,7 @@ class SeedLocalizations extends StatelessWidget {
     SeedLabel.reorderDropped: '{name} 항목을 {position}번째에 놓았어요.',
     SeedLabel.previousTwoWeeks: '이전 2주',
     SeedLabel.nextTwoWeeks: '다음 2주',
+    SeedLabel.disabled: '사용할 수 없음',
   };
 }
 

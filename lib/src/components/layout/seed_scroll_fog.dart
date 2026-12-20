@@ -43,12 +43,17 @@ class SeedScrollFog extends StatelessWidget {
   /// Solid surface color to fade into; null uses the themed layer background.
   final Color? color;
 
+  /// Use the two-stop gradient of scrollable panel bodies instead of the
+  /// standalone ScrollFog fade-mask token.
+  final bool linear;
+
   /// Creates a noninteractive colored edge fade.
   const SeedScrollFog({
     super.key,
     required this.placement,
     this.size,
     this.color,
+    this.linear = false,
   });
 
   @override
@@ -96,13 +101,16 @@ class SeedScrollFog extends StatelessWidget {
             begin: begin,
             end: end,
             // Covers what the official mask would hide: 1 - mask at each stop.
-            colors: SeedGradients.fadeMask().colors
-                .map(
-                  (color) =>
-                      fogColor.withValues(alpha: (1 - color.a) * fogColor.a),
-                )
-                .toList(),
-            stops: SeedGradients.fadeMask().stops,
+            colors: linear
+                ? [fogColor, fogColor.withValues(alpha: 0)]
+                : SeedGradients.fadeMask().colors
+                      .map(
+                        (color) => fogColor.withValues(
+                          alpha: (1 - color.a) * fogColor.a,
+                        ),
+                      )
+                      .toList(),
+            stops: linear ? null : SeedGradients.fadeMask().stops,
           ),
         ),
       ),

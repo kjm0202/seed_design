@@ -7,6 +7,28 @@ import 'package:seed_design/seed_design.dart';
 import 'support/official_spec.dart';
 
 void main() {
+  setUpAll(loadOfficialSpec);
+  test('haptic primitives and system presets match rootage', () {
+    final tokens = officialSeed['tokens'] as Map<String, dynamic>;
+    final actual = <String, Map<String, Object>>{
+      for (final pulse in SeedHapticPrimitive.values)
+        r'$haptic.primitive.' +
+            pulse.name.replaceAllMapped(
+              RegExp('[A-Z]'),
+              (m) => '-${m[0]!.toLowerCase()}',
+            ): {
+          'sharpness': pulse.sharpness,
+          'intensity': pulse.intensity,
+        },
+      for (final preset in SeedHapticPreset.values)
+        r'$haptic.preset.' + preset.name: {'system': preset.name},
+    };
+    expect(actual, {
+      for (final key in tokens.keys.where((key) => key.startsWith(r'$haptic.')))
+        key: tokens[key]['default']['value'],
+    });
+  });
+
   test(
     'all exported dimension, radius, font and duration tokens match upstream',
     () {

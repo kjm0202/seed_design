@@ -32,6 +32,151 @@ class _DateSelectionDecoder extends Converter<String, DateTime> {
 }
 
 void main() {
+  testWidgets('unmatched popup width honors alignment and custom suffix', (
+    tester,
+  ) async {
+    const groups = [
+      SeedSelectGroup(
+        items: [SeedSelectItem(value: 'a', label: 'Apple')],
+      ),
+    ];
+    Future<Rect> open(SeedSelectFormField<String> field) async {
+      await tester.pumpWidget(restorableApp(Form(child: field)));
+      await tester.tap(find.byType(SeedInputButton));
+      await tester.pumpAndSettle();
+      return tester.getRect(find.byType(SingleChildScrollView));
+    }
+
+    final centered = await open(
+      SeedSelectFormField(groups: groups, matchWidth: false),
+    );
+    final trigger = tester.getRect(find.byType(SeedInputButton));
+    expect(centered.width, lessThan(trigger.width));
+    expect(centered.center.dx, closeTo(trigger.center.dx, .5));
+    expect(find.byIcon(Icons.keyboard_arrow_down), findsOneWidget);
+    await tester.tap(find.text('Apple'));
+    await tester.pumpAndSettle();
+
+    final aligned = await open(
+      SeedSelectFormField(
+        groups: groups,
+        matchWidth: false,
+        align: SeedOverlayAlign.start,
+        suffixIcon: const Icon(Icons.star),
+      ),
+    );
+    expect(aligned.left, closeTo(trigger.left, .5));
+    expect(find.byIcon(Icons.star), findsOneWidget);
+    expect(find.byIcon(Icons.keyboard_arrow_down), findsNothing);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(find.text('Apple'), findsOneWidget);
+  });
+
+  testWidgets(
+    'description keeps ancestor focus and name until a local label takes precedence',
+    (tester) async {
+      final form = GlobalKey<FormState>();
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      Future<void> mount({String? label, String? description}) async {
+        await tester.pumpWidget(
+          restorableApp(
+            Form(
+              key: form,
+              child: SeedField(
+                label: 'Fruit',
+                focusNode: focus,
+                required: true,
+                showRequiredIndicator: false,
+                child: SeedSelectFormField<String>(
+                  label: label,
+                  description: description,
+                  placeholder: 'Pick one',
+                  groups: const [
+                    SeedSelectGroup(
+                      items: [SeedSelectItem(value: 'a', label: 'Apple')],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await mount(description: 'Choose one');
+      await tester.tap(find.text('Fruit'));
+      await tester.pumpAndSettle();
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(find.text('Apple'), findsNothing);
+      final trigger = find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.button == true &&
+            widget.properties.expanded != null,
+      );
+      final node = tester.getSemantics(trigger);
+      expect(node.label, 'Fruit');
+      expect(node.flagsCollection.isRequired.toBoolOrNull(), isTrue);
+      expect(form.currentState!.validate(), isTrue);
+      final select = tester.state(find.byType(SeedSelect<String>));
+      await mount();
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(tester.getSemantics(trigger).label, 'Fruit');
+      await tester.tap(find.text('Pick one'));
+      await tester.pumpAndSettle();
+      expect(find.text('Apple'), findsOneWidget);
+      await mount(label: 'Variety', description: 'Local description');
+      expect(tester.state(find.byType(SeedSelect<String>)), same(select));
+      expect(find.text('Apple'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Variety'));
+      await tester.pumpAndSettle();
+      expect(tester.getSemantics(trigger).label, 'Variety');
+      expect(
+        tester
+            .widget<SeedInputButton>(find.byType(SeedInputButton))
+            .focusNode!
+            .hasPrimaryFocus,
+        isTrue,
+      );
+      expect(focus.hasFocus, isFalse);
+    },
+  );
+
+  testWidgets('required read-only Form selection has no implicit validator', (
+    tester,
+  ) async {
+    final form = GlobalKey<FormState>();
+    await tester.pumpWidget(
+      restorableApp(
+        Form(
+          key: form,
+          child: SeedSelectFormField<String>(
+            label: 'Fruit',
+            required: true,
+            readOnly: true,
+            groups: const [],
+          ),
+        ),
+      ),
+    );
+    expect(form.currentState!.validate(), isTrue);
+    expect(find.text('*'), findsNothing);
+    final node = tester.getSemantics(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.button == true &&
+            widget.properties.readOnly == true,
+      ),
+    );
+    expect(node.flagsCollection.isRequired.toBoolOrNull(), isTrue);
+  });
+
   group('Form validation, reset and restoration', () {
     testWidgets(
       'select Form adapter validates saves and resets its single selection',

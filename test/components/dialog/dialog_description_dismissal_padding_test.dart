@@ -8,6 +8,41 @@ Widget _trigger(BuildContext context, bool isOpen, VoidCallback open) =>
     TextButton(onPressed: open, child: const Text('Open'));
 
 void main() {
+  for (final explicit in [true, false]) {
+    testWidgets(
+      'lg responsive sheet preserves explicit insets (explicit=$explicit)',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1024, 800);
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SeedDialogTrigger(
+                dialogBreakpoint: SeedBreakpoint.lg,
+                triggerBuilder: _trigger,
+                builder: (_) => explicit
+                    ? const SeedDialog(
+                        bodyPadding: EdgeInsets.symmetric(horizontal: 24),
+                        content: Text('Body'),
+                      )
+                    : const SeedDialog(content: Text('Body')),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<SeedBottomSheet>(find.byType(SeedBottomSheet))
+              .contentPadding,
+          EdgeInsets.symmetric(horizontal: explicit ? 24 : 16),
+        );
+      },
+    );
+  }
+
   for (final width in [767.0, 768.0]) {
     testWidgets('description-only responsive Dialog at $width dp', (
       tester,

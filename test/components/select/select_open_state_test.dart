@@ -9,6 +9,55 @@ const _options = [
 ];
 
 void main() {
+  testWidgets(
+    'Android back leaves the host route and a new Select opens normally',
+    (tester) async {
+      await tester.pumpWidget(
+        seedAppSized(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => const Scaffold(
+                    body: Center(
+                      child: SizedBox(
+                        width: 240,
+                        child: SeedSelect<int>(
+                          groups: _options,
+                          placeholder: 'Choose',
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              child: const Text('Show picker'),
+            ),
+          ),
+        ),
+      );
+      Future<void> open() async {
+        await tester.tap(find.text('Show picker'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Choose'));
+        await tester.pumpAndSettle();
+        expect(find.byType(MenuItemButton), findsOneWidget);
+      }
+
+      await open();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Show picker'), findsOneWidget);
+      expect(find.byType(MenuItemButton), findsNothing);
+      await open();
+      await tester.tap(find.text('Option'));
+      await tester.pumpAndSettle();
+      expect(find.byType(MenuItemButton), findsNothing);
+      expect(find.text('Option'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
   for (final readOnly in [false, true]) {
     for (final legacy in [false, true]) {
       final state = readOnly ? 'read-only' : 'disabled';

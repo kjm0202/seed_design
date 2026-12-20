@@ -99,6 +99,7 @@ Future<void> mount(
 }
 
 void main() {
+  setUpAll(loadOfficialSpec);
   final bodyScroll = find.ancestor(
     of: find.text('본문 0'),
     matching: find.byType(Scrollable),
@@ -541,7 +542,17 @@ void main() {
               .color,
           Colors.transparent,
         );
-        expect(tester.getSize(find.byType(SeedScrollFog)).height, 48);
+        final fog = find.byType(SeedScrollFog);
+        expect(tester.getSize(fog).height, 48);
+        final overlay = tester.widget<Container>(
+          find.descendant(of: fog, matching: find.byType(Container)),
+        );
+        final gradient =
+            (overlay.decoration! as BoxDecoration).gradient! as LinearGradient;
+        expect(gradient.begin, Alignment.bottomCenter);
+        expect(gradient.end, Alignment.topCenter);
+        expect(gradient.colors.map((color) => color.a), [1.0, 0.0]);
+        expect(gradient.stops, isNull);
         final footer = tester.getRect(find.text('고정 액션'));
         await tester.drag(bodyScroll, const Offset(0, -200));
         await tester.pumpAndSettle();
@@ -623,6 +634,40 @@ void main() {
     });
   });
 
+  testWidgets(
+    'small preset uses the mobile cap and a headerless body stays undivided',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(700, 800);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        seedAppCentered(
+          const SeedSidePanel(
+            title: '',
+            semanticsLabel: 'Details',
+            showCloseButton: false,
+            size: SeedSidePanelSize.small,
+            body: SizedBox(width: double.infinity, height: 1800),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(SeedSidePanel)).width, 560);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+      await tester.pumpAndSettle();
+      expect(
+        tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels,
+        greaterThan(0),
+      );
+      final divider = tester.widget<AnimatedContainer>(
+        find.byKey(const ValueKey('seed-side-panel-scroll-divider')),
+      );
+      expect((divider.decoration! as BoxDecoration).color, Colors.transparent);
+    },
+  );
+
   group('responsive panel and swipe policy', () {
     Future<void> mount(
       WidgetTester tester,
@@ -677,6 +722,275 @@ void main() {
         expect(find.text('Panel body'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'responsive sheet omits a blank panel heading and remains modal',
+      (tester) async {
+        await mount(
+          tester,
+          SeedSidePanelTrigger(
+            sidePanelModal: false,
+            sidePanelBreakpoint: SeedBreakpoint.lg,
+            defaultOpen: true,
+            triggerBuilder: (_, open, toggle) => const SizedBox(),
+            builder: (_) => const SeedSidePanel(
+              title: '',
+              semanticsLabel: 'Details',
+              showCloseButton: false,
+              body: Text('Body'),
+            ),
+          ),
+          width: 1024,
+        );
+        final sheet = tester.widget<SeedBottomSheet>(
+          find.byType(SeedBottomSheet),
+        );
+        expect(sheet.title, isNull);
+        expect(sheet.header, isNull);
+        expect(find.byType(AnimatedModalBarrier), findsOneWidget);
+      },
+    );
+
+    for (final modal in [true, false]) {
+      testWidgets(
+        'wrapped panel updates edge, insets and drag policy (modal=$modal)',
+        (tester) async {
+          tester.view.padding = const FakeViewPadding(left: 32, right: 12);
+          var fromRight = true;
+          var dismissible = false;
+          var closes = 0;
+          late StateSetter update;
+          await mount(
+            tester,
+            StatefulBuilder(
+              builder: (_, setState) {
+                update = setState;
+                return SeedSidePanelTrigger(
+                  modal: modal,
+                  fromRight: fromRight,
+                  dismissible: dismissible,
+                  defaultOpen: true,
+                  triggerBuilder: (_, _, _) => const SizedBox(),
+                  builder: (_) => Builder(
+                    builder: (_) => SeedSidePanel(
+                      title: 'Wrapped',
+                      size: SeedSidePanelSize.small,
+                      onClose: () => closes++,
+                      body: const TextField(),
+                    ),
+                  ),
+                );
+              },
+            ),
+            width: 1024,
+          );
+          final title = find.text('Wrapped');
+          final editor = find.byType(EditableText);
+          final state = tester.state(editor);
+          expect(tester.getTopLeft(title).dx, 1024 - 480 - 12 + 24);
+          update(() => fromRight = false);
+          await tester.pumpAndSettle();
+          expect(tester.getTopLeft(title).dx, 56);
+          expect(tester.state(editor), same(state));
+          Future<void> drag(double dx) async {
+            await tester.dragFrom(const Offset(260, 42), Offset(dx, 0));
+            await tester.pumpAndSettle();
+          }
+
+          await drag(180);
+          await drag(-180);
+          expect(closes, 0);
+          update(() => dismissible = true);
+          await tester.pumpAndSettle();
+          await drag(180);
+          expect(closes, 0);
+          await drag(-180);
+          expect(closes, 1);
+        },
+      );
+    }
+
+    testWidgets('embedded panel keeps its own edge and drag handler', (
+      tester,
+    ) async {
+      var closes = 0;
+      await mount(
+        tester,
+        SeedSidePanelTrigger(
+          fromRight: false,
+          dismissible: false,
+          defaultOpen: true,
+          triggerBuilder: (_, _, _) => const SizedBox(),
+          builder: (_) => SeedSidePanel(
+            title: 'Outer',
+            body: SizedBox(
+              height: 260,
+              child: SeedSidePanel(
+                title: 'Inner',
+                onClose: () => closes++,
+                body: const Text('Details'),
+              ),
+            ),
+          ),
+        ),
+        width: 1024,
+      );
+      final inner = find.text('Inner');
+      final start = tester.getTopLeft(inner);
+      final gesture = await tester.startGesture(tester.getCenter(inner));
+      await gesture.moveBy(const Offset(40, 0));
+      await gesture.moveBy(const Offset(180, 0));
+      await tester.pump();
+      expect(tester.getTopLeft(inner).dx, greaterThan(start.dx));
+      await gesture.cancel();
+      await tester.pumpAndSettle();
+      expect(closes, 0);
+      expect(tester.getTopLeft(inner), start);
+      await tester.drag(inner, const Offset(220, 0));
+      await tester.pumpAndSettle();
+      expect(closes, 1);
+      expect(find.text('Outer'), findsOneWidget);
+    });
+
+    testWidgets(
+      'a left panel follows a slow outward drag and closes by distance',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1024, 800);
+        tester.view.padding = const FakeViewPadding(left: 32);
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          seedApp(
+            SeedSidePanelTrigger(
+              fromRight: false,
+              defaultOpen: true,
+              triggerBuilder: (_, open, toggle) => const SizedBox(),
+              builder: (_) => const SeedSidePanel(
+                title: 'Left',
+                size: SeedSidePanelSize.small,
+                body: SizedBox(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final title = find.text('Left');
+        expect(tester.getTopLeft(title).dx, 56);
+        final gesture = await tester.startGesture(const Offset(360, 42));
+        await gesture.moveBy(const Offset(-40, 0));
+        await tester.pump(const Duration(milliseconds: 300));
+        await gesture.moveBy(const Offset(-110, 0));
+        await tester.pump(const Duration(milliseconds: 700));
+        expect(tester.getTopLeft(title).dx, closeTo(56 - 150, 1));
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(title, findsNothing);
+      },
+    );
+
+    testWidgets('canceling a panel drag restores without a dismissal request', (
+      tester,
+    ) async {
+      final reasons = <SeedOverlayDismissReason>[];
+      await mount(
+        tester,
+        SeedSidePanelTrigger(
+          defaultOpen: true,
+          onOpenChange: (open, reason) {
+            if (!open) reasons.add(reason);
+          },
+          triggerBuilder: (_, _, _) => const SizedBox(),
+          builder: (_) => const SeedSidePanel(
+            title: 'Panel',
+            size: SeedSidePanelSize.small,
+            body: SizedBox(),
+          ),
+        ),
+        width: 1024,
+      );
+      final title = find.text('Panel');
+      final start = tester.getTopLeft(title);
+      double opacity() => tester
+          .widget<AnimatedModalBarrier>(find.byType(AnimatedModalBarrier))
+          .color
+          .value!
+          .a;
+      final full = opacity();
+      Future<TestGesture> drag() async {
+        final gesture = await tester.startGesture(tester.getCenter(title));
+        await gesture.moveBy(const Offset(40, 0));
+        await tester.pump(const Duration(milliseconds: 300));
+        await gesture.moveBy(const Offset(110, 0));
+        await tester.pump(const Duration(milliseconds: 700));
+        expect(tester.getTopLeft(title).dx, closeTo(start.dx + 150, 1));
+        expect(opacity() / full, closeTo(1 - 150 / 480, .01));
+        return gesture;
+      }
+
+      await (await drag()).cancel();
+      await tester.pumpAndSettle();
+      expect(reasons, isEmpty);
+      expect(tester.getTopLeft(title), start);
+      expect(opacity(), full);
+      await (await drag()).up();
+      await tester.pumpAndSettle();
+      expect(reasons, [SeedOverlayDismissReason.drag]);
+      expect(title, findsNothing);
+    });
+
+    testWidgets('helper backdrop follows the panel and recovers on cancel', (
+      tester,
+    ) async {
+      await mount(
+        tester,
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showSeedSidePanel<void>(
+              context: context,
+              title: 'Panel',
+              size: SeedSidePanelSize.small,
+              body: const SizedBox(),
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+        width: 1024,
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      final title = find.text('Panel');
+      final start = tester.getTopLeft(title);
+      double opacity() => tester
+          .widget<Opacity>(
+            find
+                .ancestor(
+                  of: find.byType(AnimatedModalBarrier),
+                  matching: find.byType(Opacity),
+                )
+                .first,
+          )
+          .opacity;
+      final gesture = await tester.startGesture(tester.getCenter(title));
+      await gesture.moveBy(const Offset(40, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(200, 0));
+      await tester.pump();
+      expect(opacity(), closeTo(.5, .01));
+      await gesture.cancel();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(opacity(), greaterThan(.5));
+      expect(
+        opacity(),
+        closeTo(1 - (tester.getTopLeft(title).dx - start.dx) / 480, .01),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(title), start);
+      expect(opacity(), 1);
+      await tester.tapAt(const Offset(20, 200));
+      await tester.pumpAndSettle();
+      expect(title, findsNothing);
+    });
 
     testWidgets('panel swipe uses drag policy and escape remains independent', (
       tester,

@@ -38,6 +38,189 @@ BoxDecoration _radioMarkDecoration(
 }
 
 void main() {
+  testWidgets('custom checkmark follows selection while semantics stay mixed', (
+    tester,
+  ) async {
+    Widget host({bool enabled = true, SeedSelectBoxControl? control}) =>
+        seedApp(
+          SeedSelectBox(
+            title: 'Plan',
+            control: control,
+            enabled: enabled,
+            indeterminate: true,
+            checkmarkIcon: const Focus(
+              child: Icon(Icons.star, semanticLabel: 'Decoration'),
+            ),
+          ),
+        );
+    await tester.pumpWidget(host());
+    final icon = find.byIcon(Icons.star);
+    expect(Focus.of(tester.element(icon)).canRequestFocus, isFalse);
+    final card = find.byType(SeedSelectBox);
+    final colors = tester.element(card).seedColor;
+    Color? color() => IconTheme.of(tester.element(icon)).color;
+    expect(find.byIcon(Icons.check_rounded), findsNothing);
+    expect(tester.getSize(icon), const Size.square(15));
+    expect(color(), colors.fg.placeholder);
+    expect(find.bySemanticsLabel(RegExp('Decoration')), findsNothing);
+    await tester.tapAt(tester.getCenter(icon));
+    await tester.pumpAndSettle();
+    expect(color(), colors.fg.neutral);
+    expect(
+      tester.getSemantics(card).flagsCollection.isChecked,
+      CheckedState.mixed,
+    );
+    await tester.pumpWidget(host(enabled: false));
+    await tester.pumpAndSettle();
+    expect(color(), colors.fg.disabled);
+    await tester.pumpWidget(host(control: SeedSelectBoxControl.none));
+    expect(icon, findsNothing);
+  });
+
+  testWidgets('check requirements and radio invalid state reach semantics', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final card = find.byType(SeedSelectBox);
+    await tester.pumpWidget(
+      seedAppSized(const SeedSelectBox(title: 'Terms', required: true)),
+    );
+    expect(
+      tester.getSemantics(card).flagsCollection.isRequired.toBoolOrNull(),
+      true,
+    );
+    for (final invalid in [true, false]) {
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedSelectBoxGroup.radio(
+            semanticsLabel: 'Plan',
+            enabled: false,
+            invalid: invalid,
+            children: const [SeedSelectBox(title: 'Basic', value: 1)],
+          ),
+        ),
+      );
+      for (final target in [find.byType(SeedSelectBoxGroup), card]) {
+        expect(
+          tester.getSemantics(target).flagsCollection.isEnabled.toBoolOrNull(),
+          false,
+        );
+        expect(
+          tester.getSemantics(target).getSemanticsData().validationResult,
+          invalid
+              ? SemanticsValidationResult.invalid
+              : SemanticsValidationResult.none,
+        );
+      }
+    }
+    handle.dispose();
+  });
+
+  testWidgets('footer spans the card and suffix uses the trigger inset', (
+    tester,
+  ) async {
+    const footerKey = ValueKey('footer');
+    const suffixKey = ValueKey('suffix');
+    const bodyKey = ValueKey('body');
+    for (final visibility in [
+      SeedSelectBoxFooterVisibility.always,
+      SeedSelectBoxFooterVisibility.whenSelected,
+    ]) {
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedSelectBox(
+            title: 'Option',
+            label: const SizedBox(
+              key: bodyKey,
+              height: 24,
+              width: double.infinity,
+            ),
+            suffix: const SizedBox(key: suffixKey, width: 20, height: 20),
+            control: SeedSelectBoxControl.none,
+            checked: true,
+            footerVisibility: visibility,
+            footer: const SizedBox(
+              key: footerKey,
+              height: 40,
+              width: double.infinity,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final card = tester.getRect(find.byType(SeedSelectBox));
+      final footer = tester.getRect(find.byKey(footerKey));
+      final suffix = tester.getRect(find.byKey(suffixKey));
+      final body = tester.getRect(find.byKey(bodyKey));
+      expect(footer.bottomLeft, card.bottomLeft);
+      expect(footer.width, card.width);
+      expect(footer.top - body.bottom, 16);
+      expect(card.right - suffix.right, 16);
+      expect(suffix.left - body.right, 6);
+    }
+  });
+
+  testWidgets(
+    'the selection stroke fades over 100ms without moving the label',
+    (tester) async {
+      Widget host(bool selected) =>
+          seedAppSized(SeedSelectBox(title: 'Plan', checked: selected));
+      Color outline() => tester
+          .widgetList<DecoratedBox>(
+            find.descendant(
+              of: find.byType(SeedSelectBox),
+              matching: find.byType(DecoratedBox),
+            ),
+          )
+          .where((box) => box.position == DecorationPosition.foreground)
+          .map((box) => box.decoration)
+          .whereType<BoxDecoration>()
+          .map((box) => box.border)
+          .whereType<Border>()
+          .singleWhere((border) => border.top.width == 2)
+          .top
+          .color;
+
+      await tester.pumpWidget(host(false));
+      final initial = tester.getRect(find.text('Plan'));
+      expect(outline().a, 0);
+      await tester.pumpWidget(host(true));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(outline().a, inExclusiveRange(0, 1));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(
+        outline(),
+        tester.element(find.text('Plan')).seedColor.stroke.neutralContrast,
+      );
+      expect(tester.getRect(find.text('Plan')), initial);
+    },
+  );
+
+  testWidgets('selected neutral radio fill responds to a held press', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      seedAppSized(
+        const SeedSelectBoxGroup.radio(
+          value: 1,
+          children: [SeedSelectBox(title: 'Plan', value: 1)],
+        ),
+      ),
+    );
+    final card = find.byType(SeedSelectBox);
+    final colors = tester.element(card).seedColor;
+    Color? fill() =>
+        _radioMarkDecoration(tester, card, const Size.square(20)).color;
+    expect(fill(), colors.bg.neutralSolid);
+    final press = await tester.startGesture(tester.getCenter(card));
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pumpAndSettle();
+    expect(fill(), colors.bg.neutralSolidPressed);
+    await press.up();
+    await tester.pumpAndSettle();
+    expect(fill(), colors.bg.neutralSolid);
+  });
+
   testWidgets('readonly select box does not change and group fits columns', (
     tester,
   ) async {
@@ -279,17 +462,35 @@ void main() {
         .widgetList<SeedPressable>(find.byType(SeedPressable))
         .map((item) => item.checked)
         .toList();
-    testWidgets('indeterminate check card displays a mixed mark', (
+    testWidgets('mixed check semantics leave the check color tied to checked', (
       tester,
     ) async {
       final handle = tester.ensureSemantics();
       await tester.pumpWidget(
         seedApp(const SeedSelectBox(title: 'Mixed', indeterminate: true)),
       );
-      expect(find.byIcon(Icons.remove_rounded), findsOneWidget);
+      final icon = find.byIcon(Icons.check_rounded);
+      final colors = tester.element(icon).seedColor;
+      expect(tester.widget<Icon>(icon).color, colors.fg.placeholder);
+      expect(find.byIcon(Icons.remove_rounded), findsNothing);
       final semantics = tester.getSemantics(find.byType(SeedSelectBox));
       expect(
         semantics.getSemanticsData().flagsCollection.isChecked,
+        CheckedState.mixed,
+      );
+      await tester.tap(icon);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+      final color = tester.widget<Icon>(icon).color;
+      expect(color, isNot(colors.fg.placeholder));
+      expect(color, isNot(colors.fg.neutral));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Icon>(icon).color, colors.fg.neutral);
+      expect(
+        tester
+            .getSemantics(find.byType(SeedSelectBox))
+            .flagsCollection
+            .isChecked,
         CheckedState.mixed,
       );
       handle.dispose();

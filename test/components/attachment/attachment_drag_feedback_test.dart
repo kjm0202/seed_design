@@ -52,7 +52,7 @@ Widget _host(Widget child) => MaterialApp(
   ),
 );
 
-// Pump past the 250ms proxy animation so the scale feedback is fully applied.
+// The pressed-scale transition must be complete after 150 ms.
 Future<TestGesture> _startDrag(WidgetTester tester, String id) async {
   final gesture = await tester.startGesture(
     tester.getCenter(find.byKey(ValueKey(id))),
@@ -60,11 +60,66 @@ Future<TestGesture> _startDrag(WidgetTester tester, String id) async {
   await tester.pump(const Duration(milliseconds: 250));
   await gesture.moveBy(const Offset(24, 0));
   await tester.pump();
-  await tester.pump(const Duration(milliseconds: 400));
+  await tester.pump(const Duration(milliseconds: 150));
   return gesture;
 }
 
 void main() {
+  for (final type in [SeedAttachmentType.image, SeedAttachmentType.file]) {
+    testWidgets('external $type drag scales once and respects reduced motion', (
+      tester,
+    ) async {
+      final item = SeedAttachmentItem(
+        id: 'preview',
+        type: type,
+        name: 'preview',
+      );
+      final surface = find
+          .descendant(
+            of: find.byKey(const ValueKey('preview')),
+            matching: find.byType(ClipPath),
+          )
+          .first;
+      Future<void> show(bool dragging, {bool reduced = false}) async {
+        await tester.pumpWidget(
+          _host(
+            MediaQuery(
+              data: MediaQueryData(disableAnimations: reduced),
+              child: SeedAttachmentInput(
+                showTrigger: false,
+                items: [item.copyWith(isDragging: dragging)],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await show(false);
+      final rect = tester.getRect(surface);
+      final scale = SeedScaleCalculator.calculateScale(
+        width: rect.width,
+        height: rect.height,
+      );
+      await show(true);
+      expect(tester.getRect(surface).width, closeTo(rect.width * scale, 1e-3));
+      expect(
+        tester.getRect(surface).height,
+        closeTo(rect.height * scale, 1e-3),
+      );
+      expect(
+        (tester.getRect(surface).center - rect.center).distance,
+        lessThan(1e-3),
+      );
+      await show(true, reduced: true);
+      expect(tester.getRect(surface), rect);
+      await show(true);
+      expect(tester.getRect(surface).width, closeTo(rect.width * scale, 1e-3));
+      await show(false);
+      expect(tester.getRect(surface), rect);
+    });
+  }
+
   testWidgets('dragged proxy uses SEED scale feedback and no elevation', (
     tester,
   ) async {
@@ -89,6 +144,13 @@ void main() {
       height: layoutSize.height,
     );
     expect(measuredScale, closeTo(expectedScale, 1e-3));
+    final surface = find
+        .descendant(of: proxy, matching: find.byType(ClipPath))
+        .first;
+    expect(
+      tester.getRect(surface).width / tester.getSize(surface).width,
+      closeTo(expectedScale, 1e-3),
+    );
 
     // The official dragging item has no drop shadow: Material's default
     // elevation proxy must not wrap it.

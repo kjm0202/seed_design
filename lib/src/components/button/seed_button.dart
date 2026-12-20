@@ -165,6 +165,10 @@ class SeedButton extends StatelessWidget {
   /// content aligns with its surroundings (React's `bleedX="asPadding"`).
   final bool bleed;
 
+  /// Offsets the vertical padding like React's `bleedY="asPadding"`.
+  /// Defaults to false and is independent of horizontal [bleed].
+  final bool bleedY;
+
   /// Label and icon color. Applies only to [SeedButtonVariant.ghost], as in React.
   final Color? textColor;
 
@@ -199,6 +203,7 @@ class SeedButton extends StatelessWidget {
     this.enabled = true,
     this.disableOnLoading = true,
     this.bleed = false,
+    this.bleedY = false,
     this.textColor,
     this.fontWeight,
     this.semanticsLabel,
@@ -223,6 +228,7 @@ class SeedButton extends StatelessWidget {
     this.enabled = true,
     this.disableOnLoading = true,
     this.bleed = false,
+    this.bleedY = false,
     this.textColor,
     this.fontWeight,
     this.semanticsLabel,
@@ -266,6 +272,9 @@ class SeedButton extends StatelessWidget {
       enabled: effectiveEnabled,
       disabledMouseCursor: SystemMouseCursors.forbidden,
       semanticsLabel: semanticsLabel ?? label,
+      semanticsValue: loading && (semanticsLabel ?? label) != null
+          ? 'loading...'
+          : null,
       focusNode: focusNode,
       autofocus: autofocus,
       focusBorderRadius: size.borderRadius,
@@ -273,11 +282,10 @@ class SeedButton extends StatelessWidget {
       builder: (context, isPressed) {
         final (bgColor, fgColor, strokeColor) = _resolveColors(
           colors: colors,
-          isPressed:
-              isPressed ||
-              (loading &&
-                  variant != SeedButtonVariant.brandOutline &&
-                  variant != SeedButtonVariant.neutralOutline),
+          isPressed: loading
+              ? variant != SeedButtonVariant.brandOutline &&
+                    variant != SeedButtonVariant.neutralOutline
+              : isPressed,
           enabled: actionEnabled || (scopeEnabled && loading && !isGhost),
         );
 
@@ -311,7 +319,16 @@ class SeedButton extends StatelessWidget {
                       SeedButtonSize.large => 18,
                     },
                     strokeWidth: 2,
-                    color: effectiveFg,
+                    // The recipe supplies the range independently of disabled text.
+                    color: switch (variant) {
+                      SeedButtonVariant.brandSolid => colors.fg.onBrandSolid,
+                      SeedButtonVariant.neutralSolid =>
+                        colors.fg.onNeutralSolid,
+                      SeedButtonVariant.criticalSolid =>
+                        colors.fg.onCriticalSolid,
+                      SeedButtonVariant.brandOutline => colors.bg.brandSolid,
+                      _ => colors.fg.neutral,
+                    },
                     trackColor: switch (variant) {
                       SeedButtonVariant.brandSolid ||
                       SeedButtonVariant.neutralSolid ||
@@ -340,7 +357,7 @@ class SeedButton extends StatelessWidget {
               ? EdgeInsets.zero
               : size.padding -
                     (strokeColor != null
-                        ? const EdgeInsets.all(1)
+                        ? const EdgeInsets.symmetric(vertical: 1)
                         : EdgeInsets.zero),
           decoration: BoxDecoration(
             color: bgColor,
@@ -360,11 +377,15 @@ class SeedButton extends StatelessWidget {
         return surface;
       },
     );
-    if (!bleed) return button;
-    return _SeedHorizontalBleed(
-      amount: icon != null && label == null
-          ? (size.height - size.iconOnlySize) / 2
-          : size.padding.left,
+    if (!bleed && !bleedY) return button;
+    // Icon-only insets are equal on both axes. Minimum width can leave
+    // additional space that is not part of the recipe padding.
+    final padding = size.padding;
+    return _SeedButtonBleed(
+      amount: Offset(
+        bleed ? (label == null ? padding.top : padding.left) : 0,
+        bleedY ? padding.top : 0,
+      ),
       child: button,
     );
   }
@@ -504,27 +525,27 @@ class SeedButton extends StatelessWidget {
   }
 }
 
-/// Lays out as if the child were narrower by [amount] on each side while
+/// Lays out with [amount] removed on each side while
 /// painting and hit-testing it at full size, like a CSS negative margin.
-class _SeedHorizontalBleed extends SingleChildRenderObjectWidget {
-  const _SeedHorizontalBleed({required this.amount, required super.child});
-  final double amount;
+class _SeedButtonBleed extends SingleChildRenderObjectWidget {
+  const _SeedButtonBleed({required this.amount, required super.child});
+  final Offset amount;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderSeedHorizontalBleed(amount);
+      _RenderSeedButtonBleed(amount);
 
   @override
   void updateRenderObject(BuildContext context, RenderObject renderObject) {
-    (renderObject as _RenderSeedHorizontalBleed).amount = amount;
+    (renderObject as _RenderSeedButtonBleed).amount = amount;
   }
 }
 
-class _RenderSeedHorizontalBleed extends RenderShiftedBox {
-  _RenderSeedHorizontalBleed(this._amount) : super(null);
-  double _amount;
+class _RenderSeedButtonBleed extends RenderShiftedBox {
+  _RenderSeedButtonBleed(this._amount) : super(null);
+  Offset _amount;
 
-  set amount(double value) {
+  set amount(Offset value) {
     if (_amount == value) return;
     _amount = value;
     markNeedsLayout();
@@ -532,31 +553,35 @@ class _RenderSeedHorizontalBleed extends RenderShiftedBox {
 
   BoxConstraints _childConstraints(BoxConstraints constraints) =>
       constraints.copyWith(
-        minWidth: constraints.minWidth + _amount * 2,
-        maxWidth: constraints.maxWidth + _amount * 2,
+        minWidth: constraints.minWidth + _amount.dx * 2,
+        maxWidth: constraints.maxWidth + _amount.dx * 2,
+        minHeight: constraints.minHeight + _amount.dy * 2,
+        maxHeight: constraints.maxHeight + _amount.dy * 2,
       );
-
-  double _inner(double width) => width.isFinite ? width + _amount * 2 : width;
 
   @override
   double computeMinIntrinsicWidth(double height) =>
-      (child?.getMinIntrinsicWidth(height) ?? 0) - _amount * 2;
+      (child?.getMinIntrinsicWidth(height + _amount.dy * 2) ?? 0) -
+      _amount.dx * 2;
   @override
   double computeMaxIntrinsicWidth(double height) =>
-      (child?.getMaxIntrinsicWidth(height) ?? 0) - _amount * 2;
+      (child?.getMaxIntrinsicWidth(height + _amount.dy * 2) ?? 0) -
+      _amount.dx * 2;
   @override
   double computeMinIntrinsicHeight(double width) =>
-      child?.getMinIntrinsicHeight(_inner(width)) ?? 0;
+      (child?.getMinIntrinsicHeight(width + _amount.dx * 2) ?? 0) -
+      _amount.dy * 2;
   @override
   double computeMaxIntrinsicHeight(double width) =>
-      child?.getMaxIntrinsicHeight(_inner(width)) ?? 0;
+      (child?.getMaxIntrinsicHeight(width + _amount.dx * 2) ?? 0) -
+      _amount.dy * 2;
 
   @override
   Size computeDryLayout(BoxConstraints constraints) {
     final childSize =
         child?.getDryLayout(_childConstraints(constraints)) ?? Size.zero;
     return constraints.constrain(
-      Size(childSize.width - _amount * 2, childSize.height),
+      Size(childSize.width - _amount.dx * 2, childSize.height - _amount.dy * 2),
     );
   }
 
@@ -564,9 +589,12 @@ class _RenderSeedHorizontalBleed extends RenderShiftedBox {
   void performLayout() {
     child!.layout(_childConstraints(constraints), parentUsesSize: true);
     size = constraints.constrain(
-      Size(child!.size.width - _amount * 2, child!.size.height),
+      Size(
+        child!.size.width - _amount.dx * 2,
+        child!.size.height - _amount.dy * 2,
+      ),
     );
-    (child!.parentData! as BoxParentData).offset = Offset(-_amount, 0);
+    (child!.parentData! as BoxParentData).offset = -_amount;
   }
 
   @override

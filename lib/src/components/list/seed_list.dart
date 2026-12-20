@@ -2,20 +2,34 @@ import 'dart:math' as math;
 import 'dart:ui' show SemanticsRole;
 
 import 'package:flutter/rendering.dart'
-    show BoxHitTestResult, BoxParentData, PaintingContext, RenderBox;
+    show
+        RendererBinding,
+        BoxHitTestResult,
+        BoxParentData,
+        PaintingContext,
+        RenderBox;
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/semantics.dart' show SemanticsRole;
+import 'package:flutter/semantics.dart' show SemanticsValidationResult;
 
 import '../../foundations/dimensions/seed_dimension.dart';
 import '../../foundations/feedback/seed_control.dart';
 import '../../foundations/feedback/seed_scale_feedback.dart';
+import '../../foundations/feedback/seed_item_highlight.dart';
 import '../../foundations/motion/seed_motion.dart';
 import '../../foundations/typography/seed_typography.dart' show SeedFontSize;
 import '../../theme/seed_theme.dart';
 import '../layout/seed_divider.dart';
+import '../selection/seed_checkbox.dart';
 import '../selection/seed_radio.dart';
 import '../selection/seed_switch.dart';
 import '../selection/selection_mark_scale.dart';
+
+bool _engaged(SeedInteractionState? interaction) =>
+    interaction != null &&
+    (interaction.hovered ||
+        (interaction.pressed &&
+            (seedLastInputWasPointer ||
+                !RendererBinding.instance.mouseTracker.mouseIsConnected)));
 
 /// Vertical alignment for prefix and suffix in [SeedListItem].
 /// [SeedListItemAlign.center] centers row content and
@@ -90,6 +104,7 @@ class SeedListItem extends StatelessWidget {
   final bool _radioContent;
 
   final bool? _mixed;
+  final bool _required, _invalid;
 
   /// Creates an interactive or informational list item.
   ///
@@ -118,6 +133,8 @@ class SeedListItem extends StatelessWidget {
     ),
   }) : _radioContent = false,
        _mixed = null,
+       _required = false,
+       _invalid = false,
        assert(
          title == null || titleText == null,
          'Cannot provide both title and titleText',
@@ -128,17 +145,19 @@ class SeedListItem extends StatelessWidget {
     required this.titleText,
     required this.detailText,
     required this.prefix,
+    required this.suffix,
     required this.enabled,
     required this.showDivider,
+    required this.align,
+    required this.highlighted,
   }) : _radioContent = true,
        title = null,
        detail = null,
-       suffix = null,
        suffixText = null,
-       highlighted = false,
-       align = SeedListItemAlign.center,
        checked = null,
        _mixed = null,
+       _required = false,
+       _invalid = false,
        toggled = null,
        onTap = null,
        linkUrl = null,
@@ -149,12 +168,17 @@ class SeedListItem extends StatelessWidget {
 
   const SeedListItem._checkContent({
     required bool indeterminate,
+    required this._required,
+    required this._invalid,
+    required this.toggled,
     required this.checked,
     required this.titleText,
     required this.detailText,
     required this.prefix,
     required this.enabled,
     required this.showDivider,
+    required this.align,
+    required this.highlighted,
     required this.onTap,
     required this.suffix,
   }) : _radioContent = false,
@@ -162,9 +186,6 @@ class SeedListItem extends StatelessWidget {
        title = null,
        detail = null,
        suffixText = null,
-       align = SeedListItemAlign.center,
-       highlighted = false,
-       toggled = null,
        linkUrl = null,
        padding = const EdgeInsets.symmetric(
          horizontal: SeedDimension.x4,
@@ -175,7 +196,7 @@ class SeedListItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.seedColor;
     final typography = context.seedTypography;
-    final list = _SeedListDividers.maybeOf(context);
+    final list = _SeedListScope.maybeOf(context);
     final parentInteraction = onTap == null
         ? SeedInteractionState.maybeOf(context)
         : null;
@@ -192,7 +213,7 @@ class SeedListItem extends StatelessWidget {
         : DefaultTextStyle.merge(style: titleStyle, child: title!);
     final detailWidget = detail != null
         ? DefaultTextStyle.merge(style: detailStyle, child: detail!)
-        : detailText != null
+        : detailText?.isNotEmpty == true
         ? Text(detailText!, style: detailStyle)
         : null;
 
@@ -218,7 +239,12 @@ class SeedListItem extends StatelessWidget {
               size: 18,
               color: enabled ? colors.fg.neutralSubtle : colors.fg.disabled,
             ),
-            child: accessory(suffix!),
+            child: DefaultTextStyle.merge(
+              style: typography.t5Regular.copyWith(
+                color: colors.fg.neutralSubtle,
+              ),
+              child: accessory(suffix!),
+            ),
           );
     final titleReserve = suffixText == null
         ? 0.0
@@ -264,12 +290,8 @@ class SeedListItem extends StatelessWidget {
       ),
     );
 
-    Widget surface(bool pressed) {
-      final engaged =
-          enabled &&
-          (pressed ||
-              parentInteraction?.pressed == true ||
-              parentInteraction?.hovered == true);
+    Widget surface(SeedInteractionState? interaction) {
+      final engaged = enabled && _engaged(interaction);
       final idleColor = highlighted
           ? colors.bg.brandWeak
           : colors.bg.transparent;
@@ -280,7 +302,10 @@ class SeedListItem extends StatelessWidget {
         children: [
           Positioned.fill(
             child: AnimatedContainer(
-              duration: SeedDuration.d3,
+              duration: seedItemHighlightDuration(
+                context,
+                pointerKind: interaction?.pointerKind,
+              ),
               curve: SeedCurves.easing,
               margin: EdgeInsets.symmetric(
                 horizontal: engaged ? SeedDimension.x1_5 : 0,
@@ -288,7 +313,7 @@ class SeedListItem extends StatelessWidget {
               decoration: BoxDecoration(
                 color: engaged ? pressedColor : idleColor,
                 borderRadius: BorderRadius.circular(
-                  engaged ? SeedDimension.x2_5 : 0,
+                  engaged ? list?.itemBorderRadius ?? SeedDimension.x2_5 : 0,
                 ),
               ),
             ),
@@ -328,10 +353,18 @@ class SeedListItem extends StatelessWidget {
             checked: checked,
             mixed: _mixed,
             toggled: toggled,
-            builder: (context, isPressed) => surface(isPressed),
+            semanticsValidationResult: _invalid
+                ? SemanticsValidationResult.invalid
+                : SemanticsValidationResult.none,
+            builder: (context, _) {
+              final body = surface(SeedInteractionState.maybeOf(context));
+              return checked != null || toggled != null
+                  ? Semantics(isRequired: _required ? true : null, child: body)
+                  : body;
+            },
           )
         else
-          surface(false),
+          surface(parentInteraction),
         if (showDivider ?? list?.showDividers ?? false) const SeedDivider(),
       ],
     );
@@ -420,34 +453,46 @@ class SeedList extends StatelessWidget {
   /// Controls default dividers within [SeedListItem] descendants (false).
   final bool showDividers;
 
+  /// Corner radius in logical pixels for the pressed or hovered row surface.
+  final double itemBorderRadius;
+
   /// Creates a semantic list with inherited divider behavior.
   const SeedList({
     super.key,
     required this.children,
     this.showDividers = false,
-  });
+    this.itemBorderRadius = SeedDimension.x2_5,
+  }) : assert(itemBorderRadius >= 0);
 
   @override
   Widget build(BuildContext context) => Semantics(
     role: SemanticsRole.list,
-    child: _SeedListDividers(
+    child: _SeedListScope(
       showDividers: showDividers,
+      itemBorderRadius: itemBorderRadius,
       child: Column(mainAxisSize: MainAxisSize.min, children: children),
     ),
   );
 }
 
-class _SeedListDividers extends InheritedWidget {
-  const _SeedListDividers({required this.showDividers, required super.child});
+class _SeedListScope extends InheritedWidget {
+  const _SeedListScope({
+    required this.showDividers,
+    required this.itemBorderRadius,
+    required super.child,
+  });
 
   final bool showDividers;
 
-  static _SeedListDividers? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_SeedListDividers>();
+  final double itemBorderRadius;
+
+  static _SeedListScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SeedListScope>();
 
   @override
-  bool updateShouldNotify(_SeedListDividers oldWidget) =>
-      showDividers != oldWidget.showDividers;
+  bool updateShouldNotify(_SeedListScope oldWidget) =>
+      showDividers != oldWidget.showDividers ||
+      itemBorderRadius != oldWidget.itemBorderRadius;
 }
 
 /// Header presentation variants: [SeedListHeaderVariant.mediumWeak] is
@@ -468,11 +513,16 @@ class SeedListHeader extends StatelessWidget {
     required this.title,
     this.suffix,
     this.variant = SeedListHeaderVariant.mediumWeak,
+    this.headingLevel,
     this.padding = const EdgeInsets.symmetric(
       horizontal: SeedSpacingX.globalGutter,
       vertical: SeedDimension.x2,
     ),
-  });
+  }) : assert(headingLevel == null || (headingLevel >= 0 && headingLevel <= 6));
+
+  /// 1–6 for a section heading, 0 for a plain label, or null for the
+  /// default unranked heading.
+  final int? headingLevel;
 
   /// Heading text.
   final String title;
@@ -495,7 +545,8 @@ class SeedListHeader extends StatelessWidget {
         ? typography.t4Bold.copyWith(color: foreground.neutral)
         : typography.t4Medium.copyWith(color: foreground.neutralSubtle);
     return Semantics(
-      header: true,
+      header: headingLevel != 0,
+      headingLevel: headingLevel == 0 ? null : headingLevel,
       child: Padding(
         padding: padding,
         child: DefaultTextStyle.merge(
@@ -527,6 +578,16 @@ class SeedCheckListItem extends StatelessWidget {
     this.indeterminate = false,
     this.detail,
     this.prefix,
+    this.suffix,
+    this.align = SeedListItemAlign.center,
+    this.highlighted = false,
+    this.showMark = true,
+    this.markAtStart = false,
+    this.size = SeedCheckboxSize.medium,
+    this.tone = SeedControlTone.brand,
+    this.required = false,
+    this.invalid = false,
+    this.variant = SeedCheckboxVariant.square,
     this.enabled = true,
     this.showDivider,
   }) : value = checked ?? value ?? defaultChecked,
@@ -543,6 +604,33 @@ class SeedCheckListItem extends StatelessWidget {
 
   /// Optional leading element before [title].
   final Widget? prefix;
+
+  /// Optional trailing content, before a trailing mark.
+  final Widget? suffix;
+
+  /// Vertical alignment of the leading and trailing slots.
+  final SeedListItemAlign align;
+
+  /// Uses the highlighted row surface.
+  final bool highlighted;
+
+  /// Set to false to supply a custom mark in [prefix] or [suffix].
+  final bool showMark;
+
+  /// Places the mark before the prefix instead of after the suffix.
+  final bool markAtStart;
+
+  /// Size of the selection mark.
+  final SeedCheckboxSize size;
+
+  /// Color treatment of the selection mark.
+  final SeedControlTone tone;
+
+  /// Exposes the required and invalid states to assistive technologies.
+  final bool required, invalid;
+
+  /// Shape of the checkmark.
+  final SeedCheckboxVariant variant;
 
   /// Legacy controlled value, or the configured initial value if uncontrolled.
   final bool value;
@@ -576,25 +664,43 @@ class SeedCheckListItem extends StatelessWidget {
     value: value,
     enabled: enabled,
     onChanged: onChanged,
-    builder: (checked, enabled, onTap) => SeedListItem._checkContent(
-      checked: checked,
-      indeterminate: indeterminate,
-      titleText: title,
-      detailText: detail,
-      prefix: prefix,
-      enabled: enabled,
-      showDivider: showDivider,
-      onTap: onTap,
-      suffix: ExcludeSemantics(
-        child: Icon(
-          indeterminate
-              ? Icons.indeterminate_check_box_rounded
-              : checked
-              ? Icons.check_box_rounded
-              : Icons.check_box_outline_blank_rounded,
+    builder: (checked, enabled, onTap) {
+      final mark = ExcludeSemantics(
+        child: Builder(
+          builder: (context) {
+            final interaction = SeedInteractionState.maybeOf(context);
+            return SeedCheckmark(
+              value: indeterminate ? null : checked,
+              enabled: enabled,
+              size: size,
+              variant: variant,
+              tone: tone,
+              pressed: _engaged(interaction),
+            );
+          },
         ),
-      ),
-    ),
+      );
+      return SeedListItem._checkContent(
+        checked: checked,
+        toggled: null,
+        indeterminate: indeterminate,
+        required: required,
+        invalid: invalid,
+        titleText: title,
+        detailText: detail,
+        align: align,
+        highlighted: highlighted,
+        prefix: showMark && markAtStart
+            ? _withMark(mark, prefix, true)
+            : prefix,
+        suffix: !showMark || markAtStart
+            ? suffix
+            : _withMark(mark, suffix, false),
+        enabled: enabled,
+        showDivider: showDivider,
+        onTap: onTap,
+      );
+    },
   );
 }
 
@@ -611,6 +717,12 @@ class SeedRadioListItem<T> extends StatelessWidget {
     this.onChanged,
     this.detail,
     this.prefix,
+    this.suffix,
+    this.align = SeedListItemAlign.center,
+    this.highlighted = false,
+    this.showMark = true,
+    this.markAtStart = true,
+    this.size = SeedRadioSize.large,
     this.enabled = true,
     this.showDivider,
     this.tone = SeedControlTone.brand,
@@ -634,6 +746,24 @@ class SeedRadioListItem<T> extends StatelessWidget {
   /// Optional leading widget after the radio mark.
   final Widget? prefix;
 
+  /// Optional trailing content, before a trailing mark.
+  final Widget? suffix;
+
+  /// Vertical alignment of the leading and trailing slots.
+  final SeedListItemAlign align;
+
+  /// Uses the highlighted row surface.
+  final bool highlighted;
+
+  /// Set to false to supply a custom mark in [prefix] or [suffix].
+  final bool showMark;
+
+  /// Places the mark before the prefix instead of after the suffix.
+  final bool markAtStart;
+
+  /// Size of the selection mark.
+  final SeedRadioSize size;
+
   /// Disables radio interaction when false.
   final bool enabled;
 
@@ -650,19 +780,24 @@ class SeedRadioListItem<T> extends StatelessWidget {
       onChanged: onChanged,
       enabled: enabled,
       tone: tone,
-      size: SeedRadioSize.large,
+      size: size,
       // The row hosts the mark so it shares the padding and pressed surface.
       rowBuilder: (context, mark) => SeedListItem._radioContent(
         titleText: title,
         detailText: detail,
-        prefix: prefix == null
-            ? mark
-            : Row(mainAxisSize: MainAxisSize.min, children: [mark, prefix!]),
-        enabled: enabled,
+        align: align,
+        highlighted: highlighted,
+        prefix: showMark && markAtStart
+            ? _withMark(mark, prefix, true)
+            : prefix,
+        suffix: !showMark || markAtStart
+            ? suffix
+            : _withMark(mark, suffix, false),
+        enabled: enabled && SeedControlScope.enabledOf(context),
         showDivider: showDivider,
       ),
     );
-    return _SeedListDividers.maybeOf(context) == null
+    return _SeedListScope.maybeOf(context) == null
         ? radio
         : Semantics(role: SemanticsRole.listItem, child: radio);
   }
@@ -681,6 +816,15 @@ class SeedSwitchListItem extends StatelessWidget {
     ValueChanged<bool>? onCheckedChange,
     this.detail,
     this.prefix,
+    this.suffix,
+    this.align = SeedListItemAlign.center,
+    this.highlighted = false,
+    this.showMark = true,
+    this.markAtStart = false,
+    this.size = SeedSwitchSize.size32,
+    this.tone = SeedControlTone.brand,
+    this.required = false,
+    this.invalid = false,
     this.enabled = true,
     this.showDivider,
   }) : value = checked ?? value ?? defaultChecked,
@@ -697,6 +841,30 @@ class SeedSwitchListItem extends StatelessWidget {
 
   /// Optional leading widget.
   final Widget? prefix;
+
+  /// Optional trailing content, before a trailing mark.
+  final Widget? suffix;
+
+  /// Vertical alignment of the leading and trailing slots.
+  final SeedListItemAlign align;
+
+  /// Uses the highlighted row surface.
+  final bool highlighted;
+
+  /// Set to false to supply a custom mark in [prefix] or [suffix].
+  final bool showMark;
+
+  /// Places the mark before the prefix instead of after the suffix.
+  final bool markAtStart;
+
+  /// Size of the selection mark.
+  final SeedSwitchSize size;
+
+  /// Color treatment of the selection mark.
+  final SeedControlTone tone;
+
+  /// Exposes the required and invalid states to assistive technologies.
+  final bool required, invalid;
 
   /// Legacy controlled value, or the configured initial value if uncontrolled.
   final bool value;
@@ -727,26 +895,62 @@ class SeedSwitchListItem extends StatelessWidget {
     value: value,
     enabled: enabled,
     onChanged: onChanged,
-    builder: (checked, enabled, onTap) => SeedListItem(
-      titleText: title,
-      detailText: detail,
-      prefix: prefix,
-      enabled: enabled,
-      showDivider: showDivider,
-      toggled: checked,
-      onTap: onTap,
-      suffix: ExcludeFocus(
-        child: ExcludeSemantics(
-          child: IgnorePointer(
-            child: SeedSwitchMark(
-              checked: checked,
-              interactive: false,
-              enabled: enabled,
-            ),
-          ),
+    builder: (checked, enabled, onTap) {
+      final mark = ExcludeSemantics(
+        child: Builder(
+          builder: (context) {
+            final interaction = SeedInteractionState.maybeOf(context);
+            return SeedInteractionState(
+              pressed: interaction?.pressed ?? false,
+              hovered: interaction?.hovered ?? false,
+              focused: false,
+              child: IgnorePointer(
+                child: SeedSwitchMark(
+                  checked: checked,
+                  interactive: false,
+                  enabled: enabled,
+                  size: size,
+                  tone: tone,
+                ),
+              ),
+            );
+          },
         ),
-      ),
-    ),
+      );
+      return SeedListItem._checkContent(
+        checked: null,
+        toggled: checked,
+        indeterminate: false,
+        required: required,
+        invalid: invalid,
+        titleText: title,
+        detailText: detail,
+        align: align,
+        highlighted: highlighted,
+        prefix: showMark && markAtStart
+            ? _withMark(mark, prefix, true)
+            : prefix,
+        suffix: !showMark || markAtStart
+            ? suffix
+            : _withMark(mark, suffix, false),
+        enabled: enabled,
+        showDivider: showDivider,
+        onTap: onTap,
+      );
+    },
+  );
+}
+
+Widget _withMark(Widget mark, Widget? slot, bool first) {
+  if (slot == null) return mark;
+  return Row(
+    mainAxisSize: MainAxisSize.min,
+    spacing: first ? 0 : SeedDimension.x1,
+    children: [
+      if (first) mark,
+      Flexible(child: slot),
+      if (!first) mark,
+    ],
   );
 }
 
@@ -792,9 +996,7 @@ class _CheckableRowState extends State<_CheckableRow> {
   @override
   Widget build(BuildContext context) {
     final enabled = widget.enabled && SeedControlScope.enabledOf(context);
-    final interactive =
-        enabled && (!widget.controlled || widget.onChanged != null);
-    return widget.builder(_checked, enabled, interactive ? _toggle : null);
+    return widget.builder(_checked, enabled, enabled ? _toggle : null);
   }
 }
 

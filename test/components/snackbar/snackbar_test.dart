@@ -9,6 +9,154 @@ import '../../support/seed_test_fonts.dart';
 import '../../support/seed_test_host.dart';
 
 void main() {
+  testWidgets('provider label alone closes and exposes exit and queue state', (
+    tester,
+  ) async {
+    final controller = SeedSnackbarController(
+      strategy: SeedSnackbarStrategy.queued,
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(_host(controller: controller));
+    const first = SeedSnackbar(message: 'First', actionLabel: 'Okay');
+    const next = SeedSnackbar(message: 'Next');
+    controller.show(child: first, duration: const Duration(seconds: 1));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 800));
+    controller.show(child: next);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(controller.visible, isTrue);
+    expect(controller.queue, [next]);
+    await tester.tap(find.text('Okay'));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(controller.visible, isFalse);
+    expect(controller.currentSnackbar, same(first));
+    controller.show(child: const SeedSnackbar(message: 'Last'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(controller.currentSnackbar, same(first));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(controller.currentSnackbar, same(next));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('pointer leave resumes the timeout while action stays focused', (
+    tester,
+  ) async {
+    final controller = SeedSnackbarController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(_host(controller: controller));
+    controller.show(
+      child: const SeedSnackbar(message: 'Message', actionLabel: 'Okay'),
+    );
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 2; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(find.text('Okay')));
+    await tester.pump(const Duration(seconds: 5));
+    expect(controller.visible, isTrue);
+    await mouse.moveTo(Offset.zero);
+    await tester.pump(const Duration(seconds: 4));
+    expect(controller.visible, isFalse);
+    await mouse.removePointer();
+    await tester.pump(const Duration(milliseconds: 200));
+  });
+
+  testWidgets('moving between card controls pauses again after pointer exit', (
+    tester,
+  ) async {
+    final controller = SeedSnackbarController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(_host(controller: controller));
+    controller.show(
+      child: const SeedSnackbar(message: 'Message', actionLabel: 'Okay'),
+    );
+    await tester.pumpAndSettle();
+    Future<void> tab() async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+
+    await tab();
+    _expectCardFocus(tester);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    for (var i = 0; i < 2; i++) {
+      await mouse.moveTo(tester.getCenter(find.text('Okay')));
+      await tester.pump();
+      await mouse.moveTo(Offset.zero);
+      await tester.pump(const Duration(seconds: 1));
+      final previous = FocusManager.instance.primaryFocus;
+      await tab();
+      expect(FocusManager.instance.primaryFocus, isNot(same(previous)));
+      await tester.pump(const Duration(seconds: 5));
+      expect(controller.visible, isTrue, reason: 'Tab to child ${i + 1}');
+    }
+    expect(
+      tester.getSemantics(find.bySemanticsLabel('Close')),
+      isSemantics(isButton: true, isFocused: true, hasTapAction: true),
+    );
+    await mouse.removePointer();
+    FocusManager.instance.primaryFocus!.unfocus();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 4));
+    expect(controller.visible, isFalse);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('card honors safe insets, icon spacing and multiline padding', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 600);
+    tester.view.padding = const FakeViewPadding(left: 24, right: 12);
+    addTearDown(tester.view.reset);
+    final controller = SeedSnackbarController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(_host(controller: controller));
+    controller.show(
+      child: const SeedSnackbar(
+        message: 'A\nB',
+        actionLabel: 'Okay',
+        variant: SeedSnackbarVariant.positive,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = tester.getRect(find.byType(SeedSnackbar));
+    final message = tester.getRect(find.text('A\nB'));
+    expect(card.left, 32);
+    expect(card.right, 380);
+    expect(tester.getRect(find.byType(Icon)).left, card.left + 10);
+    expect(message.left, card.left + 42);
+    expect(message.top - card.top, 10);
+    expect(card.bottom - message.bottom, 10);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('avoidance includes the eight pixel margins on both sides', (
+    tester,
+  ) async {
+    final controller = SeedSnackbarController();
+    addTearDown(controller.dispose);
+    const obstacle = SeedSnackbarAvoidOverlap(
+      child: SizedBox(width: 48, height: 48),
+    );
+    await tester.pumpWidget(
+      _providerApp(
+        controller,
+        const Stack(children: [Positioned(bottom: 56, child: obstacle)]),
+      ),
+    );
+    await _show(tester, controller, 'Snack');
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(find.byType(SeedSnackbar)).bottom,
+      tester.getRect(find.byWidget(obstacle)).top - 8,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   group('Card actions and keyboard dismissal', () {
     for (final (key, label) in [
       (LogicalKeyboardKey.enter, 'Enter'),
@@ -47,6 +195,9 @@ void main() {
         expect(pageFocus.hasPrimaryFocus, isTrue);
         expect(find.text('Close'), findsNothing);
 
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        _expectCardFocus(tester);
         await tester.sendKeyEvent(LogicalKeyboardKey.tab);
         await tester.pump();
         expect(pageFocus.hasPrimaryFocus, isFalse);
@@ -96,6 +247,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      _expectCardFocus(tester);
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
       expect(
@@ -195,11 +349,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pump();
-      expect(FocusManager.instance.primaryFocus?.context, isNotNull);
+      _expectCardFocus(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
       expect(
-        FocusManager.instance.primaryFocus!.context!
-            .findAncestorWidgetOfExactType<SeedSnackbar>(),
-        isNotNull,
+        tester.getSemantics(find.bySemanticsLabel('Run')),
+        isSemantics(isButton: true, isFocused: true, hasTapAction: true),
       );
 
       dismiss();
@@ -1370,6 +1525,11 @@ void main() {
       }
     }
   });
+}
+
+void _expectCardFocus(WidgetTester tester) {
+  final card = tester.element(find.byType(SeedSnackbar));
+  expect(Focus.of(card, createDependency: false).hasPrimaryFocus, isTrue);
 }
 
 Widget _host({

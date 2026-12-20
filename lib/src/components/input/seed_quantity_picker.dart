@@ -1,12 +1,14 @@
 import '../../localization/seed_localizations.dart';
 import '../feedback/seed_progress_circle.dart';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import '../../foundations/colors/seed_color_scheme.dart';
 import '../../foundations/colors/seed_palette.dart';
 import '../../foundations/dimensions/seed_dimension.dart';
 import '../../foundations/radius/seed_radius.dart';
+import '../../foundations/motion/seed_motion.dart';
 import '../../foundations/feedback/seed_scale_feedback.dart';
 import '../../theme/seed_theme.dart';
 
@@ -108,6 +110,22 @@ class SeedQuantityPicker extends StatelessWidget {
   /// All four flags default to false.
   final bool removable, loading, decrementLoading, incrementLoading;
 
+  /// Decorative replacement for the minus icon. Uses the button's icon
+  /// size and tint. Set [decrementSemanticsLabel] for its accessible name.
+  final Widget? decrementIcon;
+
+  /// Decorative replacement for the plus icon. Uses the button's icon
+  /// size and tint. Set [incrementSemanticsLabel] for its accessible name.
+  final Widget? incrementIcon;
+
+  /// Replaces the trash icon when [removable] is true at [min].
+  /// The remove button keeps its own [removeSemanticsLabel].
+  final Widget? removeIcon;
+
+  /// Replaces the progress circle on each loading button, taking precedence
+  /// over all three icons. Both buttons can display this widget at once.
+  final Widget? loadingIndicator;
+
   /// Called when the decrement control is a remove control at [min].
   final VoidCallback? onRemove;
 
@@ -116,6 +134,14 @@ class SeedQuantityPicker extends StatelessWidget {
 
   /// Formats the quantity for display, for example with a unit suffix.
   final String Function(int)? valueFormatter;
+
+  /// Hidden text reserving display width for custom [valueFormatter] output.
+  ///
+  /// Supply the full label (for example, `1 pack × 0,000`) when the quantity
+  /// is grouped or appears more than once. By default the first matching
+  /// quantity is replaced with as many zeros as [max] has digits.
+  /// Ignored when [valueChild] is supplied.
+  final String? valueDisplayPlaceholder;
 
   /// Flutter-specific widget to render instead of the formatted value text.
   final Widget? valueChild;
@@ -162,8 +188,13 @@ class SeedQuantityPicker extends StatelessWidget {
     this.loading = false,
     this.decrementLoading = false,
     this.incrementLoading = false,
+    this.decrementIcon,
+    this.incrementIcon,
+    this.removeIcon,
+    this.loadingIndicator,
     this.layout = SeedQuantityPickerLayout.hug,
     this.valueFormatter,
+    this.valueDisplayPlaceholder,
     this.valueChild,
     this.incrementSemanticsLabel,
     this.decrementSemanticsLabel,
@@ -200,7 +231,6 @@ class SeedQuantityPicker extends StatelessWidget {
     final colors = context.seedColor;
     final typography = context.seedTypography;
     final isRemoveButton = removable && value == min;
-    final canAct = enabled && !readOnly && !loading;
     final canStep = onValueChange != null && step > 0;
 
     final Color strokeColor = hasError
@@ -211,7 +241,20 @@ class SeedQuantityPicker extends StatelessWidget {
         (size == SeedQuantityPickerSize.large
                 ? typography.t6Medium
                 : typography.t5Medium)
-            .copyWith(color: enabled ? colors.fg.neutral : colors.fg.disabled);
+            .copyWith(
+              color: enabled ? colors.fg.neutral : colors.fg.disabled,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            );
+
+    final text = valueChild == null
+        ? valueFormatter?.call(value) ?? '$value'
+        : '';
+    // Dart formatters take an int, so substitute the zero placeholder into
+    // the current label without invoking max-only formatting for smaller values.
+    final zeros = '$max'.replaceAll(RegExp(r'\d'), '0');
+    final placeholder =
+        valueDisplayPlaceholder ??
+        (text.contains('$value') ? text.replaceFirst('$value', zeros) : zeros);
 
     Widget display = Semantics(
       liveRegion: true,
@@ -230,16 +273,10 @@ class SeedQuantityPicker extends StatelessWidget {
                     maintainSize: true,
                     maintainAnimation: true,
                     maintainState: true,
-                    child: Text(
-                      (valueFormatter?.call(max) ?? '$max').replaceAll(
-                        RegExp(r'\d'),
-                        '0',
-                      ),
-                      style: textStyle,
-                    ),
+                    child: Text(placeholder, style: textStyle),
                   ),
                 ),
-                Text(valueFormatter?.call(value) ?? '$value', style: textStyle),
+                Text(text, style: textStyle),
               ],
             ),
       ),
@@ -269,6 +306,7 @@ class SeedQuantityPicker extends StatelessWidget {
         children: [
           // Decrement Button
           _buildButton(
+            customIcon: isRemoveButton ? removeIcon : decrementIcon,
             icon: isRemoveButton ? Icons.delete_outline : Icons.remove_rounded,
             label: isRemoveButton
                 ? (_removeSemanticsLabel ??
@@ -279,9 +317,8 @@ class SeedQuantityPicker extends StatelessWidget {
                         SeedLabel.decreaseQuantity,
                       )),
             loading: loading || decrementLoading,
-            canAction:
-                canAct &&
-                !decrementLoading &&
+            focusable:
+                enabled &&
                 (isRemoveButton ? onRemove != null : canStep && value > min),
             onPressed: () {
               final current = readValue?.call() ?? value;
@@ -308,12 +345,13 @@ class SeedQuantityPicker extends StatelessWidget {
 
           // Increment Button
           _buildButton(
+            customIcon: incrementIcon,
             icon: Icons.add_rounded,
             label:
                 incrementSemanticsLabel ??
                 SeedLocalizations.label(context, SeedLabel.increaseQuantity),
             loading: loading || incrementLoading,
-            canAction: canAct && !incrementLoading && canStep && value < max,
+            focusable: enabled && canStep && value < max,
             onPressed: () {
               final current = readValue?.call() ?? value;
               if (current < max) {
@@ -347,47 +385,112 @@ class SeedQuantityPicker extends StatelessWidget {
   }
 
   Widget _buildButton({
+    required Widget? customIcon,
     required IconData icon,
     required String label,
     required bool loading,
-    required bool canAction,
+    required bool focusable,
     required VoidCallback onPressed,
     required SeedColorScheme colors,
   }) {
-    return SeedPressable(
+    final canAction = focusable && !readOnly && !loading;
+    final radius = size == SeedQuantityPickerSize.large
+        ? SeedBorderRadius.r3
+        : SeedBorderRadius.r2;
+    final slot = loading ? loadingIndicator : customIcon;
+    final tint = focusable && !readOnly
+        ? colors.fg.neutral
+        : colors.fg.disabled;
+    final Widget content;
+    if (slot != null) {
+      // SeedPressable owns the action and excludes its labeled child's semantics.
+      content = ExcludeFocus(
+        child: IgnorePointer(
+          child: SizedBox.square(
+            dimension: size.iconSize,
+            child: IconTheme.merge(
+              data: IconThemeData(size: size.iconSize, color: tint),
+              child: DefaultTextStyle.merge(
+                style: TextStyle(color: tint),
+                child: slot,
+              ),
+            ),
+          ),
+        ),
+      );
+    } else if (loading) {
+      content = SeedProgressCircle(
+        size: size.iconSize,
+        strokeWidth: 2,
+        color: colors.fg.neutral,
+        trackColor: colors.isDark
+            ? SeedPalette.gray500Dark
+            : SeedPalette.gray500Light,
+      );
+    } else {
+      content = Icon(icon, size: size.iconSize, color: tint);
+    }
+    final button = SeedPressable(
       enabled: canAction,
+      focusBorderRadius: radius,
+      semanticsValue: loading ? 'loading...' : null,
       semanticsLabel: label,
       onTap: canAction ? onPressed : null,
       builder: (context, isPressed) {
-        return Container(
+        return AnimatedContainer(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : SeedDuration.colorTransition,
+          curve: SeedCurves.easing,
           width: size.buttonWidth,
           height: size.height,
           decoration: BoxDecoration(
             color: isPressed || loading
                 ? colors.bg.transparentPressed
                 : colors.bg.transparent,
-            borderRadius: size == SeedQuantityPickerSize.large
-                ? SeedBorderRadius.r3
-                : SeedBorderRadius.r2,
+            borderRadius: radius,
           ),
-          child: Center(
-            child: loading
-                ? SeedProgressCircle(
-                    size: size.iconSize,
-                    strokeWidth: 2,
-                    color: colors.fg.neutral,
-                    trackColor: colors.isDark
-                        ? SeedPalette.gray500Dark
-                        : SeedPalette.gray500Light,
-                  )
-                : Icon(
-                    icon,
-                    size: size.iconSize,
-                    color: canAction ? colors.fg.neutral : colors.fg.disabled,
-                  ),
-          ),
+          child: Center(child: content),
         );
       },
+    );
+    // Read-only and busy buttons stay in the tab order without exposing
+    // an activation action. Bounds and disabled controls still skip focus.
+    final blocked = focusable && !canAction;
+    return Focus(
+      canRequestFocus: blocked,
+      includeSemantics: false,
+      child: Builder(
+        builder: (context) {
+          final node = Focus.of(context);
+          return Semantics(
+            excludeSemantics: blocked,
+            button: blocked ? true : null,
+            focusable: blocked ? true : null,
+            focused: blocked ? node.hasPrimaryFocus : null,
+            enabled: blocked ? false : null,
+            label: blocked ? label : null,
+            value: blocked && loading ? 'loading...' : null,
+            onFocus: blocked && defaultTargetPlatform != TargetPlatform.iOS
+                ? node.requestFocus
+                : null,
+            child: DecoratedBox(
+              position: DecorationPosition.foreground,
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                border: blocked && node.hasPrimaryFocus
+                    ? Border.all(
+                        color: colors.stroke.focusRing,
+                        width: 2,
+                        strokeAlign: 3,
+                      )
+                    : null,
+              ),
+              child: button,
+            ),
+          );
+        },
+      ),
     );
   }
 }

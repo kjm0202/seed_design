@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show kIsWeb, listEquals;
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, kPrimaryMouseButton, kTouchSlop;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart'
     show OrdinalSortKey, SemanticsValidationResult;
@@ -78,9 +80,10 @@ class SeedSliderMarker {
 /// One or two thumbs using React values/defaultValues and list callbacks.
 /// Scalar inputs and callbacks are deprecated; RangeValues inputs remain adapters.
 ///
-/// Values snap to [allowedValues] if supplied, otherwise to [step] (default
-/// one) or [divisions]. [min] and [max] bound both thumbs; range mode enforces
-/// [minStepsBetweenThumbs]. [onValuesChange] proposes values during interaction,
+/// Explicit list values are displayed as supplied within the slider bounds.
+/// Interactions snap to [allowedValues] if supplied, otherwise to [step] (default
+/// one) or [divisions]. [min] and [max] bound both thumbs. Range mode enforces
+/// [minStepsBetweenThumbs] unless using [allowedValues]. [onValuesChange] proposes values during interaction,
 /// and [onValuesCommit] reports the completed gesture.
 class SeedSlider extends StatefulWidget {
   /// Creates a slider with one or two values in the React-compatible list API.
@@ -121,6 +124,10 @@ class SeedSlider extends StatefulWidget {
     this.hideValueIndicator = false,
     this.valueIndicatorTrigger = SeedValueIndicatorTrigger.auto,
     this.valueFormatter,
+    this.getValueIndicatorLabel,
+    this.valueIndicatorBuilder,
+    this.tipRadius = 2,
+    this.dragStartDelayInMilliseconds = 150,
     this.semanticsValueFormatter,
     this.thumbSemanticsLabelBuilder,
     this.semanticsLabel,
@@ -180,6 +187,10 @@ class SeedSlider extends StatefulWidget {
     this.hideValueIndicator = false,
     this.valueIndicatorTrigger = SeedValueIndicatorTrigger.auto,
     this.valueFormatter,
+    this.getValueIndicatorLabel,
+    this.valueIndicatorBuilder,
+    this.tipRadius = 2,
+    this.dragStartDelayInMilliseconds = 150,
     this.semanticsValueFormatter,
     this.thumbSemanticsLabelBuilder,
     this.semanticsLabel,
@@ -233,7 +244,9 @@ class SeedSlider extends StatefulWidget {
 
   /// Callbacks for proposed thumb positions and final committed positions.
   ///
-  /// Both receive a list of one or two values; commit occurs after a gesture.
+  /// Both receive immutable lists of one or two values. Drags commit on
+  /// release or cancellation. Keyboard adjustments and quick track clicks
+  /// commit immediately, before the change callback, as in React.
   final ValueChanged<List<double>>? onValuesChange, onValuesCommit;
 
   /// Deprecated controlled scalar thumb position; prefer [values].
@@ -315,6 +328,27 @@ class SeedSlider extends StatefulWidget {
   /// Converts a numeric thumb value to visible display text.
   final String Function(double)? valueFormatter;
 
+  /// Display text, including explicit line breaks, for an individual thumb.
+  /// Takes precedence over [label] and [valueFormatter] in the bubble only.
+  final String Function(double value, int thumbIndex)? getValueIndicatorLabel;
+
+  /// Builds the visible bubble content instead of [getValueIndicatorLabel].
+  ///
+  /// Use non-interactive content that sizes itself vertically. Width is limited
+  /// to the track minus padding. The bubble is excluded from focus and semantics.
+  /// Use [semanticsValueFormatter] to announce the value independently.
+  final Widget Function(BuildContext context, double value, int thumbIndex)?
+  valueIndicatorBuilder;
+
+  /// Radius of the value indicator arrow tip in logical pixels.
+  ///
+  /// Defaults to 2. Use 0 for a sharp tip.
+  final double tipRadius;
+
+  /// Delay before holding the track starts dragging. Movement starts it
+  /// immediately, except for touch jitter inside a vertical scrollable.
+  final int dragStartDelayInMilliseconds;
+
   /// Formats an accessible value for the thumb at the given zero-based index.
   final String Function(double, int)? semanticsValueFormatter;
 
@@ -326,6 +360,7 @@ class SeedSlider extends StatefulWidget {
   final String? Function(int thumbIndex)? thumbSemanticsLabelBuilder;
 
   /// Common accessibility name, visible field label, hint, and error text.
+  /// The error replaces the hint only when [invalid] is true.
   /// A range without [thumbSemanticsLabelBuilder] uses [semanticsLabel] or
   /// [fieldLabel] as the group name. All default to null.
   final String? semanticsLabel, fieldLabel, description, errorMessage;
@@ -381,6 +416,10 @@ class SeedRangeSlider extends SeedSlider {
     super.hideValueIndicator,
     super.valueIndicatorTrigger,
     super.valueFormatter,
+    super.getValueIndicatorLabel,
+    super.valueIndicatorBuilder,
+    super.tipRadius,
+    super.dragStartDelayInMilliseconds,
     super.semanticsValueFormatter,
     super.thumbSemanticsLabelBuilder,
     super.semanticsLabel,
@@ -396,14 +435,19 @@ class SeedRangeSlider extends SeedSlider {
 }
 
 class _SeedSliderState extends State<SeedSlider> {
-  late double _value = snap(
-    widget.defaultValues?.firstOrNull ?? widget.defaultValue ?? _midpoint,
-  );
+  late double _value =
+      widget.defaultValues?.firstOrNull ??
+      snap(widget.defaultValue ?? _midpoint);
   late RangeValues _range = switch (widget.defaultValues) {
     [final start, final end] => RangeValues(start, end),
     _ => widget.defaultRangeValues ?? RangeValues(widget.min, widget.max),
   };
   int? _pointer;
+  bool _pointerRange = false;
+  Timer? _dragTimer;
+  Offset? _touchOrigin;
+  double? _trackPress;
+  bool _pointerFocus = false;
   List<double>? _pendingPointerValues;
   bool _active = false;
   int? _draggedThumb, _hoveredThumb, _focusedThumb;
@@ -413,7 +457,6 @@ class _SeedSliderState extends State<SeedSlider> {
   List<double> _allowedInInputOrder = const [];
   List<double> _sortedAllowed = const [];
   late double _step;
-  late int _stepDecimals;
   double? _stepDecimalScale;
   int? _stepDivisions;
 
@@ -427,6 +470,23 @@ class _SeedSliderState extends State<SeedSlider> {
   @override
   void didUpdateWidget(SeedSlider oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!widget.enabled) {
+      _hoveredThumb = null;
+      _pointerFocus = false;
+    }
+    // Both widgets may reference the same list mutated by the parent.
+    final modeChanged = _pointer != null && _pointerRange != widget._range;
+    if (!_editable || modeChanged) {
+      _dragTimer?.cancel();
+      _trackPress = null;
+      if (modeChanged) {
+        _touchOrigin = null;
+        _pointer = null;
+        _active = false;
+        _draggedThumb = null;
+        _pendingPointerValues = null;
+      }
+    }
     final boundsChanged =
         oldWidget.min != widget.min || oldWidget.max != widget.max;
     if (boundsChanged ||
@@ -447,17 +507,28 @@ class _SeedSliderState extends State<SeedSlider> {
     final stepText = _step.toString().split('e');
     final mantissa = stepText.first;
     final point = mantissa.indexOf('.');
-    final fractionDigits = point < 0 ? 0 : mantissa.length - point - 1;
+    final fractionDigits = point < 0 || mantissa.endsWith('.0')
+        ? 0
+        : mantissa.length - point - 1;
     final exponent = stepText.length == 2 ? int.parse(stepText.last) : 0;
-    _stepDecimals = math.max(0, fractionDigits - exponent);
-    _stepDecimalScale = _stepDecimals > 20 && _stepDecimals <= 308
-        ? math.pow(10.0, _stepDecimals).toDouble()
+    final decimals = math.max(0, fractionDigits - exponent);
+    _stepDecimalScale = decimals <= 308
+        ? math.pow(10.0, decimals).toDouble()
         : null;
 
     // Bound Material's integer index to the exact range shared with Dart web.
-    final count = span / _step;
+    const maxDivisions = 0x1fffffffffffff;
     _stepDivisions = null;
-    if (!count.isFinite || count > 0x1fffffffffffff) return;
+    if (!_step.isFinite || _step <= 0) return;
+    if (widget.step == null && divisions != null) {
+      // Reconstructing the count from a rounded step can lose an interval.
+      if (divisions > 0 && divisions <= maxDivisions) {
+        _stepDivisions = divisions;
+      }
+      return;
+    }
+    final count = span / _step;
+    if (!count.isFinite || count > maxDivisions) return;
     final rounded = count.round();
     if (rounded > 0 && (count - rounded).abs() < 1e-8) {
       _stepDivisions = rounded;
@@ -487,9 +558,25 @@ class _SeedSliderState extends State<SeedSlider> {
     return null;
   }
 
+  int? get _keyboardThumb =>
+      widget.enabled &&
+          !_pointerFocus &&
+          FocusManager.instance.highlightMode == FocusHighlightMode.traditional
+      ? _focusedThumb
+      : null;
+
   void _updateFocusedThumb() {
     final index = _primaryThumb;
-    if (index != _focusedThumb) setState(() => _focusedThumb = index);
+    if (index == _focusedThumb) return;
+    setState(() => _focusedThumb = index);
+    if (!widget._range || _pointer != null || _keyboardThumb == null) return;
+
+    // RangeSlider's focus nodes have zero size at the top of the track.
+    // Reveal the whole track, including the focus ring's 1dp overhang.
+    final track = _sliderFocus.context?.findRenderObject();
+    if (track is RenderBox && track.attached && track.hasSize) {
+      track.showOnScreen(rect: track.paintBounds.inflate(1));
+    }
   }
 
   void _handleFocusChange(bool hasFocus) {
@@ -501,6 +588,7 @@ class _SeedSliderState extends State<SeedSlider> {
       manager.addListener(_updateFocusedThumb);
       manager.addHighlightModeListener(_handleHighlightModeChange);
     } else {
+      _pointerFocus = false;
       manager.removeEarlyKeyEventHandler(_handleArrowKey);
       manager.removeListener(_updateFocusedThumb);
       manager.removeHighlightModeListener(_handleHighlightModeChange);
@@ -517,6 +605,7 @@ class _SeedSliderState extends State<SeedSlider> {
     FocusManager.instance.removeHighlightModeListener(
       _handleHighlightModeChange,
     );
+    _dragTimer?.cancel();
     _sliderFocus.dispose();
     super.dispose();
   }
@@ -546,35 +635,106 @@ class _SeedSliderState extends State<SeedSlider> {
 
   bool get _editable => widget.enabled && !widget.readOnly;
 
-  void _beginPointer() {
-    if (_pointer == null || _active) return;
-    setState(() => _active = true);
+  void _focusThumb(int index) {
+    _sliderFocus.traversalDescendants.skip(index).firstOrNull?.requestFocus();
   }
 
-  void _endPointer() {
-    if (!_active) return;
-    final pending = _pendingPointerValues;
-    _pendingPointerValues = null;
-    setState(() {
-      _active = false;
-      _draggedThumb = null;
-    });
-    if (pending != null) {
-      _notifyCommit(pending);
-    } else {
-      _notifyLegacyEnd(_displayed);
+  void _startPointer(PointerDownEvent event, double requested, int? hit) {
+    if (!widget.enabled ||
+        _pointer != null ||
+        event.buttons != kPrimaryMouseButton) {
+      return;
     }
+    final index =
+        widget._range &&
+            (requested - range.end).abs() < (requested - range.start).abs()
+        ? 1
+        : 0;
+    setState(() {
+      _pointerFocus = true;
+      _hoveredThumb = event.kind == PointerDeviceKind.mouse ? hit : null;
+    });
+    _focusThumb(index);
+    if (!_editable) return;
+    _pointer = event.pointer;
+    _pointerRange = widget._range;
+    _touchOrigin = event.kind == PointerDeviceKind.touch
+        ? event.position
+        : null;
+    _draggedThumb = index;
+    if (widget._range) {
+      widget.onRangeChangeStart?.call(range);
+    } else {
+      widget.onChangeStart?.call(value);
+    }
+    if (hit != null) {
+      _active = true;
+      return;
+    }
+    _trackPress = requested;
+    _dragTimer = Timer(
+      Duration(milliseconds: widget.dragStartDelayInMilliseconds),
+      () {
+        if (!mounted || _trackPress == null || !_editable) return;
+        _dragTo(requested);
+      },
+    );
+  }
+
+  void _movePointer(PointerMoveEvent event, double requested) {
+    if (_pointer != event.pointer || !_editable) return;
+    // The root listener also sees gestures won by a vertical scrollable.
+    // Do not convert that scroll into a track click or a thumb move.
+    final origin = _touchOrigin;
+    if (origin != null) {
+      final delta = event.position - origin;
+      final slop =
+          MediaQuery.gestureSettingsOf(context).touchSlop ?? kTouchSlop;
+      if (delta.dy.abs() > delta.dx.abs()) {
+        if (delta.dy.abs() > slop) {
+          _trackPress = null;
+          _releasePointer(event);
+        }
+        return;
+      }
+      if (delta.dx.abs() <= slop &&
+          Scrollable.maybeOf(context, axis: Axis.vertical) != null) {
+        return;
+      }
+      // A track hold can propose a value before either axis wins.
+      _touchOrigin = null;
+    }
+    _dragTo(requested);
+  }
+
+  void _dragTo(double requested) {
+    _dragTimer?.cancel();
+    _trackPress = null;
+    if (!_active) setState(() => _active = true);
+    _moveThumb((_) => snap(requested), thumb: _draggedThumb!, pointer: true);
   }
 
   void _releasePointer(PointerEvent event) {
     if (_pointer != event.pointer) return;
-    // Let tap/drag recognizers process this event first. A raw cancel may not
-    // produce a Material onChangeEnd, but still closes the SEED interaction.
-    scheduleMicrotask(() {
-      if (!mounted || _pointer != event.pointer) return;
+    _dragTimer?.cancel();
+    final press = _trackPress;
+    if (press != null && event is PointerUpEvent && _editable) {
+      _moveThumb((_) => snap(press), thumb: _draggedThumb!, pointer: true);
+    }
+    final pending = _pendingPointerValues;
+    _pendingPointerValues = null;
+    setState(() {
       _pointer = null;
-      _endPointer();
+      _trackPress = null;
+      _active = false;
+      _draggedThumb = null;
     });
+    if (_pointerRange != widget._range) return;
+    if (pending != null && press == null) {
+      _notifyCommit(pending);
+    } else {
+      _notifyLegacyEnd(pending ?? _displayed);
+    }
   }
 
   void _notifyCommit(List<double> next) {
@@ -619,30 +779,33 @@ class _SeedSliderState extends State<SeedSlider> {
     if (!steps.isFinite || steps.abs() >= 0x10000000000000) {
       return value.clamp(widget.min, widget.max);
     }
-    final snapped = widget.min + steps.roundToDouble() * _step;
+    final snapped = widget.min + _roundNearest(steps) * _step;
     return _roundToStepPrecision(snapped).clamp(widget.min, widget.max);
   }
 
+  // JavaScript Math.round resolves halfway cases towards positive infinity.
+  double _roundNearest(double value) {
+    final floor = value.floorToDouble();
+    return value - floor < .5 ? floor : floor + 1;
+  }
+
   double _roundToStepPrecision(double value) {
-    if (_stepDecimals <= 20) {
-      return double.parse(value.toStringAsFixed(_stepDecimals));
-    }
     final scale = _stepDecimalScale;
     if (scale == null) return value;
     final scaled = value * scale;
     // Scaling above this limit adds floating-point error without exposing
     // another fractional digit to round.
     return scaled.abs() < 0x10000000000000
-        ? scaled.roundToDouble() / scale
+        ? _roundNearest(scaled) / scale
         : value;
   }
 
-  // Material reports keyboard and accessibility steps as a value change.
+  // Material reports accessibility steps as a value change.
   // Preserve an untouched range thumb, and translate continuous-slider
   // increments to React's step or next allowed value.
   double _nextValue(double proposed, double current) {
     if (proposed == current) return current;
-    if (_pointer != null) return snap(proposed);
+
     if (_sortedAllowed.isEmpty) {
       if (_effectiveDivisions != null) return snap(proposed);
       return snap(current + (proposed > current ? _step : -_step));
@@ -678,18 +841,15 @@ class _SeedSliderState extends State<SeedSlider> {
   // Keep Material's keyboard and accessibility increments in the same units
   // as pointer snapping, rather than its continuous-slider default of 5%.
   int? get _effectiveDivisions =>
-      _sortedAllowed.isEmpty ? _stepDivisions : null;
+      _sortedAllowed.isEmpty &&
+          _stepDivisions != null &&
+          _displayed.every((v) => snap(v) == v)
+      ? _stepDivisions
+      : null;
 
   void change(double v) {
     if (!_editable) return;
-    final current = value;
-    final next = _nextValue(v, current);
-    if (next == current) return;
-    final values = [next];
-    final pointerChange = _active;
-    if (pointerChange) _pendingPointerValues = values;
-    _notifyValueChange(next);
-    if (!pointerChange) _notifyCommit(values);
+    _moveThumb((old) => _nextValue(v, old), thumb: 0, semantics: true);
   }
 
   void _notifyValueChange(double next) {
@@ -701,29 +861,12 @@ class _SeedSliderState extends State<SeedSlider> {
   void changeRange(RangeValues v) {
     if (!_editable) return;
     final current = range;
-    var start = _nextValue(v.start, current.start),
-        end = _nextValue(v.end, current.end);
-    if (_sortedAllowed.isEmpty) {
-      final gap = _minThumbGap;
-      if (end - start < gap) {
-        if (v.start != current.start) {
-          start = math.max(widget.min, end - gap);
-        } else {
-          end = math.min(widget.max, start + gap);
-        }
-      }
-    }
-    // React's updateValues skips minStepsBetweenThumbs with allowedValues.
-    final next = RangeValues(math.min(start, end), math.max(start, end));
-    if (next == current) return;
-    final values = [next.start, next.end];
-    final pointerChange = _active;
-    if (pointerChange) {
-      _draggedThumb = next.start != current.start ? 0 : 1;
-      _pendingPointerValues = values;
-    }
-    _notifyRangeChange(next);
-    if (!pointerChange) _notifyCommit(values);
+    final index = v.start != current.start ? 0 : 1;
+    _moveThumb(
+      (old) => _nextValue(index == 0 ? v.start : v.end, old),
+      thumb: index,
+      semantics: true,
+    );
   }
 
   void _notifyRangeChange(RangeValues next) {
@@ -741,7 +884,9 @@ class _SeedSliderState extends State<SeedSlider> {
     }
     var next = current;
     for (var i = 0; i < widget.jumpMultiplier; i++) {
+      final previous = next;
       next = _nextAllowed(next, direction);
+      if (previous == next) break;
     }
     return next;
   }
@@ -749,25 +894,43 @@ class _SeedSliderState extends State<SeedSlider> {
   void _moveThumb(
     double Function(double current) target, {
     required int thumb,
+    bool pointer = false,
+    bool semantics = false,
   }) {
-    if (widget._range) {
-      final current = range;
-      final next = target(thumb == 0 ? current.start : current.end);
-      final updated = thumb == 0
-          ? RangeValues(next, current.end)
-          : RangeValues(current.start, next);
-      if (updated == current || updated.end - updated.start < _minThumbGap) {
-        return;
-      }
-      _notifyRangeChange(updated);
-      _notifyCommit([updated.start, updated.end]);
-      return;
+    if (pointer && _pointerRange != widget._range) return;
+    final values = _displayed;
+    final next = target(values[thumb]);
+    if (next == values[thumb]) return;
+    values[thumb] = next;
+    if (values.length == 2) {
+      values.sort();
+      if (values.last - values.first < _minThumbGap) return;
     }
-    final current = value;
-    final next = target(current);
-    if (next == current) return;
-    _notifyValueChange(next);
-    _notifyCommit([next]);
+    // React resolves ties to the first thumb after sorting, and focuses
+    // the moved thumb so subsequent keyboard or drag events follow it.
+    final index = values.indexOf(next);
+    if (pointer) {
+      if (_draggedThumb != index) setState(() => _draggedThumb = index);
+      _pendingPointerValues = values;
+    } else if (!semantics) {
+      _pendingPointerValues = null;
+    }
+    // Immediate React commits run inside the state updater, before change.
+    // Accessibility uses Flutter's change-then-complete convention.
+    if (!semantics && (!pointer || !_active)) {
+      widget.onValuesCommit?.call(List.unmodifiable(values));
+    }
+    if (!semantics && index != _primaryThumb) _focusThumb(index);
+    if (values.length == 2) {
+      _notifyRangeChange(RangeValues(values.first, values.last));
+    } else {
+      _notifyValueChange(next);
+    }
+    if (semantics) {
+      _notifyCommit(values);
+    } else if (!pointer) {
+      _notifyLegacyEnd(values);
+    }
   }
 
   String _formatSemantics(double value, int index) =>
@@ -778,8 +941,7 @@ class _SeedSliderState extends State<SeedSlider> {
   String? _thumbName(int index) =>
       widget.thumbSemanticsLabelBuilder?.call(index) ?? _semanticsName;
 
-  SemanticsValidationResult get _validationResult =>
-      widget.invalid || widget.errorMessage != null
+  SemanticsValidationResult get _validationResult => widget.invalid
       ? SemanticsValidationResult.invalid
       : SemanticsValidationResult.none;
 
@@ -805,10 +967,11 @@ class _SeedSliderState extends State<SeedSlider> {
     _moveThumb(
       (current) => _thumbNeighbor(current, endpoints, index, direction),
       thumb: index,
+      semantics: true,
     );
   }
 
-  // Material's thumb semantics have no per-thumb naming or indexed formatting.
+  // Material's thumb semantics have no per-thumb naming, validation, or indexed formatting.
   // Keep its rendering and focus nodes.
   Widget _thumbSemantics(
     int index,
@@ -816,6 +979,7 @@ class _SeedSliderState extends State<SeedSlider> {
     double center,
     double width,
     RangeValues? endpoints,
+    ScrollPosition? scroll,
   ) {
     final isRange = endpoints != null;
     final editable = _editable;
@@ -823,43 +987,46 @@ class _SeedSliderState extends State<SeedSlider> {
         ? null
         : _thumbName(index);
     final hitWidth = math.min(width, kMinInteractiveDimension);
+    final semantics = Semantics(
+      container: true,
+      slider: true,
+      focusable: widget.enabled,
+      focused: widget.enabled ? _focusedThumb == index : null,
+      enabled: widget.enabled,
+      readOnly: widget.readOnly,
+      label: isRange ? label : label ?? widget.label ?? format(value),
+      validationResult: _validationResult,
+      sortKey: OrdinalSortKey(index.toDouble()),
+      value: _formatSemantics(value, index),
+      increasedValue: editable
+          ? _formatSemantics(_thumbNeighbor(value, endpoints, index, 1), index)
+          : null,
+      decreasedValue: editable
+          ? _formatSemantics(_thumbNeighbor(value, endpoints, index, -1), index)
+          : null,
+      onIncrease: editable ? () => _adjustSemantics(index, 1) : null,
+      onDecrease: editable ? () => _adjustSemantics(index, -1) : null,
+      onFocus: widget.enabled ? () => _focusThumb(index) : null,
+    );
     return Positioned(
       left: (center - hitWidth / 2).clamp(0.0, width - hitWidth),
       width: hitWidth,
       top: 0,
       bottom: 0,
-      child: Semantics(
-        container: true,
-        slider: true,
-        focusable: widget.enabled,
-        focused: widget.enabled ? _focusedThumb == index : null,
-        enabled: widget.enabled,
-        readOnly: widget.readOnly,
-        label: isRange ? label : label ?? widget.label ?? format(value),
-        validationResult: isRange
-            ? SemanticsValidationResult.none
-            : _validationResult,
-        sortKey: OrdinalSortKey(index.toDouble()),
-        value: _formatSemantics(value, index),
-        increasedValue: editable
-            ? _formatSemantics(
-                _thumbNeighbor(value, endpoints, index, 1),
-                index,
-              )
-            : null,
-        decreasedValue: editable
-            ? _formatSemantics(
-                _thumbNeighbor(value, endpoints, index, -1),
-                index,
-              )
-            : null,
-        onIncrease: editable ? () => _adjustSemantics(index, 1) : null,
-        onDecrease: editable ? () => _adjustSemantics(index, -1) : null,
-        onFocus: widget.enabled && !isRange
-            ? () =>
-                  _sliderFocus.traversalDescendants.firstOrNull?.requestFocus()
-            : null,
-      ),
+      // During a touch scroll, IgnorePointer temporarily removes the
+      // increment/decrement actions. The web engine recreates its range
+      // input afterwards without restoring unchanged values or validity.
+      // Refresh just the thumb semantics, keeping the control and focus.
+      child: scroll == null
+          ? semantics
+          : ValueListenableBuilder<bool>(
+              valueListenable: scroll.isScrollingNotifier,
+              child: semantics,
+              builder: (_, scrolling, child) => KeyedSubtree(
+                key: ValueKey(scrolling && scroll.shouldIgnorePointer),
+                child: child!,
+              ),
+            ),
     );
   }
 
@@ -867,6 +1034,9 @@ class _SeedSliderState extends State<SeedSlider> {
   // Handle arrows before those shortcuts apply Material's RTL direction.
   KeyEventResult _handleArrowKey(KeyEvent event) {
     final thumb = _primaryThumb;
+    if (_pointerFocus && event.logicalKey == LogicalKeyboardKey.tab) {
+      setState(() => _pointerFocus = false);
+    }
     if (thumb == null ||
         !_editable ||
         (event is! KeyDownEvent && event is! KeyRepeatEvent)) {
@@ -891,12 +1061,11 @@ class _SeedSliderState extends State<SeedSlider> {
         event.logicalKey == LogicalKeyboardKey.arrowUp ||
         event.logicalKey == LogicalKeyboardKey.arrowDown;
     if (!jump &&
-        (!rtl ||
-            !vertical ||
-            MediaQuery.navigationModeOf(context) ==
-                NavigationMode.directional)) {
+        vertical &&
+        MediaQuery.navigationModeOf(context) == NavigationMode.directional) {
       return KeyEventResult.ignored;
     }
+    if (_pointerFocus) setState(() => _pointerFocus = false);
     final delta = rtl ? -direction : direction;
     _moveThumb(
       (current) => jump ? _jump(current, delta) : _neighbor(current, delta),
@@ -911,13 +1080,16 @@ class _SeedSliderState extends State<SeedSlider> {
     }
     if (!widget.enabled || widget.readOnly) return KeyEventResult.ignored;
     final key = event.logicalKey;
-    final allowed = _sortedAllowed;
+    final allowed = _allowedInInputOrder;
     final focusedThumb = _primaryThumb ?? 0;
     if (key == LogicalKeyboardKey.home) {
-      _moveThumb((_) => allowed.isEmpty ? widget.min : allowed.first, thumb: 0);
+      _moveThumb(
+        (_) => allowed.isEmpty ? snap(widget.min) : allowed.first,
+        thumb: 0,
+      );
     } else if (key == LogicalKeyboardKey.end) {
       _moveThumb(
-        (_) => allowed.isEmpty ? widget.max : allowed.last,
+        (_) => allowed.isEmpty ? snap(widget.max) : allowed.last,
         thumb: widget._range ? 1 : 0,
       );
     } else if (key == LogicalKeyboardKey.pageUp) {
@@ -927,6 +1099,7 @@ class _SeedSliderState extends State<SeedSlider> {
     } else {
       return KeyEventResult.ignored;
     }
+    if (_pointerFocus) setState(() => _pointerFocus = false);
     return KeyEventResult.handled;
   }
 
@@ -937,10 +1110,18 @@ class _SeedSliderState extends State<SeedSlider> {
     assert((widget._defaultValues?.length ?? 0) <= 2);
     final isRange = widget._range;
     final hasThumbLabels = widget.thumbSemanticsLabelBuilder != null;
+    final scroll = kIsWeb && _editable
+        ? Scrollable.maybeOf(context)?.position
+        : null;
     final customSemantics =
+        scroll != null ||
         widget.readOnly ||
-        _sortedAllowed.isNotEmpty ||
-        (isRange && (hasThumbLabels || widget.semanticsValueFormatter != null));
+        _effectiveDivisions == null ||
+        (isRange && _minThumbGap > 0) ||
+        (isRange &&
+            (hasThumbLabels ||
+                widget.semanticsValueFormatter != null ||
+                _validationResult == SemanticsValidationResult.invalid));
     final singleThumbName = isRange ? null : _thumbName(0);
     final colors = context.seedColor;
     final activeRange = widget.isBrand
@@ -952,20 +1133,16 @@ class _SeedSliderState extends State<SeedSlider> {
     final inactive = colors.isDark
         ? SeedPalette.gray400Dark
         : SeedPalette.gray400Light;
-    // React shows one indicator: the keyboard-focused or dragged thumb, or the
-    // hovered thumb unless the trigger is limited to active.
-    final keyboardThumb =
-        FocusManager.instance.highlightMode == FocusHighlightMode.traditional
-        ? _focusedThumb
-        : null;
-    final indicatorThumb = !widget.enabled || widget.hideValueIndicator
-        ? null
-        : _active
-        ? _draggedThumb ?? _focusedThumb ?? 0
-        : keyboardThumb ??
-              (widget.valueIndicatorTrigger == SeedValueIndicatorTrigger.active
-                  ? null
-                  : _hoveredThumb);
+    final keyboardThumb = _keyboardThumb;
+    bool showIndicator(int index) =>
+        widget.enabled &&
+        !widget.hideValueIndicator &&
+        (keyboardThumb == index ||
+            (_active
+                ? _draggedThumb == index
+                : widget.valueIndicatorTrigger !=
+                          SeedValueIndicatorTrigger.active &&
+                      _hoveredThumb == index));
     Widget control = LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -997,13 +1174,6 @@ class _SeedSliderState extends State<SeedSlider> {
                 ),
                 semanticFormatterCallback: format,
                 onChanged: widget.enabled ? changeRange : null,
-                onChangeStart: _editable
-                    ? (v) {
-                        _beginPointer();
-                        widget.onRangeChangeStart?.call(v);
-                      }
-                    : null,
-                onChangeEnd: (_) => _endPointer(),
               )
             : Slider(
                 value: values.single,
@@ -1015,158 +1185,220 @@ class _SeedSliderState extends State<SeedSlider> {
                 label: singleThumbName ?? widget.label ?? format(values.single),
                 semanticFormatterCallback: (v) => _formatSemantics(v, 0),
                 onChanged: widget.enabled ? change : null,
-                onChangeStart: _editable
-                    ? (v) {
-                        _beginPointer();
-                        widget.onChangeStart?.call(snap(v));
-                      }
-                    : null,
-                onChangeEnd: (_) => _endPointer(),
               );
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            MouseRegion(
-              onHover: (event) {
-                final hovered = values.indexWhere(
-                  (v) =>
-                      (event.localPosition.dx - thumbCenter(v)).abs() <=
-                      _thumbInset,
-                );
-                final thumb = hovered < 0 ? null : hovered;
-                if (thumb != _hoveredThumb) {
-                  setState(() => _hoveredThumb = thumb);
-                }
-              },
-              onExit: (_) {
-                if (_hoveredThumb != null) {
-                  setState(() => _hoveredThumb = null);
-                }
-              },
-              child: Focus(
-                focusNode: _sliderFocus,
-                canRequestFocus: false,
-                includeSemantics: false,
-                onFocusChange: _handleFocusChange,
-                onKeyEvent: (_, event) => _handleKey(event),
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    Listener(
-                      onPointerDown: (event) {
-                        if (_editable) _pointer ??= event.pointer;
-                      },
-                      onPointerUp: _releasePointer,
-                      onPointerCancel: _releasePointer,
-                      child: SizedBox(
-                        height: _controlHeight,
-                        child: ExcludeSemantics(
-                          excluding: customSemantics,
-                          child: slider,
-                        ),
-                      ),
-                    ),
-                    if (customSemantics)
-                      for (var i = 0; i < values.length; i++)
-                        _thumbSemantics(
-                          i,
-                          values[i],
-                          thumbCenter(values[i]),
-                          width,
-                          endpoints,
-                        ),
-                    if (widget.ticks.isNotEmpty)
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          child: CustomPaint(
-                            painter: _SeedSliderTicks(
-                              widget.ticks.map(fraction).toList(),
-                              colors.fg.onNeutralSolid,
-                              widget.tickWeight == SeedSliderTickWeight.thick
-                                  ? 4
-                                  : 1,
-                            ),
+        double requested(PointerEvent event) {
+          final fraction = width <= 0
+              ? 0.0
+              : (event.localPosition.dx / width).clamp(0.0, 1.0);
+          return widget.min +
+              (rtl ? 1 - fraction : fraction) * (widget.max - widget.min);
+        }
+
+        int? hitThumb(Offset position) {
+          if ((position.dy - _controlHeight / 2).abs() > _thumbInset) {
+            return null;
+          }
+          final index = values.indexWhere(
+            (v) => (position.dx - thumbCenter(v)).abs() <= _thumbInset,
+          );
+          return index < 0 ? null : index;
+        }
+
+        Widget buildIndicator(int index) {
+          final shown = showIndicator(index);
+          final value = values[index];
+          final child = shown
+              ? widget.valueIndicatorBuilder?.call(context, value, index)
+              : null;
+          return _SeedSliderValueIndicator(
+            label: shown && child == null
+                ? widget.getValueIndicatorLabel?.call(value, index) ??
+                      widget.label ??
+                      format(value)
+                : null,
+            tipRadius: widget.tipRadius,
+            thumbCenter: thumbCenter(value),
+            trackWidth: width,
+            child: child,
+          );
+        }
+
+        return Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (event) => _startPointer(
+            event,
+            requested(event),
+            hitThumb(event.localPosition),
+          ),
+          onPointerMove: (event) => _movePointer(event, requested(event)),
+          onPointerUp: (event) {
+            if (_pointer == event.pointer &&
+                event.kind == PointerDeviceKind.mouse) {
+              _hoveredThumb = hitThumb(event.localPosition);
+            }
+            _releasePointer(event);
+          },
+          onPointerCancel: _releasePointer,
+          child: GestureDetector(
+            excludeFromSemantics: true,
+            behavior: HitTestBehavior.opaque,
+            // Compete with ancestor tap and scroll recognizers while keeping
+            // raw pointer identity and position across thumb crossovers.
+            onTap: _editable ? () {} : null,
+            onHorizontalDragUpdate: _editable ? (_) {} : null,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                MouseRegion(
+                  onHover: (event) {
+                    // Flutter Web can send a touch hover just after pointer
+                    // up. It must not reopen the indicator for that thumb.
+                    if (event.kind == PointerDeviceKind.touch) return;
+                    final thumb = widget.enabled
+                        ? hitThumb(event.localPosition)
+                        : null;
+                    if (thumb != _hoveredThumb) {
+                      setState(() => _hoveredThumb = thumb);
+                    }
+                  },
+                  onExit: (_) {
+                    if (_hoveredThumb != null) {
+                      setState(() => _hoveredThumb = null);
+                    }
+                  },
+                  child: Focus(
+                    focusNode: _sliderFocus,
+                    canRequestFocus: false,
+                    includeSemantics: false,
+                    onFocusChange: _handleFocusChange,
+                    onKeyEvent: (_, event) => _handleKey(event),
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        SizedBox(
+                          height: _controlHeight,
+                          child: ExcludeSemantics(
+                            excluding: customSemantics,
+                            // Material keeps an indicator portal even with
+                            // ShowValueIndicator.never. On Web its empty semantics
+                            // node can intercept taps across the entire overlay.
+                            child: kIsWeb
+                                ? Overlay.wrap(
+                                    alwaysSizeToContent: true,
+                                    clipBehavior: Clip.none,
+                                    child: slider,
+                                  )
+                                : slider,
                           ),
                         ),
-                      ),
-                    for (var i = 0; i < values.length; i++)
-                      _SeedSliderValueIndicator(
-                        label: widget.label ?? format(values[i]),
-                        thumbCenter: thumbCenter(values[i]),
-                        trackWidth: width,
-                        shown: i == indicatorThumb,
-                      ),
-                  ],
+                        // Route pointer input through the full root (including markers).
+                        // AbsorbPointer would also suppress adjustable semantics.
+                        const Positioned.fill(
+                          child: Listener(behavior: HitTestBehavior.opaque),
+                        ),
+                        if (customSemantics)
+                          for (var i = 0; i < values.length; i++)
+                            _thumbSemantics(
+                              i,
+                              values[i],
+                              thumbCenter(values[i]),
+                              width,
+                              endpoints,
+                              scroll,
+                            ),
+                        for (var i = 0; i < values.length; i++)
+                          buildIndicator(i),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-            ),
-            if (widget.markers.isNotEmpty)
-              SizedBox(
-                height:
-                    MediaQuery.textScalerOf(context).scale(
-                      context.seedTypography.t3Regular.fontSize ??
-                          SeedFontSize.t3,
-                    ) *
-                    (context.seedTypography.t3Regular.height ??
-                        SeedLineHeight.t3 / SeedFontSize.t3),
-                child: ExcludeSemantics(
-                  child: Stack(
-                    children: [
-                      for (final marker in widget.markers)
-                        Positioned(
-                          // React pins the end markers to the track's edges.
-                          left: marker.value <= widget.min
-                              ? (rtl ? width : 0)
-                              : marker.value >= widget.max
-                              ? (rtl ? 0 : width)
-                              : thumbCenter(marker.value),
-                          top: 0,
-                          bottom: 0,
-                          child: FractionalTranslation(
-                            translation: Offset(switch (marker.resolveAlign(
-                              widget.min,
-                              widget.max,
-                            )) {
-                              SeedSliderMarkerAlign.start => rtl ? -1 : 0,
-                              SeedSliderMarkerAlign.center => -0.5,
-                              SeedSliderMarkerAlign.end => rtl ? 0 : -1,
-                            }, 0),
-                            child: Center(
-                              child: Text(
-                                marker.label,
-                                textAlign: switch (marker.resolveAlign(
+                if (widget.markers.isNotEmpty) ...[
+                  const SizedBox(height: SeedDimension.x0_5),
+                  SizedBox(
+                    height:
+                        MediaQuery.textScalerOf(context).scale(
+                          context.seedTypography.t3Regular.fontSize ??
+                              SeedFontSize.t3,
+                        ) *
+                        (context.seedTypography.t3Regular.height ??
+                            SeedLineHeight.t3 / SeedFontSize.t3),
+                    child: ExcludeSemantics(
+                      child: Stack(
+                        children: [
+                          for (final marker in widget.markers)
+                            Positioned(
+                              // React pins the end markers to the track's edges.
+                              left: marker.value <= widget.min
+                                  ? (rtl ? width : 0)
+                                  : marker.value >= widget.max
+                                  ? (rtl ? 0 : width)
+                                  : thumbCenter(marker.value),
+                              top: 0,
+                              bottom: 0,
+                              child: FractionalTranslation(
+                                translation: Offset(switch (marker.resolveAlign(
                                   widget.min,
                                   widget.max,
                                 )) {
-                                  SeedSliderMarkerAlign.start =>
-                                    TextAlign.start,
-                                  SeedSliderMarkerAlign.center =>
-                                    TextAlign.center,
-                                  SeedSliderMarkerAlign.end => TextAlign.end,
-                                },
-                                style: context.seedTypography.t3Regular
-                                    .copyWith(
-                                      color: widget.enabled
-                                          ? colors.fg.neutralMuted
-                                          : colors.fg.disabled,
-                                    ),
+                                  SeedSliderMarkerAlign.start => rtl ? -1 : 0,
+                                  SeedSliderMarkerAlign.center => -0.5,
+                                  SeedSliderMarkerAlign.end => rtl ? 0 : -1,
+                                }, 0),
+                                child: Center(
+                                  child: Text(
+                                    marker.label,
+                                    textAlign: switch (marker.resolveAlign(
+                                      widget.min,
+                                      widget.max,
+                                    )) {
+                                      SeedSliderMarkerAlign.start =>
+                                        TextAlign.start,
+                                      SeedSliderMarkerAlign.center =>
+                                        TextAlign.center,
+                                      SeedSliderMarkerAlign.end =>
+                                        TextAlign.end,
+                                    },
+                                    style: context.seedTypography.t3Regular
+                                        .copyWith(
+                                          color: widget.enabled
+                                              ? colors.fg.neutralMuted
+                                              : colors.fg.disabled,
+                                        ),
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
-                        ),
-                    ],
+                        ],
+                      ),
+                    ),
                   ),
-                ),
-              ),
-          ],
+                ],
+              ],
+            ),
+          ),
         );
       },
     );
     final name = isRange && !hasThumbLabels ? _semanticsName : null;
+    final ticks = widget.ticks.isEmpty
+        ? null
+        : _SeedSliderTicks(
+            widget.ticks
+                .map(
+                  (v) => ((v - widget.min) / (widget.max - widget.min)).clamp(
+                    0.0,
+                    1.0,
+                  ),
+                )
+                .toList(),
+            colors.fg.onNeutralSolid,
+            widget.tickWeight == SeedSliderTickWeight.thick ? 4 : 1,
+          );
+    final ring = keyboardThumb == null ? null : colors.stroke.focusRing;
     control = Semantics(
       label: name,
       readOnly: widget.readOnly,
-      validationResult: customSemantics && !isRange
+      validationResult: customSemantics
           ? SemanticsValidationResult.none
           : _validationResult,
       child: TweenAnimationBuilder<double>(
@@ -1187,10 +1419,15 @@ class _SeedSliderState extends State<SeedSlider> {
             disabledThumbColor: colors.fg.disabled,
             thumbColor: activeThumb,
             overlayShape: SliderComponentShape.noOverlay,
-            trackShape: const _SeedSliderTrackShape(),
-            rangeTrackShape: const _SeedRangeSliderTrackShape(),
-            thumbShape: _SeedSliderThumbShape(thumbScale),
-            rangeThumbShape: _SeedRangeSliderThumbShape(thumbScale),
+            trackShape: _SeedSliderTrackShape(ticks),
+            rangeTrackShape: _SeedRangeSliderTrackShape(ticks),
+            thumbShape: _SeedSliderThumbShape(thumbScale, ring),
+            rangeThumbShape: _SeedRangeSliderThumbShape(
+              thumbScale,
+              _draggedThumb,
+              keyboardThumb,
+              ring,
+            ),
             tickMarkShape: widget.divisions == null
                 ? const _SeedNoTickMarkShape()
                 : const RoundSliderTickMarkShape(tickMarkRadius: 2),
@@ -1221,7 +1458,7 @@ class _SeedSliderState extends State<SeedSlider> {
       indicatorText: widget.indicator,
       required: widget.showRequiredIndicator,
       helperText: widget.description,
-      errorMessage: widget.errorMessage,
+      errorMessage: widget.invalid ? widget.errorMessage : null,
       isInvalid: widget.invalid,
       child: control,
     );
@@ -1277,7 +1514,8 @@ void _paintSliderTrack(
 }
 
 class _SeedSliderTrackShape extends SliderTrackShape {
-  const _SeedSliderTrackShape();
+  const _SeedSliderTrackShape(this.ticks);
+  final _SeedSliderTicks? ticks;
 
   @override
   Rect getPreferredRect({
@@ -1315,11 +1553,13 @@ class _SeedSliderTrackShape extends SliderTrackShape {
       ltr ? travel.left - _thumbInset : thumbCenter.dx,
       ltr ? thumbCenter.dx : travel.right + _thumbInset,
     );
+    ticks?.paint(context.canvas, travel, textDirection);
   }
 }
 
 class _SeedRangeSliderTrackShape extends RangeSliderTrackShape {
-  const _SeedRangeSliderTrackShape();
+  const _SeedRangeSliderTrackShape(this.ticks);
+  final _SeedSliderTicks? ticks;
 
   @override
   Rect getPreferredRect({
@@ -1355,11 +1595,32 @@ class _SeedRangeSliderTrackShape extends RangeSliderTrackShape {
       math.min(startThumbCenter.dx, endThumbCenter.dx),
       math.max(startThumbCenter.dx, endThumbCenter.dx),
     );
+    ticks?.paint(
+      context.canvas,
+      getPreferredRect(
+        parentBox: parentBox,
+        offset: offset,
+        sliderTheme: sliderTheme,
+      ),
+      textDirection,
+    );
   }
 }
 
+void _paintFocusRing(Canvas canvas, Offset center, Color color) {
+  canvas.drawCircle(
+    center,
+    _thumbInset + 3,
+    Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2,
+  );
+}
+
 class _SeedSliderThumbShape extends SliderComponentShape {
-  const _SeedSliderThumbShape(this.scale);
+  const _SeedSliderThumbShape(this.scale, this.ring);
+  final Color? ring;
   final double scale;
 
   @override
@@ -1381,6 +1642,7 @@ class _SeedSliderThumbShape extends SliderComponentShape {
     required double textScaleFactor,
     required Size sizeWithOverflow,
   }) {
+    if (ring != null) _paintFocusRing(context.canvas, center, ring!);
     context.canvas.drawCircle(
       center,
       _thumbInset * scale,
@@ -1394,7 +1656,14 @@ class _SeedSliderThumbShape extends SliderComponentShape {
 }
 
 class _SeedRangeSliderThumbShape extends RangeSliderThumbShape {
-  const _SeedRangeSliderThumbShape(this.scale);
+  const _SeedRangeSliderThumbShape(
+    this.scale,
+    this.dragged,
+    this.focused,
+    this.ring,
+  );
+  final Color? ring;
+  final int? dragged, focused;
   final double scale;
 
   @override
@@ -1415,9 +1684,13 @@ class _SeedRangeSliderThumbShape extends RangeSliderThumbShape {
     Thumb thumb = Thumb.start,
     bool isPressed = false,
   }) {
+    final index = thumb == Thumb.start ? 0 : 1;
+    if (focused == index && ring != null) {
+      _paintFocusRing(context.canvas, center, ring!);
+    }
     context.canvas.drawCircle(
       center,
-      _thumbInset * (isPressed ? scale : 1),
+      _thumbInset * (dragged == index ? scale : 1),
       Paint()
         ..color = ColorTween(
           begin: sliderTheme.disabledThumbColor,
@@ -1432,13 +1705,16 @@ class _SeedRangeSliderThumbShape extends RangeSliderThumbShape {
 class _SeedSliderValueIndicator extends StatefulWidget {
   const _SeedSliderValueIndicator({
     required this.label,
+    required this.tipRadius,
     required this.thumbCenter,
     required this.trackWidth,
-    required this.shown,
+    required this.child,
   });
-  final String label;
+  final Widget? child;
+  final String? label;
+  final double tipRadius;
   final double thumbCenter, trackWidth;
-  final bool shown;
+  bool get shown => child != null || label != null;
 
   @override
   State<_SeedSliderValueIndicator> createState() =>
@@ -1475,97 +1751,106 @@ class _SeedSliderValueIndicatorState extends State<_SeedSliderValueIndicator>
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    if (!widget.shown && _controller.isDismissed) {
-      return const SizedBox.shrink();
-    }
+  Widget? _lastBody;
 
+  Widget _body(BuildContext context) {
     final colors = context.seedColor;
     final style = context.seedTypography.t3Medium.copyWith(
       color: colors.fg.onNeutralSolid,
     );
-    final direction = Directionality.of(context);
-    final scaler = MediaQuery.textScalerOf(context);
-    final label = (widget.label, style, direction, scaler);
-    if (label != _measuredLabel) {
-      final painter = TextPainter(
-        text: TextSpan(text: widget.label, style: style),
-        textDirection: direction,
-        textScaler: scaler,
-        maxLines: 1,
-      )..layout();
-      _labelWidth = math.max(24.0, painter.width + 16);
-      _measuredLabel = label;
-      painter.dispose();
+    Widget? content = widget.child;
+    if (widget.label case final text?) {
+      final direction = Directionality.of(context);
+      final scaler = MediaQuery.textScalerOf(context);
+      final label = (text, style, direction, scaler);
+      if (label != _measuredLabel) {
+        final painter = TextPainter(
+          text: TextSpan(text: text, style: style),
+          textDirection: direction,
+          textScaler: scaler,
+        )..layout();
+        _labelWidth = math.max(24.0, painter.width + 16);
+        _measuredLabel = label;
+        painter.dispose();
+      }
+      content = SizedBox(
+        width: _labelWidth - 16,
+        child: Text(text, textAlign: TextAlign.center, style: style),
+      );
     }
-    final labelWidth = _labelWidth;
-    final left = (widget.thumbCenter - labelWidth / 2)
-        .clamp(0.0, math.max(0.0, widget.trackWidth - labelWidth))
-        .toDouble();
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.bg.neutralSolid,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        child: DefaultTextStyle(
+          style: style,
+          textAlign: TextAlign.center,
+          child: content!,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.shown && _controller.isDismissed) {
+      _lastBody = null;
+      return const SizedBox.shrink();
+    }
+    if (widget.shown) _lastBody = _body(context);
     const arrowSize = Size(SeedDimension.x2, SeedDimension.x1_5);
     return Positioned(
-      left: left,
-      // The label grows upward from the thumb, with the arrow inside the gap.
+      left: 0,
+      width: widget.trackWidth,
       bottom:
           _controlHeight / 2 +
           _thumbInset +
           SeedDimension.x3 -
           arrowSize.height,
       child: ExcludeSemantics(
-        child: IgnorePointer(
-          child: AnimatedBuilder(
-            animation: _controller,
-            builder: (context, child) {
-              if (_controller.value == 0) return const SizedBox.shrink();
-              final entering = _controller.status != AnimationStatus.reverse;
-              return Opacity(
-                opacity: _controller.value,
-                child: Transform.scale(
-                  scale: entering
-                      ? 0.9 +
-                            0.1 * SeedCurves.enter.transform(_controller.value)
-                      : 1,
-                  child: child,
-                ),
-              );
-            },
-            child: SizedBox(
-              width: labelWidth,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colors.bg.neutralSolid,
-                      borderRadius: BorderRadius.circular(6),
+        child: ExcludeFocus(
+          child: IgnorePointer(
+            child: AnimatedBuilder(
+              animation: _controller,
+              builder: (context, child) {
+                if (_controller.value == 0) return const SizedBox.shrink();
+                final entering = _controller.status != AnimationStatus.reverse;
+                return Opacity(
+                  opacity: _controller.value,
+                  child: Transform.scale(
+                    origin: Offset(
+                      widget.thumbCenter - widget.trackWidth / 2,
+                      0,
                     ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 4,
-                      ),
-                      child: SizedBox(
-                        width: labelWidth - 16,
-                        child: Text(
-                          widget.label,
-                          textAlign: TextAlign.center,
-                          maxLines: 1,
-                          softWrap: false,
-                          style: style,
-                        ),
-                      ),
+                    scale: entering
+                        ? 0.9 +
+                              0.1 *
+                                  SeedCurves.enter.transform(_controller.value)
+                        : 1,
+                    child: child,
+                  ),
+                );
+              },
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  SizedBox(
+                    height: arrowSize.height,
+                    child: CustomSingleChildLayout(
+                      delegate: _IndicatorLayout(widget.thumbCenter),
+                      child: _lastBody,
                     ),
                   ),
-                  Padding(
-                    padding: EdgeInsetsDirectional.only(
-                      start: math.max(0, widget.thumbCenter - left - 4),
-                    ),
+                  Positioned(
+                    left: widget.thumbCenter - arrowSize.width / 2,
                     child: CustomPaint(
                       size: arrowSize,
                       painter: _SeedSliderIndicatorArrow(
-                        colors.bg.neutralSolid,
+                        context.seedColor.bg.neutralSolid,
+                        widget.tipRadius,
                       ),
                     ),
                   ),
@@ -1579,12 +1864,39 @@ class _SeedSliderValueIndicatorState extends State<_SeedSliderValueIndicator>
   }
 }
 
+// Lay out the body above the arrow without reserving its height in the field.
+class _IndicatorLayout extends SingleChildLayoutDelegate {
+  const _IndicatorLayout(this.center);
+  final double center;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints(
+        minWidth: math.min(24, constraints.maxWidth),
+        maxWidth: constraints.maxWidth,
+      );
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) => Offset(
+    (center - childSize.width / 2).clamp(
+      0.0,
+      math.max(0, size.width - childSize.width),
+    ),
+    -childSize.height,
+  );
+
+  @override
+  bool shouldRelayout(_IndicatorLayout oldDelegate) =>
+      oldDelegate.center != center;
+}
+
 class _SeedSliderIndicatorArrow extends CustomPainter {
-  const _SeedSliderIndicatorArrow(this.color);
+  const _SeedSliderIndicatorArrow(this.color, this.tipRadius);
+  final double tipRadius;
   final Color color;
   @override
   void paint(Canvas canvas, Size size) {
-    const tipRadius = 2.0;
+    if (!tipRadius.isFinite) return;
     final path = Path()
       ..moveTo(0, 0)
       ..lineTo(size.width, 0)
@@ -1596,40 +1908,38 @@ class _SeedSliderIndicatorArrow extends CustomPainter {
         size.height - tipRadius,
       )
       ..close();
+    // Like the SVG viewport, keep oversized tips inside the arrow box.
+    final clip = tipRadius < 0 || tipRadius > size.width / 2;
+    if (clip) {
+      canvas.save();
+      canvas.clipRect(Offset.zero & size);
+    }
     canvas.drawPath(path, Paint()..color = color);
+    if (clip) canvas.restore();
   }
 
   @override
   bool shouldRepaint(_SeedSliderIndicatorArrow oldDelegate) =>
-      color != oldDelegate.color;
+      color != oldDelegate.color || tipRadius != oldDelegate.tipRadius;
 }
 
-class _SeedSliderTicks extends CustomPainter {
+class _SeedSliderTicks {
   _SeedSliderTicks(this.positions, this.color, this.width);
   final List<double> positions;
   final Color color;
   final double width;
-  @override
-  void paint(Canvas canvas, Size size) {
+
+  void paint(Canvas canvas, Rect travel, TextDirection direction) {
     final paint = Paint()
       ..color = color
-      ..strokeWidth = width
-      ..strokeCap = StrokeCap.round;
+      ..strokeWidth = width;
     for (final f in positions) {
-      final x = _thumbInset + f * (size.width - _thumbInset * 2);
-      canvas.drawLine(
-        Offset(x, size.height / 2 - 3),
-        Offset(x, size.height / 2 + 3),
-        paint,
-      );
+      final x =
+          travel.left +
+          (direction == TextDirection.rtl ? 1 - f : f) * travel.width;
+      canvas.drawLine(Offset(x, travel.top), Offset(x, travel.bottom), paint);
     }
   }
-
-  @override
-  bool shouldRepaint(_SeedSliderTicks oldDelegate) =>
-      positions != oldDelegate.positions ||
-      color != oldDelegate.color ||
-      width != oldDelegate.width;
 }
 
 class _SeedNoTickMarkShape extends SliderTickMarkShape

@@ -11,6 +11,96 @@ AnimatedModalBarrier _backdrop(WidgetTester tester) =>
     tester.widget<AnimatedModalBarrier>(find.byType(AnimatedModalBarrier));
 
 void main() {
+  testWidgets(
+    'an alert action completes its own result beneath a sibling sheet',
+    (tester) async {
+      await tester.pumpWidget(seedApp(const Text('Home')));
+      final home = tester.element(find.text('Home'));
+      bool? result;
+      showSeedDialog<bool>(
+        context: home,
+        child: const SeedAlertDialog(
+          title: 'Underlying alert',
+          cancelText: null,
+          confirmText: 'Confirm',
+        ),
+      ).then((value) => result = value);
+      await tester.pumpAndSettle();
+      final confirm = tester
+          .widget<SeedButton>(find.byType(SeedButton))
+          .onPressed!;
+      showSeedBottomSheet<void>(
+        context: home,
+        modal: false,
+        child: const SeedBottomSheet(content: Text('Sibling')),
+      );
+      await tester.pumpAndSettle();
+      confirm();
+      await tester.pumpAndSettle();
+      expect(result, isTrue);
+      expect(find.text('Underlying alert'), findsNothing);
+      expect(find.text('Sibling'), findsOneWidget);
+    },
+  );
+
+  testWidgets('closing a parent reports one controlled child dismissal', (
+    tester,
+  ) async {
+    final parent = SeedOverlayController();
+    addTearDown(parent.dispose);
+    final changes = <(bool, SeedOverlayDismissReason)>[];
+    await tester.pumpWidget(
+      seedApp(
+        SeedDialogTrigger(
+          controller: parent,
+          responsive: false,
+          skipAnimation: true,
+          triggerBuilder: _trigger,
+          builder: (_) => SeedDialog(
+            title: 'Parent',
+            content: SeedDialogTrigger(
+              open: true,
+              responsive: false,
+              skipAnimation: true,
+              triggerBuilder: _trigger,
+              onOpenChange: (open, reason) => changes.add((open, reason)),
+              builder: (_) => const SeedDialog(content: Text('Child')),
+            ),
+          ),
+        ),
+      ),
+    );
+    parent.open();
+    await tester.pumpAndSettle();
+    expect(find.text('Child'), findsOneWidget);
+    parent.close();
+    await tester.pumpAndSettle();
+    expect(changes, [(false, SeedOverlayDismissReason.parentClosed)]);
+    expect(find.byType(SeedDialog), findsNothing);
+  });
+
+  testWidgets('an external pop leaves the shadowed controller untouched', (
+    tester,
+  ) async {
+    final controller = SeedOverlayController()..open();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      seedApp(
+        SeedDialogTrigger(
+          controller: controller,
+          open: true,
+          responsive: false,
+          triggerBuilder: _trigger,
+          builder: (_) => const SeedDialog(content: Text('Controlled')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Navigator.pop(tester.element(find.text('Controlled')));
+    await tester.pumpAndSettle();
+    expect(controller.isOpen, isTrue);
+  });
+
   testWidgets('an open Dialog saves the latest record', (tester) async {
     var record = 1;
     late StateSetter update;
@@ -243,6 +333,20 @@ void main() {
         final halfEntry = alpha();
         await tester.pump(halfBackdrop);
         final endEntry = alpha();
+        double opacity() => tester
+            .widgetList<FadeTransition>(
+              find.ancestor(
+                of: find.byType(SeedDialog),
+                matching: find.byType(FadeTransition),
+              ),
+            )
+            .first
+            .opacity
+            .value;
+        expect(
+          opacity(),
+          closeTo(SeedCurves.enterExpressive.transform(.5), .01),
+        );
         await tester.pumpAndSettle();
         final full = alpha();
         expect(full, greaterThan(0));
@@ -253,6 +357,7 @@ void main() {
         await tester.pump();
         await tester.pump(halfBackdrop);
         expect(alpha() / full, closeTo(1 - SeedCurves.exit.transform(.5), .01));
+        expect(opacity(), closeTo(1 - SeedCurves.exit.transform(.5), .01));
         await tester.pumpAndSettle();
         expect(find.text('Dialog'), findsNothing);
       },

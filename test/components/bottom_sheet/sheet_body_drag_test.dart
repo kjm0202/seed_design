@@ -4,8 +4,201 @@ import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
 import '../../support/seed_test_host.dart';
+import 'sheet_drag_timing.dart';
 
 void main() {
+  group('snap release from the body', () {
+    Future<SeedSheetController> open(
+      WidgetTester tester, {
+      bool sequential = false,
+      ValueChanged<int>? onRequest,
+      SeedSheetReleaseResolver? resolveRelease,
+    }) async {
+      final controller = SeedSheetController(
+        initialIndex: 2,
+        onSnapRequest: onRequest,
+      );
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        seedApp(
+          SeedSnappingBottomSheet(
+            controller: controller,
+            dismissible: false,
+            snapToSequentialPoint: sequential,
+            resolveRelease: resolveRelease,
+            snapPoints: const [
+              SeedSheetSnapPoint.fraction(.6),
+              SeedSheetSnapPoint.fraction(.4),
+              SeedSheetSnapPoint.fraction(.4),
+              SeedSheetSnapPoint.fraction(.8),
+              SeedSheetSnapPoint.fraction(.2),
+            ],
+            sheet: const SeedBottomSheet(
+              showCloseButton: false,
+              content: SizedBox(height: 1200),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return controller;
+    }
+
+    Future<void> swipe(
+      WidgetTester tester,
+      double dy,
+      int ms, {
+      bool cancel = false,
+    }) async {
+      await pumpPastWebDragLock(tester);
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(SeedBottomSheet)),
+      );
+      final duration = Duration(milliseconds: ms);
+      if (cancel) {
+        await gesture.moveBy(Offset(0, dy / 2), timeStamp: duration ~/ 2);
+        await gesture.moveBy(Offset(0, dy / 2), timeStamp: duration);
+        await gesture.cancel(timeStamp: duration);
+      } else {
+        await gesture.moveBy(Offset(0, dy), timeStamp: duration);
+        await gesture.up(timeStamp: duration);
+      }
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('one move selects physical stops in the original index space', (
+      tester,
+    ) async {
+      final controller = await open(tester);
+      await swipe(tester, -40, 100);
+      expect(controller.index, 2);
+      await swipe(tester, -50, 100);
+      expect(controller.index, 0);
+      await swipe(tester, -50, 20);
+      expect(controller.index, 3);
+      await swipe(tester, 50, 20);
+      expect(controller.index, 4);
+    });
+
+    testWidgets(
+      'sequential requests respect cancellation and owner rejection',
+      (tester) async {
+        final requests = <int>[];
+        final controller = await open(
+          tester,
+          sequential: true,
+          onRequest: requests.add,
+        );
+        await swipe(tester, -180, 50, cancel: true);
+        expect(requests, isEmpty);
+        await swipe(tester, -50, 20);
+        expect(requests, [0]);
+        expect(controller.index, 2);
+        expect(
+          tester.getSize(find.byType(SeedBottomSheet)).height,
+          closeTo(240, .01),
+        );
+      },
+    );
+
+    testWidgets('a custom target takes precedence over a fast swipe', (
+      tester,
+    ) async {
+      final controller = await open(
+        tester,
+        resolveRelease: (_) => const SeedSheetReleaseDecision.snap(4),
+      );
+      await swipe(tester, -50, 20);
+      expect(controller.index, 4);
+    });
+  });
+
+  for (final handleOnly in [false, true]) {
+    testWidgets(
+      'custom release selects a stop for a ${handleOnly ? "handle" : "body"} drag',
+      (tester) async {
+        final controller = SeedSheetController(initialIndex: 1);
+        addTearDown(controller.dispose);
+        final releases = <SeedSheetReleaseInfo>[];
+        await tester.pumpWidget(
+          seedApp(
+            SeedSnappingBottomSheet(
+              controller: controller,
+              handleOnly: handleOnly,
+              flingEnabled: false,
+              resolveRelease: (info) {
+                releases.add(info);
+                return const SeedSheetReleaseDecision.snap(0);
+              },
+              sheet: const SeedBottomSheet(
+                showHandle: true,
+                showCloseButton: false,
+                content: SizedBox(height: 1200),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await pumpPastWebDragLock(tester);
+        final bounds = tester.getRect(find.byType(SeedBottomSheet));
+        await tester.dragFrom(
+          bounds.topCenter + Offset(0, handleOnly ? 8 : 100),
+          const Offset(0, -100),
+        );
+        await tester.pumpAndSettle();
+        expect(releases.single.index, 1);
+        expect(releases.single.delta, greaterThan(0));
+        expect(
+          releases.single.offset,
+          closeTo(300 + releases.single.delta, .001),
+        );
+        expect(releases.single.canceled, isFalse);
+        expect(controller.index, 0);
+        expect(
+          tester.getSize(find.byType(SeedBottomSheet)).height,
+          closeTo(60, .01),
+        );
+      },
+    );
+  }
+
+  testWidgets('no-drag region retains taps and prevents resizing', (
+    tester,
+  ) async {
+    var taps = 0;
+    final releases = <SeedSheetReleaseInfo>[];
+    await tester.pumpWidget(
+      seedApp(
+        SeedSnappingBottomSheet(
+          initialSnapIndex: 1,
+          resolveRelease: (info) {
+            releases.add(info);
+            return null;
+          },
+          sheet: SeedBottomSheet(
+            showCloseButton: false,
+            content: SeedBottomSheetNoDrag(
+              child: GestureDetector(
+                onTap: () => taps++,
+                behavior: HitTestBehavior.opaque,
+                child: const SizedBox(width: 300, height: 200),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await pumpPastWebDragLock(tester);
+    final region = find.byType(SeedBottomSheetNoDrag);
+    await tester.tap(region);
+    await tester.drag(region, const Offset(0, -180));
+    await tester.pumpAndSettle();
+    expect(taps, 1);
+    expect(releases, isEmpty);
+    expect(tester.getSize(find.byType(SeedBottomSheet)).height, 300);
+  });
+
   for (final menu in [false, true]) {
     final name = menu ? 'MenuSheet' : 'BottomSheet';
     final surface = find.byType(menu ? SeedMenuSheet : SeedBottomSheet);
@@ -66,6 +259,7 @@ void main() {
       );
       await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
+      await pumpPastWebDragLock(tester);
     }
 
     final scrollView = find.descendant(
@@ -320,6 +514,7 @@ void main() {
         await tester.tap(find.text('Open'));
         await tester.pumpAndSettle();
 
+        await pumpPastWebDragLock(tester);
         final sheet = find.byType(SeedBottomSheet);
         final initialRect = tester.getRect(sheet);
         expect(initialRect.height, 400);

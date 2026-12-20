@@ -9,6 +9,53 @@ void main() {
     (SeedInputButtonSize.large, 10.0),
     (SeedInputButtonSize.medium, 8.0),
   ]) {
+    testWidgets(
+      '${size.name} separates the value from the clear button or icon',
+      (tester) async {
+        for (final clear in [false, true]) {
+          await tester.pumpWidget(
+            seedAppSized(
+              SeedFieldButton(
+                size: size,
+                values: const ['value'],
+                showValueChips: false,
+                showClear: clear,
+                prefixIcon: const Icon(Icons.star),
+                prefixText: 'prefix',
+                suffixIcon: const Icon(Icons.info),
+              ),
+            ),
+          );
+          final presses = tester.widgetList<SeedPressable>(
+            find.byType(SeedPressable),
+          );
+          expect(
+            presses.first.focusBorderRadius,
+            size == SeedInputButtonSize.large
+                ? SeedBorderRadius.r3
+                : SeedBorderRadius.r2,
+          );
+          if (clear) {
+            expect(presses.last.focusBorderRadius, SeedBorderRadius.full);
+          }
+          final value = tester.getRect(find.text('value'));
+          expect(
+            tester.getRect(find.text('prefix')).left -
+                tester.getRect(find.byIcon(Icons.star)).right,
+            closeTo(gap, .001),
+          );
+          final suffix = tester.getRect(find.byIcon(Icons.info));
+          if (clear) {
+            final center = tester.getCenter(find.byIcon(Icons.cancel));
+            expect(center.dx - 12 - value.right, closeTo(gap, .001));
+            expect(suffix.left - center.dx - 12, closeTo(gap, .001));
+          } else {
+            expect(suffix.left - value.right, closeTo(gap, .001));
+          }
+        }
+      },
+    );
+
     for (final dark in [false, true]) {
       testWidgets('${size.name} suffix gap with dark=$dark', (tester) async {
         await tester.pumpWidget(

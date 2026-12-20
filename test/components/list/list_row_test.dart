@@ -12,6 +12,170 @@ import 'package:seed_design/seed_design.dart';
 import '../../support/seed_test_host.dart';
 
 void main() {
+  testWidgets(
+    'a replacement mark keeps the switch row as the only selection target',
+    (tester) async {
+      final changes = <bool>[];
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedSwitchListItem(
+            title: 'Custom',
+            showMark: false,
+            suffix: const Icon(Icons.star),
+            onCheckedChange: changes.add,
+          ),
+        ),
+      );
+      expect(find.byType(SeedSwitchMark), findsNothing);
+      await tester.tap(find.byIcon(Icons.star));
+      await tester.pumpAndSettle();
+      expect(changes, [true]);
+      expect(
+        tester.getSemantics(find.text('Custom')).flagsCollection.isToggled,
+        ui.Tristate.isTrue,
+      );
+    },
+  );
+
+  testWidgets(
+    'controlled selection rows retain keyboard focus and validation without callbacks',
+    (tester) async {
+      await tester.pumpWidget(
+        seedAppSized(
+          const SeedList(
+            children: [
+              SeedCheckListItem(
+                title: 'Check',
+                checked: true,
+                required: true,
+                invalid: true,
+              ),
+              SeedSwitchListItem(
+                title: 'Switch',
+                checked: true,
+                required: true,
+                invalid: true,
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(tester.getSize(find.byType(SeedCheckmark)), const Size.square(20));
+      for (final label in ['Check', 'Switch']) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.pumpAndSettle();
+        final data = find.semantics
+            .byLabel(label)
+            .evaluate()
+            .single
+            .getSemanticsData();
+        expect(data.flagsCollection.isFocused, ui.Tristate.isTrue);
+        expect(data.flagsCollection.isRequired, ui.Tristate.isTrue);
+        expect(data.validationResult, ui.SemanticsValidationResult.invalid);
+        if (label == 'Check') {
+          expect(data.flagsCollection.isChecked, ui.CheckedState.isTrue);
+        } else {
+          expect(data.flagsCollection.isToggled, ui.Tristate.isTrue);
+          final mark = tester.element(find.byType(SeedSwitchMark));
+          expect(SeedInteractionState.maybeOf(mark)?.focusVisible, isFalse);
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'radio group disabled foreground reaches the row title and detail',
+    (tester) async {
+      await tester.pumpWidget(
+        seedAppSized(
+          const SeedRadioGroup<int>(
+            enabled: false,
+            value: 1,
+            child: SeedRadioListItem<int>(
+              value: 1,
+              title: 'Option',
+              detail: 'Detail',
+              markAtStart: false,
+            ),
+          ),
+        ),
+      );
+      final disabled = tester
+          .element(find.text('Option'))
+          .seedColor
+          .fg
+          .disabled;
+      expect(_style(tester, 'Option').color, disabled);
+      expect(_style(tester, 'Detail').color, disabled);
+      expect(
+        tester.widget<SeedListItem>(find.byType(SeedListItem)).suffix,
+        isNotNull,
+      );
+    },
+  );
+
+  testWidgets(
+    'leading ghost check supports highlighted top alignment and styled trailing text',
+    (tester) async {
+      await tester.pumpWidget(
+        seedAppSized(
+          const SeedCheckListItem(
+            title: 'Option',
+            detail: '',
+            defaultChecked: true,
+            markAtStart: true,
+            size: SeedCheckboxSize.large,
+            variant: SeedCheckboxVariant.ghost,
+            highlighted: true,
+            align: SeedListItemAlign.top,
+            suffix: Text('Extra'),
+          ),
+        ),
+      );
+      final mark = find.byType(SeedCheckmark);
+      expect(
+        tester.widget<SeedCheckmark>(mark).variant,
+        SeedCheckboxVariant.ghost,
+      );
+      expect(tester.getSize(mark), const Size.square(24));
+      expect(
+        tester.getCenter(mark).dx,
+        lessThan(tester.getCenter(find.text('Option')).dx),
+      );
+      expect(find.text(''), findsNothing);
+      final row = tester.widget<SeedListItem>(find.byType(SeedListItem));
+      expect(row.highlighted, isTrue);
+      expect(row.align, SeedListItemAlign.top);
+      final context = tester.element(find.text('Extra'));
+      expect(_style(tester, 'Extra').color, context.seedColor.fg.neutralSubtle);
+      expect(
+        _style(tester, 'Extra').fontSize,
+        context.seedTypography.t5Regular.fontSize,
+      );
+    },
+  );
+
+  testWidgets('section labels can supply a heading level or opt out', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      seedAppSized(const SeedListHeader(title: 'Heading', headingLevel: 2)),
+    );
+    expect(
+      tester.getSemantics(find.text('Heading')).getSemanticsData().headingLevel,
+      2,
+    );
+    await tester.pumpWidget(
+      seedAppSized(const SeedListHeader(title: 'Label', headingLevel: 0)),
+    );
+    expect(
+      tester.getSemantics(find.text('Label')).flagsCollection.isHeader,
+      isFalse,
+    );
+  });
+
   group('Directional layout', () {
     for (final direction in TextDirection.values) {
       final rtl = direction == TextDirection.rtl;
@@ -160,7 +324,7 @@ void main() {
         final label = find.text(control);
         final mark = isSwitch
             ? find.byType(SeedSwitchMark)
-            : find.byIcon(Icons.check_box_rounded);
+            : find.byType(SeedCheckmark);
 
         Future<void> pumpFieldset(bool enabled) async {
           await tester.pumpWidget(

@@ -183,6 +183,62 @@ void main() {
     },
   );
 
+  for (final chip in [false, true]) {
+    testWidgets(
+      'chip=$chip tab view updates arrow navigation without losing selection',
+      (tester) async {
+        final changes = <String>[];
+        final items = [
+          _item('a'),
+          _item('x', enabled: false),
+          _item('b'),
+          _item('c'),
+        ];
+        final panels = [for (final item in items) Text('Panel ${item.value}')];
+
+        Future<void> pumpView(Axis orientation) async {
+          final view = chip
+              ? SeedChipTabsView(
+                  orientation: orientation,
+                  items: items,
+                  onValueChange: changes.add,
+                  children: panels,
+                )
+              : SeedTabsView(
+                  orientation: orientation,
+                  items: items,
+                  onValueChange: changes.add,
+                  children: panels,
+                );
+          await tester.pumpWidget(_host(Scaffold(body: view)));
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> press(LogicalKeyboardKey key, String selected) async {
+          await tester.sendKeyEvent(key);
+          await tester.pumpAndSettle();
+          expect(_hasFocus(tester, selected.toUpperCase()), isTrue);
+          expect(find.text('Panel $selected'), findsOneWidget);
+        }
+
+        await pumpView(Axis.vertical);
+        await press(LogicalKeyboardKey.tab, 'a');
+        await press(LogicalKeyboardKey.arrowRight, 'a');
+        await press(LogicalKeyboardKey.arrowDown, 'b');
+        await press(LogicalKeyboardKey.arrowUp, 'a');
+        await press(LogicalKeyboardKey.arrowUp, 'c');
+        expect(changes, ['b', 'a', 'c']);
+
+        await pumpView(Axis.horizontal);
+        expect(_hasFocus(tester, 'C'), isTrue);
+        expect(find.text('Panel c'), findsOneWidget);
+        await press(LogicalKeyboardKey.arrowDown, 'c');
+        await press(LogicalKeyboardKey.arrowLeft, 'b');
+        expect(changes, ['b', 'a', 'c', 'b']);
+      },
+    );
+  }
+
   for (final width in [390.0, 744.0]) {
     testWidgets('horizontal tabs at $width keep focus on cross-axis arrows', (
       tester,

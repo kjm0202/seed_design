@@ -8,7 +8,6 @@ import '../../foundations/colors/seed_palette.dart';
 import '../../foundations/motion/seed_motion.dart';
 import '../../foundations/radius/seed_radius.dart';
 import '../../theme/seed_theme.dart';
-import '../../foundations/dimensions/seed_dimension.dart';
 import '../../foundations/feedback/seed_scale_feedback.dart';
 import '../../foundations/feedback/seed_touch_target.dart';
 
@@ -108,6 +107,8 @@ class SeedSwitchMark extends StatefulWidget {
   /// False when a containing row owns interaction and accessibility.
   final bool interactive;
 
+  final bool _inSwitch;
+
   /// Creates a switch mark, initially unchecked unless specified otherwise.
   ///
   /// Set [interactive] to false when another control owns focus and input.
@@ -126,12 +127,29 @@ class SeedSwitchMark extends StatefulWidget {
     this.semanticsLabel,
     this.focusNode,
     this.interactive = true,
-  }) : value = checked ?? value,
+  }) : _inSwitch = false,
+       value = checked ?? value,
        defaultValue = defaultChecked ?? defaultValue ?? false,
        onChanged = onCheckedChange ?? onChanged,
        assert(checked == null || value == null),
        assert(defaultChecked == null || defaultValue == null),
        assert(onCheckedChange == null || onChanged == null);
+
+  SeedSwitchMark._fromSwitch(
+    SeedSwitch owner,
+    bool checked,
+    ValueChanged<bool> toggle, {
+    super.key,
+  }) : _inSwitch = true,
+       value = checked,
+       defaultValue = false,
+       onChanged = toggle,
+       size = owner.size,
+       enabled = owner.enabled,
+       tone = owner.tone,
+       semanticsLabel = owner.semanticsLabel,
+       focusNode = owner.focusNode,
+       interactive = true;
 
   /// Creates state for uncontrolled toggle handling.
   @override
@@ -167,7 +185,10 @@ class _SeedSwitchMarkState extends State<SeedSwitchMark> {
     final interactive = widget.enabled && SeedControlScope.enabledOf(context);
     // The control lays out at its official size with a 44px touch target.
     return SeedTouchTarget(
-      visualSize: Size(widget.size.trackWidth, widget.size.trackHeight),
+      visualSize: Size(
+        widget.size.trackWidth,
+        widget._inSwitch ? widget.size.minTouchHeight : widget.size.trackHeight,
+      ),
       targetSize: Size(
         widget.size.trackWidth < 44 ? 44 : widget.size.trackWidth,
         44,
@@ -221,6 +242,13 @@ class _SeedSwitchGraphic extends StatelessWidget {
     final colorDuration = reduce ? Duration.zero : SeedDuration.d1;
     const colorDelay = Duration(milliseconds: 20);
     final delayedDuration = reduce ? Duration.zero : colorDelay + colorDuration;
+    final delayedCurve = reduce
+        ? Curves.linear
+        : Interval(
+            colorDelay.inMicroseconds / delayedDuration.inMicroseconds,
+            1,
+            curve: SeedCurves.easing,
+          );
     return SelectionMarkScale(
       size: Size(size.trackWidth, size.trackHeight),
       pressed: SeedInteractionState.maybeOf(context)?.pressed ?? false,
@@ -232,13 +260,7 @@ class _SeedSwitchGraphic extends StatelessWidget {
             Opacity(opacity: opacity, child: child),
         child: AnimatedContainer(
           duration: delayedDuration,
-          curve: reduce
-              ? Curves.linear
-              : Interval(
-                  colorDelay.inMicroseconds / delayedDuration.inMicroseconds,
-                  1,
-                  curve: SeedCurves.easing,
-                ),
+          curve: delayedCurve,
           width: size.trackWidth,
           height: size.trackHeight,
           padding: EdgeInsets.all((size.trackHeight - size.thumbSize) / 2),
@@ -265,18 +287,25 @@ class _SeedSwitchGraphic extends StatelessWidget {
               scale: value ? 1 : 0.8,
               duration: duration,
               curve: SeedCurves.easing,
-              child: Container(
-                width: size.thumbSize,
-                height: size.thumbSize,
-                decoration: BoxDecoration(
-                  color: tone == SeedControlTone.brand
+              child: TweenAnimationBuilder<Color?>(
+                duration: delayedDuration,
+                curve: delayedCurve,
+                tween: ColorTween(
+                  end: tone == SeedControlTone.brand
                       ? (enabled && value
                             ? colors.fg.onBrandSolid
                             : SeedPalette.staticWhite)
                       : (enabled
                             ? colors.fg.onNeutralSolid
                             : SeedPalette.staticBlackAlpha700),
-                  shape: BoxShape.circle,
+                ),
+                builder: (context, color, _) => Container(
+                  width: size.thumbSize,
+                  height: size.thumbSize,
+                  decoration: BoxDecoration(
+                    color: color,
+                    shape: BoxShape.circle,
+                  ),
                 ),
               ),
             ),
@@ -316,6 +345,9 @@ class SeedSwitch extends StatefulWidget {
   /// Optional visible text beside the switch mark.
   final String? label;
 
+  /// Rich content in place of [label], sharing the switch's tap and focus.
+  final Widget? customLabel;
+
   /// Visual dimensions; defaults to [SeedSwitchSize.size32].
   final SeedSwitchSize size;
 
@@ -347,6 +379,7 @@ class SeedSwitch extends StatefulWidget {
     ValueChanged<bool>? onCheckedChange,
     @Deprecated('Use onCheckedChange instead.') ValueChanged<bool>? onChanged,
     this.label,
+    this.customLabel,
     this.size = SeedSwitchSize.size32,
     this.enabled = true,
     this.tone = SeedControlTone.brand,
@@ -394,16 +427,12 @@ class _SeedSwitchState extends State<SeedSwitch> {
   }
 
   Widget _buildControl(BuildContext context) {
-    if (widget.label == null) {
-      return SeedSwitchMark(
+    if (widget.label == null && widget.customLabel == null) {
+      return SeedSwitchMark._fromSwitch(
+        widget,
+        _checked,
+        (_) => _toggle(),
         key: _controlKey,
-        checked: _checked,
-        tone: widget.tone,
-        onCheckedChange: (_) => _toggle(),
-        size: widget.size,
-        enabled: widget.enabled,
-        semanticsLabel: widget.semanticsLabel,
-        focusNode: widget.focusNode,
       );
     }
     final typography = context.seedTypography;
@@ -412,9 +441,7 @@ class _SeedSwitchState extends State<SeedSwitch> {
       SeedSwitchSize.size24 => typography.t4Medium,
       SeedSwitchSize.size32 => typography.t5Medium,
     };
-    final rootHeight = widget.size == SeedSwitchSize.size32
-        ? SeedDimension.x8
-        : SeedDimension.x6;
+    final rootHeight = widget.size.minTouchHeight;
     final labelLineHeight =
         MediaQuery.textScalerOf(context).scale(style.fontSize!) * style.height!;
     // CSS label margin-top is `rootHeight / 2 - lineHeight / 2` and may go
@@ -465,14 +492,15 @@ class _SeedSwitchState extends State<SeedSwitch> {
             Flexible(
               child: Padding(
                 padding: EdgeInsets.only(top: labelTop),
-                child: Text(
-                  widget.label!,
-                  style: style.copyWith(
-                    color: interactive
-                        ? context.seedColor.fg.neutral
-                        : context.seedColor.fg.neutral.withValues(
-                            alpha: context.seedColor.fg.neutral.a * 0.58,
-                          ),
+                child: AnimatedOpacity(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : SeedDuration.d1,
+                  curve: SeedCurves.easing,
+                  opacity: interactive ? 1 : 0.58,
+                  child: DefaultTextStyle.merge(
+                    style: style.copyWith(color: context.seedColor.fg.neutral),
+                    child: widget.customLabel ?? Text(widget.label!),
                   ),
                 ),
               ),

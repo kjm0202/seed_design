@@ -7,6 +7,68 @@ import '../../support/seed_test_fonts.dart';
 void main() {
   setUpAll(loadSeedTestFonts);
 
+  testWidgets('formatted title and body inherit their section styles', (
+    tester,
+  ) async {
+    const title = TextSpan(text: 'Done');
+    const body = TextSpan(
+      text: 'Order ',
+      children: [
+        TextSpan(
+          text: '12',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SeedThemeData.light().toThemeData(),
+        home: const Scaffold(
+          body: SeedResultSection(titleSpan: title, descriptionSpan: body),
+        ),
+      ),
+    );
+    final heading = tester.widget<Text>(find.text('Done'));
+    final description = tester.widget<Text>(find.text('Order 12'));
+    expect(heading.textSpan, title);
+    expect(description.textSpan, body);
+    expect(heading.style!.fontSize, greaterThan(description.style!.fontSize!));
+  });
+
+  for (final size in SeedResultSectionSize.values) {
+    testWidgets(
+      '$size retains empty description gap and offsets the secondary action padding',
+      (tester) async {
+        var taps = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: SeedThemeData.light().toThemeData(),
+            home: Scaffold(
+              body: SeedResultSection(
+                title: 'Done',
+                size: size,
+                primaryActionLabel: 'OK',
+                secondaryActionLabel: 'More',
+                onPrimaryAction: () {},
+                onSecondaryAction: () => taps++,
+              ),
+            ),
+          ),
+        );
+        final actions = find.byType(SeedPressable);
+        final primary = tester.getRect(actions.first);
+        final secondary = tester.getRect(actions.last);
+        expect(
+          primary.top - tester.getRect(find.text('Done')).bottom,
+          size == SeedResultSectionSize.large ? 40 : 32,
+        );
+        expect(secondary.top - primary.bottom, 12);
+        await tester.tapAt(secondary.topCenter + const Offset(0, 2));
+        expect(taps, 1);
+      },
+    );
+  }
+
   testWidgets(
     'a section inside a screen gutter can use the available text width',
     (tester) async {

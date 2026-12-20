@@ -49,6 +49,318 @@ Finder _circle(DateTime date, Color color) => find.descendant(
 );
 
 void main() {
+  testWidgets('header icons keep wheel and navigation actions on the buttons', (
+    tester,
+  ) async {
+    final views = <DateTime>[];
+    await tester.pumpWidget(
+      _host(
+        SeedDatePicker.range(
+          defaultViewDate: DateTime(2026, 6),
+          onViewDateChange: views.add,
+          headerIcon: GestureDetector(
+            onTap: () => fail('The decorative icon intercepted the tap'),
+            child: const Icon(Icons.close, semanticLabel: 'Decoration'),
+          ),
+          leftIcon: const Icon(Icons.remove),
+          rightIcon: const Icon(Icons.add),
+          wheelBuilder: (_, _) => const Text('Custom wheel'),
+        ),
+      ),
+    );
+    final trigger = find.byIcon(Icons.close);
+    final rotation = find.ancestor(
+      of: trigger,
+      matching: find.byType(RotatedBox),
+    );
+    expect(tester.widget<RotatedBox>(rotation).quarterTurns, 0);
+    expect(find.bySemanticsLabel('Decoration'), findsNothing);
+    expect(tester.getSize(trigger), const Size.square(20));
+    await tester.tapAt(tester.getCenter(trigger));
+    await tester.pumpAndSettle();
+    expect(find.text('Custom wheel'), findsOneWidget);
+    expect(tester.widget<RotatedBox>(rotation).quarterTurns, 2);
+    await tester.tapAt(tester.getCenter(find.byIcon(Icons.add)));
+    await tester.pumpAndSettle();
+    expect(views, isEmpty);
+    await tester.tapAt(tester.getCenter(trigger));
+    await tester.pumpAndSettle();
+    expect(tester.widget<RotatedBox>(rotation).quarterTurns, 0);
+    await tester.tapAt(tester.getCenter(find.byIcon(Icons.remove)));
+    await tester.pumpAndSettle();
+    expect(views, [DateTime(2026, 5)]);
+  });
+
+  testWidgets('RTL uses physical icons from the active header or calendar', (
+    tester,
+  ) async {
+    final views = <DateTime>[];
+    for (final twoMonths in [false, true]) {
+      await tester.pumpWidget(
+        _host(
+          twoMonths
+              ? SeedDatePicker.multiple(
+                  key: const ValueKey('calendar'),
+                  visibleRange: SeedDatePickerLayout.twoMonths,
+                  defaultViewDate: DateTime(2026, 6),
+                  onViewDateChange: views.add,
+                  leftIcon: const Icon(Icons.remove),
+                  rightIcon: const Icon(Icons.add),
+                  headerIcon: const Icon(Icons.close),
+                  calendarLeftIcon: const Icon(Icons.chevron_left),
+                  calendarRightIcon: const Icon(Icons.chevron_right),
+                )
+              : SeedDatePicker(
+                  defaultViewDate: DateTime(2026, 6),
+                  onViewDateChange: views.add,
+                  leftIcon: const Icon(Icons.chevron_left),
+                  rightIcon: const Icon(Icons.chevron_right),
+                  calendarLeftIcon: const Icon(Icons.remove),
+                  calendarRightIcon: const Icon(Icons.add),
+                ),
+          rtl: true,
+        ),
+      );
+      expect(find.byIcon(Icons.add), findsNothing);
+      expect(find.byIcon(Icons.remove), findsNothing);
+      expect(find.byIcon(Icons.close), findsNothing);
+      for (final (label, glyph) in [
+        ('Previous month', Icons.chevron_right),
+        ('Next month', Icons.chevron_left),
+      ]) {
+        final icon = find.descendant(
+          of: find.byTooltip(label),
+          matching: find.byIcon(glyph),
+        );
+        expect(Directionality.of(tester.element(icon)), TextDirection.ltr);
+        await tester.tapAt(tester.getCenter(icon));
+        await tester.pumpAndSettle();
+      }
+      expect(views, [DateTime(2026, 5), DateTime(2026, 6)]);
+      views.clear();
+    }
+  });
+
+  testWidgets('week navigation reaches the final partial week', (tester) async {
+    final views = <DateTime>[];
+    await tester.pumpWidget(
+      _host(
+        SeedDatePicker(
+          visibleRange: SeedDatePickerLayout.week,
+          weekStartsOn: DateTime.sunday,
+          defaultViewDate: DateTime(2026, 12, 26),
+          yearRange: (start: 2026, end: 2026),
+          onViewDateChange: views.add,
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('Next week'));
+    await tester.pumpAndSettle();
+    expect(_day(DateTime(2026, 12, 31)), findsOneWidget);
+    expect(views, [DateTime(2026, 12, 27)]);
+  });
+
+  for (final layout in [
+    SeedDatePickerLayout.week,
+    SeedDatePickerLayout.twoWeeks,
+  ]) {
+    testWidgets(
+      '${layout.name} clamps today to the last day before grouping weeks',
+      (tester) async {
+        await tester.pumpWidget(
+          _host(
+            SeedDatePicker(
+              visibleRange: layout,
+              weekStartsOn: DateTime.sunday,
+              today: DateTime(2026, 1, 15),
+              yearRange: (start: 2025, end: 2025),
+            ),
+          ),
+        );
+        expect(_day(DateTime(2025, 12, 28)), findsOneWidget);
+        expect(_day(DateTime(2025, 12, 31)), findsOneWidget);
+      },
+    );
+    testWidgets(
+      '${layout.name} regroups the stored week start when weekdays change',
+      (tester) async {
+        final views = <DateTime>[];
+        Widget calendar(int weekday) => _host(
+          SeedDatePicker(
+            visibleRange: layout,
+            defaultViewDate: DateTime(2024, 1, 10),
+            weekStartsOn: weekday,
+            onViewDateChange: views.add,
+          ),
+        );
+        await tester.pumpWidget(calendar(DateTime.sunday));
+        expect(_day(DateTime(2024, 1, 1)), findsNothing);
+        for (var i = 0; i < 2; i++) {
+          await tester.pumpWidget(calendar(DateTime.monday));
+          expect(_day(DateTime(2024, 1, 1)), findsOneWidget);
+          await tester.pumpWidget(calendar(DateTime.sunday));
+          expect(_day(DateTime(2024, 1, 1)), findsNothing);
+          expect(_day(DateTime(2024, 1, 7)), findsOneWidget);
+        }
+        expect(views, isEmpty);
+      },
+    );
+  }
+
+  testWidgets(
+    'narrowing the uncontrolled view reports its corrected month once',
+    (tester) async {
+      final views = <DateTime>[];
+      Widget calendar(int end) => _host(
+        SeedDatePicker(
+          today: DateTime(2026, 6, 15),
+          yearRange: (start: 2025, end: end),
+          onViewDateChange: views.add,
+        ),
+      );
+      await tester.pumpWidget(calendar(2026));
+      await tester.pumpWidget(calendar(2025));
+      await tester.pumpWidget(calendar(2025));
+      await tester.pumpAndSettle();
+      expect(find.text('December 2025'), findsOneWidget);
+      expect(views, [DateTime(2025, 12)]);
+    },
+  );
+
+  testWidgets(
+    'default year bounds block navigation and adjacent month selection',
+    (tester) async {
+      final views = <DateTime>[];
+      final selections = <DateTime?>[];
+      await tester.pumpWidget(
+        _host(
+          SeedDatePicker(
+            visibleRange: SeedDatePickerLayout.twoMonths,
+            today: DateTime(2026, 6, 15),
+            defaultViewDate: DateTime(2126, 12),
+            onViewDateChange: views.add,
+            onValueChange: selections.add,
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip('Next month'));
+      await tester.pumpAndSettle();
+      await tester.tap(_day(DateTime(2127, 1, 5)));
+      expect(views, isEmpty);
+      expect(selections, isEmpty);
+    },
+  );
+
+  testWidgets('a newly out-of-range month blocks multiple deselection', (
+    tester,
+  ) async {
+    final values = <List<DateTime>>[];
+    Widget calendar(int end) => _host(
+      SeedDatePicker.multiple(
+        visibleRange: SeedDatePickerLayout.twoMonths,
+        defaultViewDate: DateTime(2026, 12),
+        yearRange: (start: 2026, end: end),
+        onValueChange: values.add,
+      ),
+    );
+    final day = DateTime(2027, 1, 5);
+    await tester.pumpWidget(calendar(2027));
+    await tester.tap(_day(day));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(calendar(2026));
+    await tester.tap(_day(day));
+    await tester.pumpAndSettle();
+    expect(values.single, [day]);
+    expect(
+      tester.getSemantics(_day(day)),
+      isSemantics(isSelected: true, isEnabled: false),
+    );
+  });
+
+  testWidgets('constraints can compare a proposal with the prior selection', (
+    tester,
+  ) async {
+    final values = <DateTime?>[];
+    await tester.pumpWidget(
+      _host(
+        SeedDatePicker(
+          defaultValue: DateTime(2026, 5, 1),
+          constraints: [
+            (day, selection) =>
+                day.difference(selection.previous!.date!).inDays.abs() <= 7,
+          ],
+          onValueChange: values.add,
+        ),
+      ),
+    );
+    for (final day in [12, 7, 12]) {
+      await tester.tap(_day(DateTime(2026, 5, day)));
+      await tester.pumpAndSettle();
+    }
+    expect(values, [DateTime(2026, 5, 7), DateTime(2026, 5, 12)]);
+  });
+
+  testWidgets(
+    'replacement content spans the column over a top-aligned range circle',
+    (tester) async {
+      final start = DateTime(2026, 11, 15);
+      const key = ValueKey('replacement');
+      await tester.pumpWidget(
+        _host(
+          SeedDatePicker.range(
+            defaultValue: SeedDateRange(
+              start: start,
+              end: DateTime(2026, 11, 18),
+            ),
+            dateCellContent: (_, info) => info.date == start
+                ? const SizedBox(key: key, width: double.infinity, height: 64)
+                : Text(info.label),
+          ),
+        ),
+      );
+      final colors = tester.element(find.byType(SeedDatePicker)).seedColor;
+      final circle = _circle(start, colors.bg.neutralSolid);
+      final top = tester.getTopLeft(_day(start)).dy;
+      expect(tester.getSize(find.byKey(key)), const Size(50, 64));
+      expect(tester.getSize(circle), const Size.square(42));
+      expect(tester.getTopLeft(circle).dy, top + 3);
+      expect(tester.getTopLeft(find.byKey(key)).dy, top + 3);
+    },
+  );
+
+  testWidgets('calendar announces its month, today and fixed range start', (
+    tester,
+  ) async {
+    final start = DateTime(2026, 9, 10);
+    final today = DateTime(2026, 9, 15);
+    await tester.pumpWidget(
+      _host(
+        SeedDatePicker.range(
+          today: today,
+          defaultValue: SeedDateRange(start: start),
+          rangeStartReadOnly: true,
+          ariaLabels: const SeedDatePickerAriaLabels(
+            nextMonth: 'Later',
+            readOnlyRangeStart: 'Fixed start',
+          ),
+        ),
+      ),
+    );
+    final root = find.bySemanticsLabel('Select date');
+    expect(
+      tester.getSemantics(root),
+      isSemantics(isLiveRegion: true, value: 'September 2026'),
+    );
+    expect(tester.getSemantics(_day(start)).value, 'Fixed start');
+    expect(tester.getSemantics(_day(today)).value, 'Today');
+    final title = tester.widget<Text>(find.text('September 2026'));
+    expect(title.maxLines, 1);
+    expect(title.overflow, TextOverflow.ellipsis);
+    await tester.tap(find.byTooltip('Later'));
+    await tester.pumpAndSettle();
+    expect(tester.getSemantics(root).value, 'October 2026');
+  });
+
   group('Selecting the current day', () {
     setUpAll(loadSeedTestFonts);
     testWidgets('DatePicker does not report reselecting the same date', (

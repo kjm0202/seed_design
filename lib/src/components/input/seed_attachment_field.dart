@@ -153,10 +153,12 @@ class SeedAttachmentDisplayField extends StatefulWidget {
     this.description,
     this.errorMessage,
     this.invalid,
+    this.required,
     this.showRequiredIndicator = false,
     this.indicator,
     this.labelWeight = SeedFieldLabelWeight.medium,
     this.itemBuilder,
+    this.tileBuilder,
     this.previewSemanticLabelBuilder,
     this.inset = EdgeInsets.zero,
     this.showDropzone = false,
@@ -235,7 +237,11 @@ class SeedAttachmentDisplayField extends StatefulWidget {
   /// continues to indicate an invalid field.
   final bool? invalid;
 
-  /// Displays the required mark beside [label], as in React AttachmentDisplayField.
+  /// Sets required semantics without validating entries. When null, follows
+  /// [showRequiredIndicator] for compatibility.
+  final bool? required;
+
+  /// Displays the mark beside [label] independently of an explicit [required].
   final bool showRequiredIndicator;
 
   /// Text beside [label], as in React AttachmentDisplayField.
@@ -246,6 +252,11 @@ class SeedAttachmentDisplayField extends StatefulWidget {
 
   /// Custom item-list builder, called with the live attachment controller.
   final Widget Function(BuildContext, SeedAttachmentController)? itemBuilder;
+
+  /// Overrides individual previews in the built-in list, preserving its actions.
+  /// See [SeedAttachmentInput.tileBuilder]. Ignored when [itemBuilder] replaces
+  /// the whole list.
+  final Widget? Function(BuildContext, SeedAttachmentItem)? tileBuilder;
 
   /// Optional accessibility name for each image in the built-in preview list.
   /// Return the entry's name or a description. A null or blank result makes the
@@ -315,10 +326,12 @@ class _SeedAttachmentDisplayFieldState
       _configure();
     }
     final entries = widget.entries;
-    if (entries != null && oldWidget.entries != entries) {
+    // Controlled parents may update the same list in place. Keep the
+    // controller used for the next reorder in sync with the rendered items.
+    if (entries != null) {
       _controller.replaceItems(entries, notify: false);
       _hasPendingEntries = false;
-    } else if (entries == null && _hasPendingEntries) {
+    } else if (_hasPendingEntries) {
       // A transition to uncontrolled starts from the last committed value.
       _controller.replaceItems(oldWidget.entries!, notify: false);
       _hasPendingEntries = false;
@@ -342,12 +355,17 @@ class _SeedAttachmentDisplayFieldState
       _hasPendingEntries = false;
     }
     final invalid = widget.invalid ?? widget.errorMessage != null;
+    final descriptions = [
+      ?widget.description,
+      if (invalid) ?widget.errorMessage,
+    ];
     final onTrigger = widget.onTrigger;
     final selectFiles = onTrigger == null ? null : () => onTrigger(_controller);
     return SeedField(
       label: widget.label,
       labelWeight: widget.labelWeight,
-      required: widget.showRequiredIndicator,
+      required: widget.required ?? widget.showRequiredIndicator,
+      showRequiredIndicator: widget.showRequiredIndicator,
       indicatorText: widget.indicator,
       isInvalid: invalid,
       helperText: widget.description,
@@ -365,11 +383,17 @@ class _SeedAttachmentDisplayFieldState
               ),
               const SizedBox(height: 8),
             ],
-            widget.itemBuilder?.call(context, _controller) ??
-                AttachmentDisplayScope(
-                  previewSemanticLabelBuilder:
-                      widget.previewSemanticLabelBuilder,
-                  child: SeedAttachmentInput(
+            AttachmentDisplayScope(
+              useDisplayPreviews: widget.itemBuilder == null,
+              invalid: invalid,
+              triggerHint: descriptions.isEmpty
+                  ? null
+                  : descriptions.join('\n'),
+              previewSemanticLabelBuilder: widget.previewSemanticLabelBuilder,
+              child:
+                  widget.itemBuilder?.call(context, _controller) ??
+                  SeedAttachmentInput(
+                    tileBuilder: widget.tileBuilder,
                     items: entries ?? _controller.items,
                     maxCount: widget.maxEntries,
                     enabled: widget.enabled,
@@ -386,7 +410,7 @@ class _SeedAttachmentDisplayFieldState
                     onReorder: widget.reorderable ? _controller.reorder : null,
                     extendSafeAreaX: widget.extendSafeAreaX,
                   ),
-                ),
+            ),
           ],
         ),
       ),
@@ -418,10 +442,12 @@ class SeedAttachmentField extends SeedAttachmentDisplayField {
     super.description,
     super.errorMessage,
     super.invalid,
+    super.required,
     super.showRequiredIndicator,
     super.indicator,
     super.labelWeight,
     super.itemBuilder,
+    super.tileBuilder,
     super.previewSemanticLabelBuilder,
     super.inset,
     super.showDropzone,

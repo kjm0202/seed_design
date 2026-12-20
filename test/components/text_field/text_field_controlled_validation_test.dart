@@ -2,7 +2,81 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
+import '../../support/seed_test_host.dart';
+
 void main() {
+  testWidgets('releasing value restores the draft, count and saved text', (
+    tester,
+  ) async {
+    final form = GlobalKey<FormState>();
+    final edits = <String>[];
+    String? saved;
+    Future<void> pump(String? value) => tester.pumpWidget(
+      seedAppSized(
+        Form(
+          key: form,
+          child: SeedTextField(
+            value: value,
+            defaultValue: 'seed',
+            maxGraphemeCount: 10,
+            onChanged: edits.add,
+            onSaved: (text) => saved = text,
+          ),
+        ),
+      ),
+    );
+    await pump(null);
+    await tester.enterText(find.byType(EditableText), 'A');
+    await tester.pump();
+    await pump('BB');
+    expect(find.text('2/10', findRichText: true), findsOneWidget);
+    await pump(null);
+    expect(find.text('1/10', findRichText: true), findsOneWidget);
+    expect(form.currentState!.fields.single.value, 'A');
+    form.currentState!.save();
+    expect(saved, 'A');
+    expect(edits, ['A']);
+    form.currentState!.reset();
+    await tester.pump();
+    expect(find.text('seed'), findsOneWidget);
+  });
+
+  testWidgets('explicit invalid gates messages and keeps forced errors', (
+    tester,
+  ) async {
+    for (final textarea in [false, true]) {
+      final input = textarea ? SeedTextField.textarea : SeedTextField.new;
+      Future<void> pump(bool? invalid, {String? message, String? forced}) =>
+          tester.pumpWidget(
+            seedAppSized(
+              input(
+                semanticsLabel: 'Address',
+                invalid: invalid,
+                description: 'Help',
+                errorMessage: message,
+                forceErrorText: forced,
+              ),
+            ),
+          );
+      await pump(false, message: 'Error');
+      final editor = find.bySemanticsLabel('Address');
+      expect(editor, findsOneWidget);
+      expect(tester.getSemantics(editor).hint, 'Help');
+      expect(find.text('Help'), findsOneWidget);
+      expect(find.text('Error'), findsNothing);
+      expect(tester.widget<SeedField>(find.byType(SeedField)).invalid, isFalse);
+      await pump(true);
+      expect(tester.widget<SeedField>(find.byType(SeedField)).invalid, isTrue);
+      expect(find.text('Help'), findsOneWidget);
+      await pump(true, message: 'Error');
+      expect(find.text('Error'), findsOneWidget);
+      await pump(false, message: 'Error', forced: 'Forced');
+      expect(find.text('Forced'), findsOneWidget);
+      await pump(null, message: 'Error');
+      expect(find.text('Error'), findsOneWidget);
+    }
+  });
+
   for (final done in [true, false]) {
     for (final acceptsEdit in [false, true]) {
       testWidgets(

@@ -1,11 +1,21 @@
 import 'dart:convert';
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
-final officialSeed = jsonDecode(
-  File('test/fixtures/seed_official_reference.json').readAsStringSync(),
-) as Map<String, dynamic>;
+import 'test_asset_io.dart' if (dart.library.js_interop) 'test_asset_web.dart';
+
+late final Map<String, dynamic> officialSeed;
+
+Future<Map<String, dynamic>> readFixture(String file) async {
+  final data = await readTestAsset('test/fixtures/$file');
+  return jsonDecode(utf8.decode(Uint8List.sublistView(data)))
+      as Map<String, dynamic>;
+}
+
+Future<void> loadOfficialSpec() async {
+  officialSeed = await readFixture('seed_official_reference.json');
+}
 
 dynamic resolveOfficial(dynamic value, {bool dark = false}) {
   if (value is String && value.startsWith(r'$')) {

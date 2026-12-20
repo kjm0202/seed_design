@@ -53,7 +53,7 @@ class SeedPullToRefresh extends StatefulWidget {
   const SeedPullToRefresh({
     super.key,
     required this.child,
-    required this.onRefresh,
+    this.onRefresh = _noRefresh,
     this.onReady,
     this.onPullStart,
     this.onPullMove,
@@ -72,6 +72,9 @@ class SeedPullToRefresh extends StatefulWidget {
   /// Scrollable content whose top-edge pull gesture can trigger refresh.
   final Widget child;
 
+  static Future<void> _noRefresh() async {}
+
+  /// Omit to observe pulls without loading or offering a refresh action.
   /// Invoked once when a ready pull is released or a refresh action is activated.
   final Future<void> Function() onRefresh;
 
@@ -141,18 +144,38 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
   PointerDeviceKind _pointerDeviceKind = PointerDeviceKind.touch;
   double? _originY;
   double _offset = 0;
+  double _pullRatio = 0;
   double _scrollOvershoot = 0;
   bool _dragAccepted = false;
-  bool _scrollAtTop = false;
+  ScrollableState? _scrollOwner;
   bool _rearmAfterDisable = false;
   bool _rearmAfterLoading = false;
 
+  bool get _scrollAtTop {
+    // A keyed list can disappear during loading without a final scroll
+    // notification. Only reuse the edge of a live scrollable.
+    final owner = _scrollOwner;
+    if (owner == null || !owner.mounted) return false;
+    final position = owner.position;
+    return position.hasPixels &&
+        position.hasContentDimensions &&
+        position.extentBefore == 0;
+  }
+
   bool get _canPull => widget.enabled && !widget.preventPull;
+  bool get _refreshEnabled =>
+      _canPull && widget.onRefresh != SeedPullToRefresh._noRefresh;
   bool get _dragging =>
       _state == _PullState.pulling || _state == _PullState.ready;
   bool get _canActivateRefresh =>
-      _canPull && _state == _PullState.idle && _originY == null;
-  double get _displacementRatio => (_offset / widget.threshold).clamp(0.0, 1.0);
+      _refreshEnabled && _state == _PullState.idle && _originY == null;
+  // The ratio belongs to the last delivered pull, even if the host changes
+  // the threshold between moves or while a refresh is pending.
+  double get _displacementRatio => switch (_state) {
+    _PullState.loading => 1.0,
+    _PullState.idle => 0.0,
+    _PullState.pulling || _PullState.ready => _pullRatio,
+  };
 
   SeedPullToRefreshDetails get _pullDetails => SeedPullToRefreshDetails._(
     originY: _originY,
@@ -216,7 +239,7 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
     _pointer = null;
     _originY = null;
     _dragAccepted = false;
-    _scrollAtTop = false;
+    _scrollOwner = null;
     _rearmAfterDisable = false;
     _rearmAfterLoading = false;
     _offset = 0;
@@ -263,9 +286,9 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
     _pointerDownY = event.position.dy;
     _pointerDeviceKind = event.kind;
     // The translated content can lose its ScrollStart while the first
-    // refresh's loading indicator is shown. Keep the last known scroll-top
-    // state for a contact that begins during that loading interval.
-    if (_state != _PullState.loading) _scrollAtTop = false;
+    // refresh's loading indicator is shown. Retain the owner so a contact
+    // that begins during loading can check its current position.
+    if (_state != _PullState.loading) _scrollOwner = null;
   }
 
   void _move(PointerMoveEvent event) {
@@ -276,27 +299,27 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
       if (_state != _PullState.loading) _abortPull();
       return;
     }
-    final previousY = _pointerY;
     _pointerY = event.position.dy;
-    final canRearm = _rearmAfterLoading ? _scrollAtTop : _dragAccepted;
+
     if (_originY != null && _dragAccepted) {
       _updatePull();
     } else if (_canPull &&
-        (_rearmAfterDisable || _rearmAfterLoading) &&
-        canRearm &&
+        (_rearmAfterLoading || (_rearmAfterDisable && _dragAccepted)) &&
+        _scrollAtTop &&
         _state == _PullState.idle &&
-        _pointerY > previousY) {
-      // React starts a fresh pull on the first positive move after either
+        _pointerY > _pointerDownY) {
+      // React checks the original contact, even on a partial retreat after
       // disabled→enabled or a pending refresh settling mid-contact.
       setState(() {
         _rearmAfterDisable = false;
         // During loading Flutter's translated content may not receive a new
         // ScrollStart. A retained top-of-scroll owner can still resume on its
         // next move, as React's root touch handler does.
-        if (_rearmAfterLoading && _scrollAtTop) _dragAccepted = true;
+        if (_rearmAfterLoading) _dragAccepted = true;
         _rearmAfterLoading = false;
         _originY = _pointerY;
         _offset = 0;
+        _pullRatio = 0;
         _state = _PullState.pulling;
       });
       _notifyPullStart(_pointerY);
@@ -312,16 +335,15 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
     if (distance <= 0) _originY = _pointerY;
     final offset = math.max(0.0, distance);
     final state = ready ? _PullState.ready : _PullState.pulling;
-    final wasDragging = _dragging;
-    if (offset != _offset || state != _state) {
+    final ratio = (offset / widget.threshold).clamp(0.0, 1.0);
+    if (offset != _offset || state != _state || ratio != _pullRatio) {
       setState(() {
+        _pullRatio = ratio;
         _offset = offset;
         _state = state;
       });
     }
-    if (wasDragging || offset > 0) {
-      widget.onPullMove?.call(_pullDetails);
-    }
+    widget.onPullMove?.call(_pullDetails);
     // React usePullToRefresh invokes onPtrReady for *every* delivered move
     // above the threshold, including moves while already in the ready state.
     if (ready) widget.onReady?.call();
@@ -371,8 +393,9 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
     if (notification is ScrollStartNotification &&
         notification.dragDetails != null) {
       _dragAccepted = true;
+      _scrollOwner = notification.context
+          ?.findAncestorStateOfType<ScrollableState>();
     }
-    if (_dragAccepted) _scrollAtTop = metrics.extentBefore == 0;
     if (!_canPull) return false;
     if (_state == _PullState.loading) {
       // A fresh touch may begin during an unresolved refresh. Remember its
@@ -388,17 +411,22 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
         details != null &&
         _originY == null &&
         !_rearmAfterLoading &&
+        !_rearmAfterDisable &&
         metrics.extentBefore == 0 &&
-        // On browsers React receives the first touchmove after the native
-        // touch-slop interval. Flutter's scroll arena can issue an overscroll
-        // on the *first* sub-slop move, making its PTR READY prematurely.
-        // Match the native touch delivery boundary without delaying the
-        // pointer/mouse path that React binds on non-touch platforms.
+        // A scrollable can win the arena before touch slop is reached.
+        // Ignore those early moves, but keep the boundary sample as the
+        // origin, like React's first delivered touchmove.
         (_pointerDeviceKind != PointerDeviceKind.touch ||
-            details.globalPosition.dy - _pointerDownY > kTouchSlop) &&
+            details.globalPosition.dy - _pointerDownY >= kTouchSlop) &&
         details.delta.dy > 0) {
       final origin = details.globalPosition.dy;
-      _originY = origin;
+      // The Listener already received this pointer sample. Start here and
+      // report every subsequent move, including an immediate retreat.
+      setState(() {
+        _originY = origin;
+        _pullRatio = 0;
+        _state = _PullState.pulling;
+      });
       _notifyPullStart(origin);
     }
     // ScrollEnd and ballistic updates are deliberately not release events.
@@ -424,7 +452,7 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
       _rearmAfterLoading = false;
       return;
     }
-    final refresh = !cancelled && _canPull && _state == _PullState.ready;
+    final refresh = !cancelled && _refreshEnabled && _state == _PullState.ready;
     final notify = _originY == null ? null : widget.onPullEnd;
     final details = notify == null || cancelled ? _cancelledPull : _pullDetails;
     _pointer = null;
@@ -439,7 +467,7 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
         _startRefresh();
       }
     } else {
-      _scrollAtTop = false;
+      _scrollOwner = null;
       if (_state != _PullState.idle) {
         setState(() {
           _state = _PullState.idle;
@@ -455,7 +483,7 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
   }
 
   KeyEventResult _handleRefreshKey(FocusNode node, KeyEvent event) {
-    if (!mounted || !node.hasPrimaryFocus || !_canPull) {
+    if (!mounted || !node.hasPrimaryFocus || !_refreshEnabled) {
       return KeyEventResult.ignored;
     }
     final keyboard = HardwareKeyboard.instance;
@@ -512,7 +540,7 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
   Widget build(BuildContext context) {
     return Focus(
       focusNode: _refreshFocus,
-      canRequestFocus: _canPull,
+      canRequestFocus: _refreshEnabled,
       includeSemantics: false,
       onKeyEvent: _handleRefreshKey,
       onFocusChange: (_) {
@@ -524,16 +552,16 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
       child: Semantics(
         container: true,
         explicitChildNodes: true,
-        focusable: _canPull,
-        focused: _canPull && _showRefreshFocus,
-        label: _canPull ? _refreshAction.label : null,
+        focusable: _refreshEnabled,
+        focused: _refreshEnabled && _showRefreshFocus,
+        label: _refreshEnabled ? _refreshAction.label : null,
         customSemanticsActions: _canActivateRefresh
             ? {_refreshAction: _activateRefresh}
             : null,
         child: DecoratedBox(
           position: DecorationPosition.foreground,
           decoration: BoxDecoration(
-            border: _canPull && _showRefreshFocus
+            border: _refreshEnabled && _showRefreshFocus
                 ? Border.all(
                     color: context.seedColor.stroke.focusRing,
                     width: 2,
@@ -596,9 +624,18 @@ class _SeedPullToRefreshState extends State<SeedPullToRefresh> {
                     child: Center(
                       child:
                           widget.indicatorBuilder?.call(indicatorValue) ??
-                          SeedProgressCircle(
-                            size: SeedDimension.x6,
-                            value: indicatorValue,
+                          MediaQuery(
+                            // Determinate progress follows the finger directly.
+                            // Keep the system motion setting for the spinner.
+                            data: MediaQuery.of(context).copyWith(
+                              disableAnimations:
+                                  indicatorValue != null ||
+                                  MediaQuery.disableAnimationsOf(context),
+                            ),
+                            child: SeedProgressCircle(
+                              size: SeedDimension.x6,
+                              value: indicatorValue,
+                            ),
                           ),
                     ),
                   ),

@@ -18,13 +18,18 @@ class SeedFloatingActionButton extends StatelessWidget {
   /// Optional text displayed by the extended button.
   final String? label;
 
+  /// Optional formatted caption. Overrides the visible [label], which remains
+  /// the accessible name unless [semanticsLabel] is given. Without either
+  /// string the span's plain text supplies the accessible name.
+  final InlineSpan? labelSpan;
+
   /// Explicit accessible name, defaulting to [label] when provided.
   final String? semanticsLabel;
 
   /// Activation callback; null disables the action.
   final VoidCallback? onPressed;
 
-  /// Whether the label is eligible to appear; null uses `label != null`.
+  /// Whether the label is eligible to appear; null allows any supplied caption.
   final bool? extended;
 
   /// Optional scroll source. With exactly one position, increasing the offset
@@ -48,7 +53,7 @@ class SeedFloatingActionButton extends StatelessWidget {
   /// Optional Flutter Material tooltip.
   final String? tooltip;
 
-  /// Creates a floating action, icon-only unless [label] is supplied.
+  /// Creates a floating action, icon-only unless [label] or [labelSpan] is supplied.
   ///
   /// [extended] overrides the initial label visibility and [scrollController]
   /// collapses the label while scrolling down.
@@ -59,6 +64,7 @@ class SeedFloatingActionButton extends StatelessWidget {
     this.semanticsLabel,
     required this.icon,
     this.label,
+    this.labelSpan,
     required this.onPressed,
     this.isBrand = true,
     this.extended,
@@ -75,6 +81,7 @@ class SeedFloatingActionButton extends StatelessWidget {
     this.semanticsLabel,
     required this.icon,
     required String this.label,
+    this.labelSpan,
     required this.onPressed,
     this.isBrand = true,
     this.extended,
@@ -92,6 +99,7 @@ class SeedFloatingActionButton extends StatelessWidget {
     this.tooltip,
     required this.icon,
     required String this.label,
+    this.labelSpan,
     required List<SeedMenuGroupData> groups,
     this.semanticsLabel,
     this.extended,
@@ -120,6 +128,7 @@ class SeedFloatingActionButton extends StatelessWidget {
           child: SeedFloatingActionButton(
             icon: icon,
             label: label,
+            labelSpan: labelSpan,
             semanticsLabel: semanticsLabel,
             onPressed: toggle,
             extended: extended,
@@ -130,12 +139,11 @@ class SeedFloatingActionButton extends StatelessWidget {
       );
     }
     return _SeedFabVisibility(
-      extended: label != null && (extended ?? true),
+      extended: (label != null || labelSpan != null) && (extended ?? true),
       controller: scrollController,
       builder: (context, showLabel) {
-        final label = this.label;
+        final label = this.label ?? labelSpan?.toPlainText();
         final colors = context.seedColor;
-        final typography = context.seedTypography;
         final shadows = context.seedShadows;
 
         final Color bgColor = isBrand
@@ -144,6 +152,9 @@ class SeedFloatingActionButton extends StatelessWidget {
         final Color fgColor = isBrand
             ? colors.fg.onBrandSolid
             : colors.fg.onNeutralSolid;
+        final captionStyle = context.seedTypography.t5Bold.copyWith(
+          color: fgColor,
+        );
 
         return SeedPressable(
           focusBorderRadius: SeedBorderRadius.full,
@@ -169,12 +180,20 @@ class SeedFloatingActionButton extends StatelessWidget {
               curve: SeedCurves.easing,
               child: label == null
                   ? null
+                  : labelSpan != null
+                  ? Text.rich(
+                      labelSpan!,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.clip,
+                      style: captionStyle,
+                    )
                   : Text(
                       label,
                       maxLines: 1,
                       softWrap: false,
                       overflow: TextOverflow.clip,
-                      style: typography.t5Bold.copyWith(color: fgColor),
+                      style: captionStyle,
                     ),
               builder: (context, expanded, caption) {
                 final iconSize = 24 - 8 * expanded;

@@ -32,7 +32,7 @@ class SeedSnackbar extends StatelessWidget {
   /// Text shown in the snackbar.
   final String message;
 
-  /// Action text; renders an action only together with [onAction].
+  /// Action text. A nonempty label alone dismisses a provider-managed entry.
   final String? actionLabel;
 
   /// Called when the action is pressed. A provider-managed entry runs it once
@@ -74,73 +74,90 @@ class SeedSnackbar extends StatelessWidget {
           ),
         };
 
+    final hasAction =
+        actionLabel != null &&
+        actionLabel!.isNotEmpty &&
+        (onAction != null || activate != null);
     return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: SeedDimension.x2_5,
-        vertical: actionLabel != null && onAction != null
-            ? 0
-            : SeedDimension.x2_5,
+      // Let the action's 8dp hit padding occupy part of the right gutter.
+      padding: EdgeInsetsDirectional.only(
+        start: SeedDimension.x2_5,
+        end: hasAction ? SeedDimension.x2 : SeedDimension.x2_5,
       ),
       constraints: const BoxConstraints(minHeight: 44, maxWidth: 464),
       decoration: BoxDecoration(
         color: colors.bg.neutralSolid,
         borderRadius: SeedBorderRadius.r2,
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Row(
-                children: [
-                  if (prefixIcon != null) ...[
-                    IconTheme(
-                      data: IconThemeData(
-                        size: 24,
-                        color: colors.fg.onNeutralSolid,
-                      ),
-                      child: prefixIcon,
-                    ),
-                    const SizedBox(width: 12),
-                  ],
-                  Expanded(
-                    child: Text(
-                      message,
-                      style: typography.t4Regular.copyWith(
-                        color: colors.fg.onNeutralSolid,
-                      ),
-                    ),
+      child: LayoutBuilder(
+        builder: (context, constraints) => Row(
+          children: [
+            if (prefixIcon != null) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: IconTheme(
+                  data: IconThemeData(
+                    size: 24,
+                    color: colors.fg.onNeutralSolid,
                   ),
-                ],
+                  child: prefixIcon,
+                ),
               ),
-            ),
-          ),
-          if (actionLabel != null && onAction != null)
-            SeedPressable(
-              semanticsLabel: actionLabel,
-              onTap: () {
-                final action = onAction!;
-                if (activate == null) {
-                  action();
-                } else {
-                  activate(action);
-                }
-              },
+              const SizedBox(width: 2),
+            ],
+            Expanded(
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 44),
-                  child: Center(
-                    heightFactor: 1,
-                    child: Text(
-                      actionLabel!,
-                      style: typography.t4Bold.copyWith(color: colors.fg.brand),
-                    ),
+                padding: EdgeInsetsDirectional.fromSTEB(
+                  6,
+                  10,
+                  hasAction ? 2 : 6,
+                  10,
+                ),
+                child: Text(
+                  message,
+                  style: typography.t4Regular.copyWith(
+                    color: colors.fg.onNeutralSolid,
                   ),
                 ),
               ),
             ),
-        ],
+            if (hasAction)
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: constraints.maxWidth * .5,
+                ),
+                child: SeedPressable(
+                  semanticsLabel: actionLabel,
+                  focusRingInside: true,
+                  onTap: () {
+                    if (activate == null) {
+                      onAction!();
+                    } else {
+                      activate(onAction);
+                    }
+                  },
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 44),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 10,
+                    ),
+                    child: Center(
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      child: Text(
+                        actionLabel!,
+                        textAlign: TextAlign.center,
+                        style: typography.t4Bold.copyWith(
+                          color: colors.fg.brand,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -260,12 +277,8 @@ class SeedSnackbarController extends ChangeNotifier {
 
   bool _pauseOnInteraction;
   bool _disposed = false;
-  static const _idleInteraction = (
-    hover: false,
-    pressed: false,
-    focused: false,
-  );
-  final _interactions = <Object, ({bool hover, bool pressed, bool focused})>{};
+  static const _idleInteraction = (engaged: false, pressed: false);
+  final _interactions = <Object, ({bool engaged, bool pressed})>{};
   final List<_SeedSnackbarEntry> _queue = [];
   final Set<Rect? Function()> _avoidanceBounds = {};
   Timer? _timer, _removeTimer;
@@ -275,10 +288,18 @@ class SeedSnackbarController extends ChangeNotifier {
   Duration _remaining = Duration.zero;
   bool get _paused =>
       pauseOnInteraction &&
-      _interactions.values.any(
-        (value) => value.hover || value.pressed || value.focused,
-      );
+      _interactions.values.any((value) => value.engaged || value.pressed);
   _SeedSnackbarEntry? get _current => _dismissing ? null : _queue.firstOrNull;
+
+  /// Whether the current entry is visible, including while paused.
+  bool get visible => _current != null;
+
+  /// Current content, retained through its exit delay.
+  Widget? get currentSnackbar => _queue.firstOrNull?.child;
+
+  /// Read-only snapshot of waiting content, excluding the current entry.
+  List<Widget> get queue =>
+      List.unmodifiable(_queue.skip(1).map((entry) => entry.child));
 
   /// Returns a dismiss callback for this entry, including when it is queued.
   ///
@@ -322,10 +343,14 @@ class SeedSnackbarController extends ChangeNotifier {
         dropped.onDiscard?.call();
         dropped.onClose?.call();
       }
-      _dismiss(current);
+      if (_dismissing && replaced.length != 1) {
+        _queueLengthChanged();
+      } else {
+        _dismiss(current);
+      }
     } else {
       _queue.add(entry);
-      if (_queue.length == 1) _start();
+      _queueLengthChanged();
     }
     if (!_disposed) notifyListeners();
     return () => _dismiss(entry);
@@ -342,6 +367,7 @@ class SeedSnackbarController extends ChangeNotifier {
     if (index < 0) return;
     if (index > 0) {
       _queue.removeAt(index);
+      _queueLengthChanged();
       entry.onDiscard?.call();
       entry.onClose?.call();
       if (!_disposed) notifyListeners();
@@ -352,8 +378,25 @@ class SeedSnackbarController extends ChangeNotifier {
     _elapsed.stop();
     _interactions.updateAll((_, _) => _idleInteraction);
     _dismissing = true;
+    _scheduleRemoval(entry);
     notifyListeners();
+  }
+
+  // React's timer effect depends on queue.length in both timed phases.
+  void _queueLengthChanged() {
+    if (_disposed) return;
+    if (!_dismissing) {
+      _start();
+    } else if (_removeTimer != null) {
+      _scheduleRemoval(_queue.first);
+    }
+  }
+
+  void _scheduleRemoval(_SeedSnackbarEntry entry) {
+    _removeTimer?.cancel();
     _removeTimer = Timer(entry.removeDelay, () {
+      // Reentrant pushes during onClose must not schedule a second removal.
+      _removeTimer = null;
       // Keep the queue in its exit phase until callbacks finish. An immediate
       // show from onClose replaces the pending entries before one is promoted.
       try {
@@ -373,7 +416,7 @@ class SeedSnackbarController extends ChangeNotifier {
   void _activateAction(
     Object provider,
     _SeedSnackbarEntry entry,
-    VoidCallback action,
+    VoidCallback? action,
   ) {
     if (_disposed ||
         !_interactions.containsKey(provider) ||
@@ -383,7 +426,7 @@ class SeedSnackbarController extends ChangeNotifier {
     }
     entry.actionInvoked = true;
     try {
-      action();
+      action?.call();
     } finally {
       _dismiss(entry);
     }
@@ -431,17 +474,17 @@ class SeedSnackbarController extends ChangeNotifier {
   void _interaction(
     Object provider,
     _SeedSnackbarEntry entry, {
-    bool? hover,
+    bool? engaged,
     bool? pressed,
-    bool? focused,
   }) {
     final previous = _interactions[provider];
     if (_disposed || previous == null || _current != entry) return;
     final wasPaused = _paused;
     _interactions[provider] = (
-      hover: hover ?? previous.hover,
+      // Pointer leave and blur both resume the same React pause state.
+      // Keep an active touch and any other provider independent.
+      engaged: engaged ?? previous.engaged,
       pressed: pressed ?? previous.pressed,
-      focused: focused ?? previous.focused,
     );
     _updatePause(wasPaused);
   }
@@ -485,8 +528,8 @@ class _SeedSnackbarScope extends InheritedWidget {
 
 class _SeedSnackbarEntryScope extends InheritedWidget {
   const _SeedSnackbarEntryScope({required this.activate, required super.child});
-  final ValueChanged<VoidCallback> activate;
-  static ValueChanged<VoidCallback>? maybeOf(BuildContext context) => context
+  final ValueChanged<VoidCallback?> activate;
+  static ValueChanged<VoidCallback?>? maybeOf(BuildContext context) => context
       .dependOnInheritedWidgetOfExactType<_SeedSnackbarEntryScope>()
       ?.activate;
   @override
@@ -570,7 +613,9 @@ class _SeedSnackbarProviderState extends State<SeedSnackbarProvider> {
     final stack = _stackKey.currentContext?.findRenderObject();
     if (stack is! RenderBox || !stack.hasSize) return 0;
     final bounds = stack.localToGlobal(Offset.zero) & stack.size;
-    final bottom = bounds.bottom - _bottomInset;
+    // Compare the full region, including both 8dp margins, to each gap.
+    final bottom = bounds.bottom - _bottomInset + 8;
+    final regionHeight = height + 16;
     var availableBottom = bottom;
     final rects = [
       for (final measure in _controller._avoidanceBounds)
@@ -578,10 +623,10 @@ class _SeedSnackbarProviderState extends State<SeedSnackbarProvider> {
     ]..sort((a, b) => b.bottom.compareTo(a.bottom));
     for (final rect in rects) {
       if (rect.top >= availableBottom) continue;
-      if (availableBottom - rect.bottom >= height) break;
+      if (availableBottom - rect.bottom > regionHeight) break;
       availableBottom = rect.top;
     }
-    return availableBottom - height >= bounds.top
+    return availableBottom - regionHeight > bounds.top
         ? bottom - availableBottom
         : 0;
   }
@@ -673,41 +718,59 @@ class _SeedSnackbarProviderState extends State<SeedSnackbarProvider> {
 
     return Center(
       key: ObjectKey(entry),
-      child: Focus(
-        canRequestFocus: false,
-        onFocusChange: (value) =>
-            controller._interaction(this, entry, focused: value),
-        child: MouseRegion(
-          onEnter: (_) => controller._interaction(this, entry, hover: true),
-          onExit: (_) => controller._interaction(this, entry, hover: false),
-          child: Listener(
-            behavior: HitTestBehavior.opaque,
-            onPointerDown: (_) =>
-                controller._interaction(this, entry, pressed: true),
-            onPointerUp: (_) =>
-                controller._interaction(this, entry, pressed: false),
-            onPointerCancel: (_) =>
-                controller._interaction(this, entry, pressed: false),
-            child: Semantics(
-              liveRegion: true,
-              onDismiss: dismiss,
-              child: _SeedSnackbarEntryScope(
-                activate: (action) =>
-                    controller._activateAction(this, entry, action),
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: Stack(
-                    fit: StackFit.passthrough,
-                    children: [
-                      entry.child,
-                      // Give the hidden control focus and semantics bounds
-                      // without painting or affecting the card's layout.
-                      PositionedDirectional(
-                        end: 0,
-                        bottom: 0,
-                        child: closeButton,
+      // Keep the live region and its focus action off the page's root node.
+      child: Semantics(
+        container: true,
+        child: _SnackbarFocus(
+          onFocusChange: (value) =>
+              controller._interaction(this, entry, engaged: value),
+          child: MouseRegion(
+            onEnter: (_) => controller._interaction(this, entry, engaged: true),
+            onExit: (_) => controller._interaction(this, entry, engaged: false),
+            child: Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: (_) =>
+                  controller._interaction(this, entry, pressed: true),
+              onPointerUp: (_) =>
+                  controller._interaction(this, entry, pressed: false),
+              onPointerCancel: (_) =>
+                  controller._interaction(this, entry, pressed: false),
+              child: Semantics(
+                liveRegion: true,
+                onDismiss: dismiss,
+                child: _SeedSnackbarEntryScope(
+                  activate: (action) =>
+                      controller._activateAction(this, entry, action),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: Builder(
+                      builder: (context) => DecoratedBox(
+                        position: DecorationPosition.foreground,
+                        decoration: BoxDecoration(
+                          borderRadius: SeedBorderRadius.r2,
+                          border: Focus.of(context).hasPrimaryFocus
+                              ? Border.all(
+                                  color: context.seedColor.stroke.focusRing,
+                                  width: 2,
+                                  strokeAlign: 3,
+                                )
+                              : null,
+                        ),
+                        child: Stack(
+                          fit: StackFit.passthrough,
+                          children: [
+                            entry.child,
+                            // Give the hidden control focus and semantics bounds
+                            // without painting or affecting the card's layout.
+                            PositionedDirectional(
+                              end: 0,
+                              bottom: 0,
+                              child: closeButton,
+                            ),
+                          ],
+                        ),
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -736,11 +799,9 @@ class _SeedSnackbarProviderState extends State<SeedSnackbarProvider> {
           });
         }
         final reduce = MediaQuery.disableAnimationsOf(context);
+        final padding = MediaQuery.paddingOf(context);
         _bottomInset =
-            math.max(
-              MediaQuery.viewInsetsOf(context).bottom,
-              MediaQuery.paddingOf(context).bottom,
-            ) +
+            math.max(MediaQuery.viewInsetsOf(context).bottom, padding.bottom) +
             8;
         if (controller._queue.isNotEmpty) _scheduleMeasurement();
         return Stack(
@@ -751,8 +812,8 @@ class _SeedSnackbarProviderState extends State<SeedSnackbarProvider> {
             AnimatedPositioned(
               duration: reduce ? Duration.zero : SeedDuration.d4,
               curve: SeedCurves.easing,
-              left: 8,
-              right: 8,
+              left: padding.left + 8,
+              right: padding.right + 8,
               bottom: _bottomInset + _overlapOffset,
               child: AnimatedSwitcher(
                 key: _regionKey,
@@ -778,6 +839,47 @@ class _SeedSnackbarProviderState extends State<SeedSnackbarProvider> {
       },
     ),
   );
+}
+
+// React's focus event bubbles for every newly focused descendant. The
+// enclosing Focus alone cannot detect Tab moving from the action to close.
+class _SnackbarFocus extends StatefulWidget {
+  const _SnackbarFocus({required this.onFocusChange, required this.child});
+
+  final ValueChanged<bool> onFocusChange;
+  final Widget child;
+
+  @override
+  State<_SnackbarFocus> createState() => _SnackbarFocusState();
+}
+
+class _SnackbarFocusState extends State<_SnackbarFocus> {
+  final _node = FocusNode(debugLabel: 'Snackbar card');
+  FocusNode? _last;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_focusChanged);
+  }
+
+  void _focusChanged() {
+    final current = _node.hasFocus ? FocusManager.instance.primaryFocus : null;
+    if (_last == current) return;
+    _last = current;
+    widget.onFocusChange(current != null);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_focusChanged);
+    _node.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      Focus(focusNode: _node, child: widget.child);
 }
 
 /// Registers a floating region that the snackbar should avoid.

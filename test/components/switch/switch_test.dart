@@ -42,6 +42,75 @@ Color _trackColor(WidgetTester tester) {
 }
 
 void main() {
+  testWidgets('compact switch centers its 16px mark in a 24px row', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(const SeedSwitch(size: SeedSwitchSize.size16)),
+    );
+    final root = tester.getRect(find.byType(SeedSwitch));
+    final track = tester.getRect(
+      find.descendant(
+        of: find.byType(SeedSwitch),
+        matching: find.byType(AnimatedContainer),
+      ),
+    );
+    expect(root.height, 24);
+    expect(track.height, 16);
+    expect(track.center.dy, root.center.dy);
+  });
+
+  testWidgets(
+    'rich label shares toggle and fades on disable before thumb color changes',
+    (tester) async {
+      final calls = <bool>[];
+      Widget host(bool enabled) => _host(
+        SeedSwitch(
+          enabled: enabled,
+          tone: SeedControlTone.neutral,
+          onCheckedChange: calls.add,
+          customLabel: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [Icon(Icons.check_rounded), Text('Notify')],
+          ),
+        ),
+      );
+      await tester.pumpWidget(host(true));
+      await tester.tap(find.text('Notify'));
+      await tester.pumpAndSettle();
+      expect(calls, [true]);
+      final thumbBox = find.descendant(
+        of: find.byType(SeedSwitch),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).shape == BoxShape.circle,
+        ),
+      );
+      Color thumb() =>
+          (tester.widget<DecoratedBox>(thumbBox).decoration as BoxDecoration)
+              .color!;
+      final start = thumb();
+      await tester.pumpWidget(host(false));
+      await tester.pump(const Duration(milliseconds: 15));
+      final fade = tester.widget<FadeTransition>(
+        find.descendant(
+          of: find.byType(SeedSwitch),
+          matching: find.byType(FadeTransition),
+        ),
+      );
+      expect(fade.opacity.value, inExclusiveRange(0.58, 1));
+      expect(thumb(), start);
+      await tester.pump(const Duration(milliseconds: 25));
+      final mid = thumb();
+      await tester.pumpAndSettle();
+      expect(mid, isNot(start));
+      expect(mid, isNot(thumb()));
+      expect(fade.opacity.value, closeTo(0.58, 0.001));
+    },
+  );
+
   for (final size in [SeedSwitchSize.size16, SeedSwitchSize.size32]) {
     testWidgets('a stretched $size switch places its short label at the end', (
       tester,

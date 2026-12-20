@@ -16,8 +16,8 @@ import subprocess
 
 import yaml
 
-TAG = '@seed-design/css@3.5.0'
-REVISION = 'c62593c16a87e1bed420745c9b037167435005eb'
+TAG = '@seed-design/css@3.7.1'
+REVISION = '0480e4c1ccfa7d2455b5800735b1d0c9c02a8217'
 ROOTAGE = PurePosixPath('packages/rootage')
 FIXTURE = Path(__file__).resolve().parents[1] / 'test/fixtures/seed_official_reference.json'
 

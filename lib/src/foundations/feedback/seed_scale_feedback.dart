@@ -2,14 +2,16 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, TargetPlatform;
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/gestures.dart'
     show GestureBinding, PointerDeviceKind, PointerDownEvent, PointerEvent;
 
 import '../motion/seed_motion.dart';
+import '../../localization/seed_localizations.dart';
 import '../../theme/seed_theme.dart';
+import 'seed_link_stub.dart' if (dart.library.js_interop) 'seed_link_web.dart';
 
 /// Calculates the target scale for SEED scale feedback.
 ///
@@ -47,6 +49,7 @@ class SeedInteractionState extends InheritedWidget {
     required this.focused,
     this.focusVisible = false,
     this.surfaceSize,
+    this.pointerKind,
     required super.child,
   });
 
@@ -55,6 +58,10 @@ class SeedInteractionState extends InheritedWidget {
 
   /// Keyboard focus, as CSS `:focus-visible`.
   final bool focusVisible;
+
+  /// Local input for visual feedback, retained through pointer release.
+  /// Keyboard presses and interactions without a known pointer use null.
+  final PointerDeviceKind? pointerKind;
 
   /// Measured size of the enclosing pressable surface, when available.
   final Size? surfaceSize;
@@ -70,7 +77,8 @@ class SeedInteractionState extends InheritedWidget {
       hovered != oldWidget.hovered ||
       focused != oldWidget.focused ||
       focusVisible != oldWidget.focusVisible ||
-      surfaceSize != oldWidget.surfaceSize;
+      surfaceSize != oldWidget.surfaceSize ||
+      pointerKind != oldWidget.pointerKind;
 }
 
 /// Draws the official outside focus ring around a control inside a
@@ -395,10 +403,15 @@ class _SeedPressableState extends State<SeedPressable>
 
   late final AnimationController _controller;
   bool _disableAnimations = false;
+  // Changes to motion settings can insert or remove the Transform.
+  // Keep the interactive subtree mounted across that change.
+  final _contentKey = GlobalKey();
   Size _childSize = Size.zero;
   bool _isPressed = false;
   LogicalKeyboardKey? _pressedKey;
   PointerDeviceKind? _tapKind;
+  // Hover changes feedback without changing which tap should request focus.
+  PointerDeviceKind? _feedbackKind;
   bool _isHovered = false;
   bool _hasFocus = false;
   bool _showFocus = false;
@@ -412,6 +425,7 @@ class _SeedPressableState extends State<SeedPressable>
   @override
   void initState() {
     super.initState();
+    _focusNode.addListener(_handleFocusChange);
     _SeedFocusHighlight.instance.addListener(_handleFocusHighlightChange);
     _controller = AnimationController(
       vsync: this,
@@ -419,9 +433,24 @@ class _SeedPressableState extends State<SeedPressable>
     );
   }
 
+  int? _linkView;
+  ({String id, VoidCallback dispose})? _link;
+
+  void _syncLink() {
+    if (!kIsWeb) return;
+    final view = widget.semanticsLinkUrl == null
+        ? null
+        : View.of(context).viewId;
+    if (_linkView == view) return;
+    _link?.dispose();
+    _linkView = view;
+    _link = view == null ? null : registerSeedLink(view);
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _syncLink();
     final disableAnimations =
         MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     if (_disableAnimations != disableAnimations) {
@@ -432,6 +461,8 @@ class _SeedPressableState extends State<SeedPressable>
 
   @override
   void dispose() {
+    _link?.dispose();
+    _focusNode.removeListener(_handleFocusChange);
     _SeedFocusHighlight.instance.removeListener(_handleFocusHighlightChange);
     HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _controller.dispose();
@@ -442,6 +473,7 @@ class _SeedPressableState extends State<SeedPressable>
   void _handleTapDown(TapDownDetails details) {
     if (!_interactive) return;
     _tapKind = details.kind;
+    _feedbackKind = details.kind;
     _press();
   }
 
@@ -459,6 +491,7 @@ class _SeedPressableState extends State<SeedPressable>
                 _activationKeys.contains(event.logicalKey)))) {
       if (event is KeyDownEvent) {
         _pressedKey = event.logicalKey;
+        _feedbackKind = null;
         _press();
       }
       if (event is KeyUpEvent) _release();
@@ -466,8 +499,11 @@ class _SeedPressableState extends State<SeedPressable>
     return false;
   }
 
-  void _handleFocusChange(bool value) {
-    if (!mounted) return;
+  // FocusableActionDetector also reports focus inside a descendant. Only
+  // the primary control should paint the ring and report semantic focus.
+  void _handleFocusChange() {
+    final value = _focusNode.hasPrimaryFocus;
+    if (!mounted || value == _hasFocus) return;
     if (!value) _release();
     // Listen while focused so keyboard use restores the ring after a click,
     // even when a shortcut handles the key before it reaches the focus node.
@@ -517,6 +553,7 @@ class _SeedPressableState extends State<SeedPressable>
   @override
   void didUpdateWidget(SeedPressable oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _syncLink();
     final clearPress =
         _isPressed &&
         (!_interactive || oldWidget.activateOnEnter != widget.activateOnEnter);
@@ -526,6 +563,13 @@ class _SeedPressableState extends State<SeedPressable>
     }
     if (clearPress || oldWidget.enableScale != widget.enableScale) {
       _syncScale();
+    }
+    if (widget.focusNode != oldWidget.focusNode) {
+      (oldWidget.focusNode ?? _internalFocusNode).removeListener(
+        _handleFocusChange,
+      );
+      _focusNode.addListener(_handleFocusChange);
+      _handleFocusChange();
     }
   }
 
@@ -547,15 +591,19 @@ class _SeedPressableState extends State<SeedPressable>
   @override
   Widget build(BuildContext context) {
     final hovered = _interactive && _isHovered;
+    final focusVisible =
+        _interactive &&
+        _hasFocus &&
+        _showFocus &&
+        !_SeedFocusHighlight.instance.usingPointer;
     final content = SeedInteractionState(
+      key: _contentKey,
       pressed: _isPressed,
       hovered: hovered,
       focused: _hasFocus,
       surfaceSize: _childSize,
-      focusVisible:
-          _showFocus &&
-          !_SeedFocusHighlight.instance.usingPointer &&
-          _interactive,
+      pointerKind: _feedbackKind,
+      focusVisible: focusVisible,
       child: Builder(
         builder: (context) => widget.builder != null
             ? widget.builder!(context, _isPressed || hovered)
@@ -569,6 +617,7 @@ class _SeedPressableState extends State<SeedPressable>
       header: widget.headingLevel != null,
       headingLevel: widget.headingLevel,
       button: widget.semanticButton,
+      identifier: _link?.id,
       link: widget.semanticsLinkUrl != null,
       linkUrl: widget.semanticsLinkUrl,
       enabled: _interactive,
@@ -578,6 +627,9 @@ class _SeedPressableState extends State<SeedPressable>
           ? _focusNode.requestFocus
           : null,
       label: widget.semanticsLabel,
+      hint: widget.semanticsRole == SemanticsRole.tab
+          ? seedWebDisabledHint(context, _interactive)
+          : null,
       value: widget.semanticsValue,
       validationResult: widget.semanticsValidationResult,
       readOnly: widget.semanticsReadOnly ? true : null,
@@ -597,11 +649,21 @@ class _SeedPressableState extends State<SeedPressable>
           if (!_isHovered &&
               event.kind != PointerDeviceKind.touch &&
               event.kind != PointerDeviceKind.unknown) {
+            if (!_isPressed) _feedbackKind = event.kind;
             setState(() => _isHovered = true);
           }
         },
-        onExit: (_) {
-          if (_isHovered) setState(() => _isHovered = false);
+        onExit: (event) {
+          if (_pressedKey == null &&
+              _tapKind == event.kind &&
+              (event.kind == PointerDeviceKind.mouse ||
+                  event.kind == PointerDeviceKind.trackpad)) {
+            _release();
+          }
+          if (_isHovered) {
+            if (!_isPressed) _feedbackKind = event.kind;
+            setState(() => _isHovered = false);
+          }
         },
         child: FocusableActionDetector(
           enabled: _interactive,
@@ -611,8 +673,6 @@ class _SeedPressableState extends State<SeedPressable>
           mouseCursor: _interactive
               ? SystemMouseCursors.click
               : widget.disabledMouseCursor,
-          onFocusChange: _handleFocusChange,
-
           onShowFocusHighlight: (value) {
             if (mounted) setState(() => _showFocus = value);
           },
@@ -632,11 +692,7 @@ class _SeedPressableState extends State<SeedPressable>
             position: DecorationPosition.foreground,
             decoration: BoxDecoration(
               borderRadius: widget.focusBorderRadius,
-              border:
-                  widget.paintFocusRing &&
-                      _showFocus &&
-                      !_SeedFocusHighlight.instance.usingPointer &&
-                      _interactive
+              border: widget.paintFocusRing && focusVisible
                   ? Border.all(
                       color: context.seedColor.stroke.focusRing,
                       width: 2,
@@ -678,12 +734,11 @@ class _SeedPressableState extends State<SeedPressable>
                       ? _controller
                       : kAlwaysDismissedAnimation,
                   builder: (context, child) {
-                    if (!_scaleEnabled || _childSize == Size.zero) {
-                      return child!;
-                    }
+                    if (!_scaleEnabled) return child!;
                     final targetScale = SeedScaleCalculator.calculateScale(
                       width: _childSize.width,
                       height: _childSize.height,
+                      disableAnimations: _childSize == Size.zero,
                     );
                     return Transform.scale(
                       scale: 1 - (1 - targetScale) * _controller.value,

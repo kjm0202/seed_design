@@ -5,10 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../foundations/colors/seed_color_scheme.dart';
 import '../../foundations/dimensions/seed_dimension.dart';
 import '../../foundations/feedback/seed_scale_feedback.dart';
-import '../../foundations/gradient/seed_gradient.dart';
 import '../../foundations/motion/seed_motion.dart';
 import '../../foundations/radius/seed_radius.dart';
 import '../../theme/seed_theme.dart';
+import '../banner/seed_banner_feedback.dart';
 
 /// Tone options for [SeedCallout].
 enum SeedCalloutTone {
@@ -63,7 +63,7 @@ class SeedCallout extends StatefulWidget {
   /// is supplied, preserving the convenience behavior.
   final bool? showCloseButton;
 
-  /// Optional icon overriding the default tone-based icon.
+  /// Decorative 16dp icon overriding the default tone-based icon.
   final Widget? prefixIcon;
 
   /// Semantic color treatment, default [SeedCalloutTone.neutral].
@@ -154,9 +154,7 @@ class _SeedCalloutState extends State<SeedCallout> {
               }
             : bgColor,
         gradient: tone == SeedCalloutTone.magic
-            ? (isPressed
-                  ? SeedGradients.glowMagicPressed(isDark: colors.isDark)
-                  : SeedGradients.glowMagic(isDark: colors.isDark))
+            ? seedMagicBackground(pressed: isPressed, isDark: colors.isDark)
             : null,
         borderRadius: SeedBorderRadius.r2_5,
       ),
@@ -171,7 +169,15 @@ class _SeedCalloutState extends State<SeedCallout> {
                 if (showIcon || prefixIcon != null) ...[
                   IconTheme(
                     data: IconThemeData(color: iconColor, size: 16.0),
-                    child: prefixIcon ?? _defaultIcon(tone, iconColor),
+                    child: ExcludeSemantics(
+                      child: SizedBox.square(
+                        dimension: SeedDimension.x4,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: prefixIcon ?? _defaultIcon(tone, iconColor),
+                        ),
+                      ),
+                    ),
                   ),
                   const SizedBox(width: SeedDimension.x3),
                 ],
@@ -191,19 +197,25 @@ class _SeedCalloutState extends State<SeedCallout> {
                             alignment: PlaceholderAlignment.middle,
                             child: SeedPressable(
                               enableScale: false,
+                              paintFocusRing: false,
                               semanticsLabel: linkText,
                               semanticsLinkUrl: linkUrl,
                               semanticButton: linkUrl == null,
                               onTap: onLinkTap,
-                              child: Text(
-                                linkText,
-                                // The paragraph's WidgetSpan scales this child.
-                                textScaler: TextScaler.noScaling,
-                                style: typography.t4Regular.copyWith(
-                                  color: fgColor,
-                                  decoration: underlineLink
-                                      ? TextDecoration.underline
-                                      : TextDecoration.none,
+                              builder: (context, _) => seedBannerFocusRing(
+                                context,
+                                radius: SeedBorderRadius.r1,
+                                inside: false,
+                                child: Text(
+                                  linkText,
+                                  // The paragraph's WidgetSpan scales this child.
+                                  textScaler: TextScaler.noScaling,
+                                  style: typography.t4Regular.copyWith(
+                                    color: fgColor,
+                                    decoration: underlineLink
+                                        ? TextDecoration.underline
+                                        : TextDecoration.none,
+                                  ),
                                 ),
                               ),
                             ),
@@ -236,26 +248,31 @@ class _SeedCalloutState extends State<SeedCallout> {
                     SeedLabel.close,
                   ),
                   behavior: HitTestBehavior.opaque,
-                  focusBorderRadius: SeedBorderRadius.r2,
+                  paintFocusRing: false,
                   onTap: widget.open == null || widget.onDismiss != null
                       ? _dismiss
                       : null,
-                  builder: (context, isClosePressed) => AnimatedContainer(
-                    duration: SeedDuration.colorTransition,
-                    curve: SeedCurves.easing,
-                    width: SeedDimension.x10,
-                    height: SeedDimension.x10,
-                    decoration: BoxDecoration(
-                      color: isClosePressed
-                          ? colors.bg.transparentPressed
-                          : colors.bg.transparent,
-                      borderRadius: SeedBorderRadius.r2,
-                    ),
-                    child: Center(
-                      child: Icon(
-                        Icons.close_rounded,
-                        size: SeedDimension.x4,
-                        color: fgColor,
+                  builder: (context, isClosePressed) => seedBannerFocusRing(
+                    context,
+                    radius: SeedBorderRadius.r2,
+                    inside: false,
+                    child: AnimatedContainer(
+                      duration: SeedDuration.colorTransition,
+                      curve: SeedCurves.easing,
+                      width: SeedDimension.x10,
+                      height: SeedDimension.x10,
+                      decoration: BoxDecoration(
+                        color: isClosePressed
+                            ? colors.bg.transparentPressed
+                            : colors.bg.transparent,
+                        borderRadius: SeedBorderRadius.r2,
+                      ),
+                      child: Center(
+                        child: Icon(
+                          Icons.close_rounded,
+                          size: SeedDimension.x4,
+                          color: fgColor,
+                        ),
                       ),
                     ),
                   ),
@@ -269,7 +286,13 @@ class _SeedCalloutState extends State<SeedCallout> {
     if (_isActionable) {
       return SeedPressable(
         onTap: onTap,
-        builder: (context, isPressed) => content(isPressed),
+        paintFocusRing: false,
+        builder: (context, isPressed) => seedBannerFocusRing(
+          context,
+          radius: SeedBorderRadius.r2_5,
+          inside: false,
+          child: content(isPressed),
+        ),
       );
     }
 

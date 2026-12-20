@@ -38,6 +38,99 @@ Future<void> _pumpBar(
 }
 
 void main() {
+  testWidgets(
+    'Cupertino centers 44px buttons and insets a plain action by 16px',
+    (tester) async {
+      const action = Key('plain');
+      await _pumpBar(
+        tester,
+        bar: SeedTopNavigation(
+          leading: SeedTopNavigationIconButton(
+            icon: const Icon(Icons.close),
+            onPressed: () {},
+          ),
+          titleText: 'Title',
+          actions: [
+            SeedTopNavigationIconButton(
+              icon: const Icon(Icons.search),
+              onPressed: () {},
+            ),
+            const SizedBox(key: action, width: 32, height: 24),
+          ],
+        ),
+      );
+      final buttons = find.byType(SeedTopNavigationIconButton);
+      for (final button in [buttons.first, buttons.last]) {
+        expect(tester.getSize(button), const Size(44, 44));
+        expect(tester.getCenter(button).dy, 28);
+      }
+      expect(tester.getRect(find.byKey(action)).right, 352 - 16);
+      expect(tester.getRect(buttons.first).left, 24 + 6);
+    },
+  );
+
+  testWidgets('Cupertino distinguishes grouped icons from plain leading rows', (
+    tester,
+  ) async {
+    const button = SeedTopNavigationIconButton(
+      icon: Icon(Icons.close),
+      onPressed: null,
+    );
+    for (final plain in [false, true]) {
+      await _pumpBar(
+        tester,
+        bar: SeedTopNavigation(
+          leading: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (plain) const SizedBox(width: 24) else button,
+              button,
+            ],
+          ),
+          titleText: _title,
+        ),
+      );
+      final row = find.ancestor(
+        of: find.byType(SeedTopNavigationIconButton).last,
+        matching: find.byType(Row),
+      );
+      expect(tester.getRect(row).left, 24 + (plain ? 16 : 6));
+      expect(tester.getCenter(find.text(_title)).dx, 188);
+    }
+  });
+
+  testWidgets(
+    'custom title inherits the transparent tone and preserves explicit color',
+    (tester) async {
+      for (final color in [null, const Color(0xff123456)]) {
+        await _pumpBar(
+          tester,
+          bar: SeedTopNavigation(
+            tone: SeedTopNavigationButtonTone.transparent,
+            title: Text('Title', style: TextStyle(color: color)),
+          ),
+        );
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.text('Title'),
+        );
+        expect(paragraph.text.style?.color, color ?? SeedPalette.staticWhite);
+      }
+    },
+  );
+
+  testWidgets('empty subtitle keeps the title-only typography', (tester) async {
+    await _pumpBar(
+      tester,
+      bar: const SeedTopNavigation(titleText: 'Title', subtitle: ''),
+    );
+    final title = find.text('Title');
+    expect(
+      tester.widget<Text>(title).style!.fontSize,
+      tester.element(title).seedTypography.t6Bold.fontSize,
+    );
+    expect(find.text(''), findsNothing);
+  });
+
   for (final direction in TextDirection.values) {
     testWidgets(
       'Cupertino title and subtitle keep the safe center in $direction',

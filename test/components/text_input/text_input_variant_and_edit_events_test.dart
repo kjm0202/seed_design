@@ -94,6 +94,41 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('fixed textareas scroll without losing the multiline editor', (
+    tester,
+  ) async {
+    const text = 'one\ntwo\nthree\nfour\nfive\nsix\nseven';
+    for (final composed in [false, true]) {
+      Future<void> pump(bool resize) => tester.pumpWidget(
+        _host(
+          composed
+              ? SeedTextField.textarea(autoResize: resize)
+              : SeedTextInput.textarea(autoResize: resize),
+        ),
+      );
+      await pump(false);
+      final input = find.byType(SeedTextInput);
+      final height = tester.getSize(input).height;
+      await tester.enterText(_editor, text);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(input).height, height);
+      final state = tester.state<EditableTextState>(_editor);
+      expect(state.widget.controller.text, text);
+      final scrollable = find.descendant(
+        of: _editor,
+        matching: find.byType(Scrollable),
+      );
+      expect(
+        tester.state<ScrollableState>(scrollable).position.maxScrollExtent,
+        greaterThan(0),
+      );
+      await pump(true);
+      await tester.pumpAndSettle();
+      expect(tester.state<EditableTextState>(_editor), same(state));
+      expect(tester.getSize(input).height, greaterThan(height));
+    }
+  });
+
   testWidgets('auto-expanding textareas grow and scroll at maxLines', (
     tester,
   ) async {

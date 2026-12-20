@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show PointerDeviceKind;
 import 'dart:math' as math;
 
 import '../../localization/seed_localizations.dart';
@@ -13,6 +14,7 @@ import 'package:flutter/foundation.dart'
 
 import '../../foundations/feedback/seed_control.dart';
 import '../../foundations/feedback/seed_scale_feedback.dart';
+import '../../foundations/feedback/seed_item_highlight.dart';
 import '../../foundations/motion/seed_motion.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -36,6 +38,8 @@ class SeedSelectItem<T> {
     required this.label,
     this.description,
     this.prefixIcon,
+    this.selected = const Icon(Icons.check),
+    this.unselected,
     this.enabled = true,
     this.labelWidget,
     this.textValue,
@@ -64,6 +68,13 @@ class SeedSelectItem<T> {
 
   /// Leading icon displayed before the label.
   final Widget? prefixIcon;
+
+  /// Decorative trailing indicator while selected. Pass null to hide the check.
+  /// Selection itself is determined by [SeedSelect.value] or local state.
+  final Widget? selected;
+
+  /// Decorative trailing indicator while unselected. Defaults to no indicator.
+  final Widget? unselected;
 
   /// Whether this option can be selected; defaults to true.
   final bool enabled;
@@ -129,18 +140,22 @@ class SeedSelect<T> extends StatefulWidget {
     this.value,
     String? placeholder,
     this.prefixIcon,
+    this.suffixIcon = const Icon(Icons.keyboard_arrow_down),
     this.onChanged,
     this.size = SeedInputButtonSize.large,
     this.enabled = true,
     bool? invalid,
     @Deprecated('Use invalid instead.') bool? isError,
     this.readOnly = false,
+    this.required,
+    this.showRequiredIndicator = false,
     this.controlled = false,
     this.matchWidth = true,
     this.menuAlignment = AlignmentDirectional.bottomStart,
     this.menuOffset = const Offset(0, SeedDimension.x2),
     this.side,
-    this.align = SeedOverlayAlign.start,
+    this.align = SeedOverlayAlign.center,
+    this.overflowPadding = SeedDimension.x2,
     this.flip = true,
     this.shift = true,
     this.multiple = false,
@@ -203,6 +218,10 @@ class SeedSelect<T> extends StatefulWidget {
   /// Prefix icon for the trigger.
   final Widget? prefixIcon;
 
+  /// Decorative trigger icon that rotates when the menu opens.
+  /// Pass null to hide the default down chevron.
+  final Widget? suffixIcon;
+
   /// Legacy scalar callback, called with an option as it is selected.
   ///
   /// Prefer [onValueChange] to observe the full selected-value list.
@@ -224,6 +243,13 @@ class SeedSelect<T> extends StatefulWidget {
   /// Whether users can interact without changing selection (default false).
   final bool readOnly;
 
+  /// Whether the trigger is required for accessibility. Defaults to the
+  /// enclosing Field's requirement, or false. Does not install validation.
+  final bool? required;
+
+  /// Whether to show a mark beside [label], independently of [required].
+  final bool showRequiredIndicator;
+
   /// Makes null [value] mean an explicitly empty controlled selection.
   final bool controlled;
 
@@ -244,8 +270,12 @@ class SeedSelect<T> extends StatefulWidget {
   /// Preferred anchored-popup side, when specified.
   final SeedOverlaySide? side;
 
-  /// Alignment of the popup along its chosen [side] (default start).
+  /// Alignment of the popup along its chosen [side] (default center).
   final SeedOverlayAlign align;
+
+  /// Extra safe-area clearance for the anchored popup, 8 logical pixels.
+  /// Custom [menuAlignment] uses Material's compatibility menu instead.
+  final double overflowPadding;
 
   /// Whether the popup can flip sides or shift along the viewport to fit.
   final bool flip, shift;
@@ -317,7 +347,7 @@ class SeedSelect<T> extends StatefulWidget {
   /// Supporting description below the field.
   final String? description;
 
-  /// Validation message displayed in the field.
+  /// Validation message displayed when [invalid] is true.
   final String? errorMessage;
 
   /// Allows clearing a displayed selection (default false).
@@ -379,12 +409,14 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
   final FocusNode _readOnlyFocus = FocusNode();
   final FocusNode _readOnlyVisualFocus = FocusNode();
   bool _showReadOnlyFocus = false;
+  // Keep the overlay mounted when adding or removing the Field wrapper.
+  final _menuKey = GlobalKey();
   final _legacyTriggerKey = GlobalKey();
   double? _legacyTriggerWidth;
   bool _legacyWidthCheckQueued = false;
   bool _legacyBarrierProtected = false;
   int? _triggerPointer;
-  bool _pointerOpenAwaitingKeyboardHighlight = false;
+  bool _awaitingKeyboardHighlight = true;
 
   /// A custom [SeedSelect.menuAlignment] keeps the legacy MenuAnchor, whose
   /// alignment has no equivalent in the official floating placement.
@@ -406,12 +438,10 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
 
   bool get _canEdit => _enabled && !_readOnly;
 
-  bool get _hasFieldDecoration =>
-      widget.label != null ||
-      widget.description != null ||
-      widget.errorMessage != null;
+  String? get _visibleError =>
+      widget.invalid && widget.errorMessage != '' ? widget.errorMessage : null;
 
-  FocusNode get _triggerFocus => _hasFieldDecoration
+  FocusNode get _triggerFocus => widget.label != null
       ? _menuTriggerFocus
       : SeedFieldScope.maybeOf(context)?.focusNode ?? _menuTriggerFocus;
 
@@ -421,7 +451,8 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
 
   bool _reportedOpen = false;
   void _emitOpen(bool open, SeedOverlayDismissReason reason) {
-    if (!open) {
+    // Controlled closes take effect in didUpdateWidget only if accepted.
+    if (!open && widget.open == null) {
       _triggerHeldHighlight = null;
       _pendingOption = null;
       _resetTypeahead();
@@ -432,16 +463,16 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
     widget.onOpenChanged?.call(open, reason);
   }
 
-  late Set<T> _values = Set.of(widget.defaultValue ?? widget.defaultValues);
+  late List<T> _values = List.of(widget.defaultValue ?? widget.defaultValues);
   bool get _selectionControlled =>
       widget.controlled || widget.value != null || widget.values != null;
-  Set<T> get _selectedValues {
+  List<T> get _selectedValues {
     final Iterable<T> selected =
         widget.value ?? widget.values ?? (widget.controlled ? <T>[] : _values);
-    return (widget.multiple ? selected : selected.take(1)).toSet();
+    return (widget.multiple ? selected : selected.take(1)).toList();
   }
 
-  void _changeValues(Set<T> next) {
+  void _changeValues(List<T> next) {
     if (!_selectionControlled) setState(() => _values = next);
     widget.onValueChange?.call(List<T>.unmodifiable(next));
     if (widget.multiple) {
@@ -452,24 +483,28 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
     }
   }
 
-  KeyEventResult _handleOptionKey(int index, KeyEvent event) {
-    if (event is KeyDownEvent && _pointerOpenAwaitingKeyboardHighlight) {
-      // The first Arrow key after a pointer open starts highlighting at
-      // the selected (or first enabled) option.
+  KeyEventResult _handleOptionKey(
+    BuildContext optionContext,
+    int index,
+    KeyEvent event,
+  ) {
+    if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
+        _awaitingKeyboardHighlight) {
+      // A pointer or programmatic open defers highlighting until the first
+      // Arrow key, starting at the selected (or first enabled) option.
       if (event.logicalKey == LogicalKeyboardKey.arrowDown ||
           event.logicalKey == LogicalKeyboardKey.arrowUp) {
-        setState(() => _pointerOpenAwaitingKeyboardHighlight = false);
+        setState(() => _awaitingKeyboardHighlight = false);
         return KeyEventResult.handled;
       }
       if (event.logicalKey == LogicalKeyboardKey.enter ||
           event.logicalKey == LogicalKeyboardKey.space) {
-        _pointerOpenAwaitingKeyboardHighlight = false;
-        _requestOpen(false);
+        _requestOpen(false, reason: SeedOverlayDismissReason.keyboardClose);
         return KeyEventResult.handled;
       }
       if (event.logicalKey == LogicalKeyboardKey.home ||
           event.logicalKey == LogicalKeyboardKey.end) {
-        setState(() => _pointerOpenAwaitingKeyboardHighlight = false);
+        setState(() => _awaitingKeyboardHighlight = false);
       }
     }
     if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.tab) {
@@ -477,19 +512,28 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
       if (shift && !_usesMenuAnchor) {
         setState(() {
           _triggerHeldHighlight = index;
-          _pointerOpenAwaitingKeyboardHighlight = false;
+          _awaitingKeyboardHighlight = false;
         });
         _triggerFocus.requestFocus();
         return KeyEventResult.handled;
       }
-      _leaveMenu(backwards: shift);
+      _leaveMenu(
+        backwards: shift,
+        scope: _usesMenuAnchor
+            ? null
+            : optionContext.getInheritedWidgetOfExactType<SeedOverlayScope>(),
+      );
       return KeyEventResult.handled;
     }
     return _handleTypeahead(event, open: true);
   }
 
-  void _leaveMenu({required bool backwards}) {
-    _requestOpen(false, reason: SeedOverlayDismissReason.focusOut);
+  void _leaveMenu({required bool backwards, SeedOverlayScope? scope}) {
+    if (scope != null) {
+      scope.close(SeedOverlayDismissReason.focusOut);
+    } else {
+      _requestOpen(false, reason: SeedOverlayDismissReason.focusOut);
+    }
     final binding = WidgetsBinding.instance;
     binding.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -580,12 +624,12 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
       if (!item.enabled || !labels[index].startsWith(query)) continue;
       if (selected == null) {
         setState(() {
-          _pointerOpenAwaitingKeyboardHighlight = false;
+          _awaitingKeyboardHighlight = false;
           _triggerHeldHighlight = null;
         });
         _showOption(index);
       } else if (!selected.contains(item.value)) {
-        _changeValues({item.value});
+        _changeValues([item.value]);
       }
       break;
     }
@@ -595,16 +639,24 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
   void _focusOpenMenu() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_menuIsOpen || !_canEdit) return;
+      final selected = _selectedValues.toSet();
+      final index = selected.isEmpty
+          ? -1
+          : _options.items.indexWhere((item) => selected.contains(item.value));
+      if (index >= 0 && !_options.items[index].enabled && !_usesMenuAnchor) {
+        // A disabled selection is the keyboard origin, never a focusable
+        // button. Keep focus on the trigger until navigating away.
+        _triggerHeldHighlight = index;
+        _triggerFocus.requestFocus();
+        _showOption(index, requestFocus: false);
+        return;
+      }
       final enabled = _options.enabled;
       if (enabled.isEmpty) return;
-      final selected = _selectedValues;
-      final index = selected.isEmpty
-          ? enabled.first
-          : enabled.firstWhere(
-              (index) => selected.contains(_options.items[index].value),
-              orElse: () => enabled.first,
-            );
-      _showOption(index, reveal: !_usesMenuAnchor);
+      final target = index >= 0 && _options.items[index].enabled
+          ? index
+          : enabled.first;
+      _showOption(target, reveal: !_usesMenuAnchor);
     });
   }
 
@@ -619,6 +671,10 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
     final int target;
     if (toEnd != null) {
       target = toEnd ? enabled.last : enabled.first;
+    } else if (position == null && current != null) {
+      target = delta! > 0
+          ? enabled.firstWhere((i) => i > current, orElse: () => enabled.first)
+          : enabled.lastWhere((i) => i < current, orElse: () => enabled.last);
     } else {
       target = position == null
           ? enabled.first
@@ -691,7 +747,8 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
     // clear that modality, including after a cancelled pointer gesture.
     final pointerOpen = _triggerPointer != null || seedLastInputWasPointer;
     _triggerPointer = null;
-    _pointerOpenAwaitingKeyboardHighlight = value && pointerOpen;
+    // A rejected close must not turn the next Enter into a selection.
+    if (value) _awaitingKeyboardHighlight = pointerOpen;
     // React's trigger takes focus on press, so closing returns to it rather
     // than to whichever control had focus before.
     if (value && !_usesMenuAnchor) {
@@ -728,6 +785,15 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
         return KeyEventResult.handled;
       }
       if (open && !_usesMenuAnchor) {
+        if (_awaitingKeyboardHighlight &&
+            (vertical ||
+                key == LogicalKeyboardKey.home ||
+                key == LogicalKeyboardKey.end)) {
+          setState(() => _awaitingKeyboardHighlight = false);
+          if (vertical && _triggerHeldHighlight != null) {
+            return KeyEventResult.handled;
+          }
+        }
         if (vertical) {
           _moveHighlight(delta: key == LogicalKeyboardKey.arrowDown ? 1 : -1);
           return KeyEventResult.handled;
@@ -744,6 +810,9 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
           } else if (held != null &&
               _options.enabledPosition.containsKey(held)) {
             _showOption(held);
+            setState(() => _triggerHeldHighlight = null);
+          } else if (held != null) {
+            _showOption(_options.enabled.first);
             setState(() => _triggerHeldHighlight = null);
           } else {
             _focusOpenMenu();
@@ -771,24 +840,34 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
     final items = _options.items;
     if (open &&
         _triggerPointer == null &&
+        !_awaitingKeyboardHighlight &&
         held != null &&
         held < items.length) {
       if (items[held].enabled) _select(items[held].value);
       return;
     }
-    _requestOpen(!open);
+    _requestOpen(
+      !open,
+      reason: open && _triggerPointer == null && !seedLastInputWasPointer
+          ? SeedOverlayDismissReason.keyboardClose
+          : SeedOverlayDismissReason.trigger,
+    );
   }
 
   void _select(T value) {
     if (!_canEdit) return;
     if (widget.multiple) {
-      final next = Set<T>.of(_selectedValues);
-      next.contains(value) ? next.remove(value) : next.add(value);
+      final next = _selectedValues;
+      if (next.contains(value)) {
+        next.removeWhere((entry) => entry == value);
+      } else {
+        next.add(value);
+      }
       _changeValues(next);
     } else {
       final alreadySelected = _selectedValues.contains(value);
       if (!alreadySelected) {
-        _changeValues({value});
+        _changeValues([value]);
       }
       _requestOpen(false, reason: SeedOverlayDismissReason.action);
     }
@@ -822,7 +901,7 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
     _reportedOpen = false;
     _triggerHeldHighlight = null;
     _pendingOption = null;
-    _pointerOpenAwaitingKeyboardHighlight = false;
+    _awaitingKeyboardHighlight = false;
     _resetTypeahead();
     if (_usesMenuAnchor) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -839,12 +918,20 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
   void didUpdateWidget(SeedSelect<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
     _options = _SelectOptions(widget.groups);
-    if (widget.open == false) _pendingOption = null;
+    if (widget.open == false && oldWidget.open == true) {
+      _pendingOption = null;
+      _triggerHeldHighlight = null;
+      _awaitingKeyboardHighlight = true;
+      _resetTypeahead();
+    }
     if (widget.open != null) _reportedOpen = widget.open!;
     _closeUncontrolledWhenLocked();
     if (!_usesMenuAnchor) {
       if (_canEdit && widget.open == true && oldWidget.open != true) {
-        _focusOpenMenu();
+        // The controlled overlay schedules its own show after this build.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.open == true) _focusOpenMenu();
+        });
       }
       return;
     }
@@ -907,22 +994,24 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
     final colors = context.seedColor;
     final typography = context.seedTypography;
     final enabled = _enabled;
-    final selected = _selectedValues;
+    final values = _selectedValues;
+    final selected = values.toSet();
     final entries = [
-      for (final value in selected)
+      for (final value in values)
         SeedSelectSelectedItem(value: value, item: _options.itemFor(value)),
     ];
     final items = [for (final entry in entries) ?entry.item];
     final legacyWidth = widget.matchWidth ? _legacyTriggerWidth : null;
 
     final menu = LayoutBuilder(
+      key: _menuKey,
       builder: (context, constraints) => _usesMenuAnchor
           ? MenuAnchor(
               alignmentOffset: widget.menuOffset,
               crossAxisUnconstrained: false,
               onOpen: () => _legacyBarrierProtected = false,
               onClose: () {
-                _pointerOpenAwaitingKeyboardHighlight = false;
+                _awaitingKeyboardHighlight = false;
                 if (widget.open != false) {
                   _emitOpen(
                     false,
@@ -991,7 +1080,7 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
               align: widget.align,
               menuOffset: widget.menuOffset,
               matchWidth: widget.matchWidth,
-              overflowPadding: SeedDimension.x2,
+              overflowPadding: widget.overflowPadding,
               flip: widget.flip,
               shift: widget.shift,
               controller: _anchored,
@@ -1101,13 +1190,18 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
               ),
             ),
     );
-    if (_hasFieldDecoration) {
+    final error = _visibleError;
+    if (widget.label != null || widget.description != null || error != null) {
+      final field = SeedFieldScope.maybeOf(context);
       return SeedField(
         label: widget.label,
         labelWeight: widget.labelWeight,
+        required: widget.required ?? field?.required ?? false,
+        showRequiredIndicator: widget.showRequiredIndicator,
         helperText: widget.description,
-        errorMessage: widget.errorMessage,
-        focusNode: _menuTriggerFocus,
+        invalid: widget.invalid || (field?.isInvalid ?? false),
+        errorMessage: error,
+        focusNode: _triggerFocus,
         child: menu,
       );
     }
@@ -1150,15 +1244,46 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
     final effectiveSize = _effectiveSize(context);
     final field = SeedFieldScope.maybeOf(context);
     final readOnly = _readOnly;
+    final isRequired = widget.required ?? field?.required ?? false;
+    final label =
+        widget.semanticsLabel ??
+        widget.label ??
+        SeedFieldScope.maybeOf(this.context)?.label;
     final displayValue = _displayValue(entries, items);
     final selectedItem = entries.length == 1 ? entries.single.item : null;
     final placeholder =
         widget._placeholder ??
         SeedLocalizations.label(context, SeedLabel.selectPlaceholder);
+    final validation = widget.invalid || (field?.isInvalid ?? false)
+        ? SemanticsValidationResult.invalid
+        : SemanticsValidationResult.none;
+    final suffix = widget.suffixIcon;
+    // Validation must stay inside the button's semantics boundary even
+    // when the suffix is hidden or the value has a custom builder.
+    Widget? trailing;
+    if (suffix != null ||
+        isRequired ||
+        validation != SemanticsValidationResult.none) {
+      trailing = Semantics(
+        isRequired: isRequired ? true : null,
+        validationResult: validation,
+        child: suffix == null
+            ? const SizedBox.shrink()
+            : AnimatedRotation(
+                turns: open ? 0.5 : 0,
+                duration: open ? SeedDuration.d3 : SeedDuration.d2,
+                curve: SeedCurves.easing,
+                child: _decorativeIcon(
+                  suffix,
+                  effectiveSize == SeedInputButtonSize.large ? 20 : 16,
+                ),
+              ),
+      );
+    }
     final input = SeedInputButton(
       size: widget.size,
       contentScale: true,
-      semanticsLabel: widget.semanticsLabel,
+      semanticsLabel: label,
       // The readonly appearance has no independent focus target.
       focusNode: readOnly
           ? _readOnlyVisualFocus
@@ -1176,20 +1301,13 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
       onClear: () {
         if (!_canEdit || _selectedValues.isEmpty) return;
         _triggerPointer = null;
-        _changeValues({});
+        _changeValues([]);
         widget.onClear?.call();
       },
       placeholder: placeholder,
       prefixIcon: selectedItem?.prefixIcon ?? widget.prefixIcon,
-      suffixIcon: AnimatedRotation(
-        turns: open ? 0.5 : 0,
-        duration: open ? SeedDuration.d3 : SeedDuration.d2,
-        curve: SeedCurves.easing,
-        child: Icon(
-          Icons.keyboard_arrow_down,
-          size: effectiveSize == SeedInputButtonSize.large ? 20 : 16,
-        ),
-      ),
+      showDefaultSuffix: false,
+      suffixIcon: trailing,
       enabled: enabled,
       isError: widget.isError,
       onPressed: toggle,
@@ -1250,6 +1368,8 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
         container: true,
         button: true,
         readOnly: true,
+        isRequired: isRequired ? true : null,
+        validationResult: validation,
         enabled: enabled,
         focusable: enabled,
         focused: focusNode.hasFocus,
@@ -1257,7 +1377,7 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
             ? focusNode.requestFocus
             : null,
         expanded: open,
-        label: widget.semanticsLabel ?? widget.label ?? field?.label,
+        label: label,
         value: displayValue ?? placeholder,
         child: FocusableActionDetector(
           enabled: enabled,
@@ -1393,6 +1513,14 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
     ),
   );
 
+  static Widget _decorativeIcon(Widget icon, double size) => ExcludeSemantics(
+    child: ExcludeFocus(
+      child: IgnorePointer(
+        child: SizedBox.square(dimension: size, child: icon),
+      ),
+    ),
+  );
+
   Widget _buildOption(
     int optionIndex,
     Set<T> selected,
@@ -1403,6 +1531,8 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
   ) {
     final item = _options.items[optionIndex];
     final isSelected = selected.contains(item.value);
+    final indicator = isSelected ? item.selected : item.unselected;
+    final indicatorSize = isLarge ? 14.0 : 12.0;
     final itemEnabled = enabled && item.enabled;
     final canSelect = itemEnabled && !_readOnly;
     final labelStyle = (isLarge ? typography.t5Regular : typography.t4Regular)
@@ -1423,10 +1553,9 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
           onHover: (hovering) {
             if (canSelect &&
                 hovering &&
-                (_pointerOpenAwaitingKeyboardHighlight ||
-                    _triggerHeldHighlight != null)) {
+                (_awaitingKeyboardHighlight || _triggerHeldHighlight != null)) {
               setState(() {
-                _pointerOpenAwaitingKeyboardHighlight = false;
+                _awaitingKeyboardHighlight = false;
                 _triggerHeldHighlight = null;
               });
             }
@@ -1449,6 +1578,7 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
             overlayColor: const WidgetStatePropertyAll(Colors.transparent),
             splashFactory: NoSplash.splashFactory,
             backgroundBuilder: (context, states, child) => _SelectItemHighlight(
+              pressed: states.contains(WidgetState.pressed),
               highlighted:
                   itemEnabled &&
                   // Hover moves focus, so one option is highlighted even
@@ -1456,7 +1586,7 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
                   (states.contains(WidgetState.pressed) ||
                       _triggerHeldHighlight == optionIndex ||
                       (states.contains(WidgetState.focused) &&
-                          !_pointerOpenAwaitingKeyboardHighlight)),
+                          !_awaitingKeyboardHighlight)),
               child: child,
             ),
             foregroundBuilder: (context, states, child) => SeedContentScale(
@@ -1474,13 +1604,15 @@ class _SeedSelectState<T> extends State<SeedSelect<T>> {
                   child: item.prefixIcon!,
                 )
               : null,
-          trailingIcon: isSelected
-              ? Icon(
-                  Icons.check,
-                  color: itemEnabled ? colors.fg.neutral : colors.fg.disabled,
-                  size: isLarge ? 14 : 12,
-                )
-              : null,
+          trailingIcon: indicator == null
+              ? null
+              : IconTheme(
+                  data: IconThemeData(
+                    color: itemEnabled ? colors.fg.neutral : colors.fg.disabled,
+                    size: indicatorSize,
+                  ),
+                  child: _decorativeIcon(indicator, indicatorSize),
+                ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -1540,7 +1672,7 @@ class _SelectOptionFocus extends StatefulWidget {
 
   final int index;
   final Map<int, FocusNode> nodes;
-  final KeyEventResult Function(int, KeyEvent) onKey;
+  final KeyEventResult Function(BuildContext, int, KeyEvent) onKey;
   final Widget Function(FocusNode) builder;
 
   @override
@@ -1551,7 +1683,7 @@ class _SelectOptionFocusState extends State<_SelectOptionFocus>
     with AutomaticKeepAliveClientMixin {
   late final _node = FocusNode(
     debugLabel: 'SeedSelect option',
-    onKeyEvent: (_, event) => widget.onKey(widget.index, event),
+    onKeyEvent: (_, event) => widget.onKey(context, widget.index, event),
   );
 
   @override
@@ -1607,7 +1739,7 @@ class _SelectOptionViewport extends StatefulWidget {
 class _SelectOptionViewportState extends State<_SelectOptionViewport> {
   static const _centerKey = ValueKey('select center sliver');
 
-  // Rows contain an option index, a heading, or null for a group divider.
+  // Lazy options carry their group name even when the heading is offscreen.
   late List<Object?> _rows;
   late List<int> _optionRows;
   int _leadingOptions = 0;
@@ -1640,7 +1772,7 @@ class _SelectOptionViewportState extends State<_SelectOptionViewport> {
       if (group.label case final label?) _rows.add(label);
       for (var i = 0; i < group.count; i++) {
         _optionRows.add(_rows.length);
-        _rows.add(_optionRows.length - 1);
+        _rows.add((index: _optionRows.length - 1, group: group.label));
       }
     }
     _rows.add(const SizedBox(height: SeedDimension.x2));
@@ -1655,8 +1787,11 @@ class _SelectOptionViewportState extends State<_SelectOptionViewport> {
   }
 
   Widget _buildRow(int row) => switch (_rows[row]) {
-    final int index => MergeSemantics(
-      child: IndexedSemantics(index: index, child: widget.option(index)),
+    (index: final int index, group: final String? group) => MergeSemantics(
+      child: IndexedSemantics(
+        index: index,
+        child: Semantics(hint: group, child: widget.option(index)),
+      ),
     ),
     final String label => Semantics(header: true, child: widget.heading(label)),
     final Widget padding => padding,
@@ -1867,37 +2002,72 @@ class _SelectFallbackName extends AttributedString {
 }
 
 /// The official item's `::before`: the pressed color inset by marginX.
-class _SelectItemHighlight extends StatelessWidget {
-  const _SelectItemHighlight({required this.highlighted, this.child});
+class _SelectItemHighlight extends StatefulWidget {
+  const _SelectItemHighlight({
+    required this.highlighted,
+    required this.pressed,
+    this.child,
+  });
 
   final bool highlighted;
+  final bool pressed;
   final Widget? child;
 
   @override
-  Widget build(BuildContext context) => Stack(
-    children: [
-      Positioned.fill(
-        child: AnimatedPadding(
-          padding: EdgeInsets.symmetric(
-            horizontal: highlighted ? SeedDimension.x2 : 0,
-          ),
-          duration: SeedDuration.d3,
-          curve: SeedCurves.easing,
-          child: AnimatedContainer(
-            duration: SeedDuration.colorTransition,
-            curve: SeedCurves.easing,
-            decoration: BoxDecoration(
-              color: highlighted
-                  ? context.seedColor.bg.transparentPressed
-                  : context.seedColor.bg.transparentPressed.withValues(
-                      alpha: 0,
-                    ),
-              borderRadius: SeedBorderRadius.r3,
+  State<_SelectItemHighlight> createState() => _SelectItemHighlightState();
+}
+
+class _SelectItemHighlightState extends State<_SelectItemHighlight> {
+  PointerDeviceKind? _downKind;
+  PointerDeviceKind? _pressKind;
+
+  @override
+  void didUpdateWidget(_SelectItemHighlight oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Keep the initiating pointer for the release transition only. Subsequent
+    // focus changes come from keyboard navigation or mouse hover.
+    if (!oldWidget.pressed) {
+      _pressKind = widget.pressed ? _downKind : null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = seedItemHighlightDuration(
+      context,
+      pointerKind: _pressKind,
+    );
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (event) => _downKind = event.kind,
+      onPointerUp: (_) => _downKind = null,
+      onPointerCancel: (_) => _downKind = null,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: AnimatedPadding(
+              padding: EdgeInsets.symmetric(
+                horizontal: widget.highlighted ? SeedDimension.x2 : 0,
+              ),
+              duration: duration,
+              curve: SeedCurves.easing,
+              child: AnimatedContainer(
+                duration: duration,
+                curve: SeedCurves.easing,
+                decoration: BoxDecoration(
+                  color: widget.highlighted
+                      ? context.seedColor.bg.transparentPressed
+                      : context.seedColor.bg.transparentPressed.withValues(
+                          alpha: 0,
+                        ),
+                  borderRadius: SeedBorderRadius.r3,
+                ),
+              ),
             ),
           ),
-        ),
+          ?widget.child,
+        ],
       ),
-      ?child,
-    ],
-  );
+    );
+  }
 }

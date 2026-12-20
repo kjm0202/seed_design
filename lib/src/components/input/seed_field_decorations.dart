@@ -4,6 +4,17 @@
 // Field.RequiredIndicator glyph.
 import 'package:material_ui/material_ui.dart';
 
+import '../../foundations/dimensions/seed_dimension.dart';
+import '../../foundations/typography/seed_typography.dart';
+
+/// Centers a fixed-size icon on the scaled first line of the footer.
+double fieldIconInset(TextScaler textScaler, TextStyle style) {
+  final height =
+      textScaler.scale(style.fontSize ?? SeedFontSize.t4) *
+      (style.height ?? SeedLineHeight.t4 / SeedFontSize.t4);
+  return height > SeedDimension.x4 ? (height - SeedDimension.x4) / 2 : 0;
+}
+
 /// Paints the official Field required-indicator asterisk on a 6×6 grid.
 class SeedRequiredIndicatorPainter extends CustomPainter {
   /// Paints the 6×6 required asterisk in [color].

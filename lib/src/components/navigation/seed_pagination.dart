@@ -1,5 +1,6 @@
 import '../../localization/seed_localizations.dart';
 
+import 'package:intl/intl.dart' show NumberFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart' show SemanticsRole;
 
@@ -38,6 +39,155 @@ class SeedPageChange {
 
   /// User action or constraint adjustment responsible for the change.
   final SeedPageChangeReason reason;
+}
+
+/// Side of the omitted pages in a [SeedPaginationItem].
+enum SeedPaginationEllipsis {
+  /// Earlier pages.
+  start,
+
+  /// Later pages.
+  end,
+}
+
+/// A page number or an ellipsis, with exactly one non-null field.
+final class SeedPaginationItem {
+  const SeedPaginationItem._(this.page, this.ellipsis);
+
+  /// One-based number to pass to [SeedPaginationModel.goToPage].
+  final int? page;
+
+  /// Which gap this item represents, or null for a page.
+  final SeedPaginationEllipsis? ellipsis;
+}
+
+/// Controlled snapshot of the SEED `usePagination` hook for custom controls.
+///
+/// Recreate this model with the accepted page after each change. Navigation
+/// synchronously calls `onPageChange` with the proposed page, effective previous
+/// page and reason. Disabled and unchanged requests are ignored. Construction
+/// never invokes callbacks. Inspect [constraintChange] for input corrections.
+final class SeedPaginationModel {
+  /// [visibleItemCount] counts both arrows and must be 7 or 9.
+  SeedPaginationModel({
+    required this.totalPages,
+    int page = 1,
+    int visibleItemCount = 9,
+    this.disabled = false,
+    this._onPageChange,
+  }) : _rawPage = page,
+       _slots = visibleItemCount - 2 {
+    if (totalPages < 0) throw ArgumentError.value(totalPages, 'totalPages');
+    if (visibleItemCount != 7 && visibleItemCount != 9) {
+      throw ArgumentError.value(visibleItemCount, 'visibleItemCount');
+    }
+  }
+
+  final int _rawPage, _slots;
+  final ValueChanged<SeedPageChange>? _onPageChange;
+
+  /// Number of pages, possibly zero.
+  final int totalPages;
+
+  /// Whether to ignore navigation requests.
+  final bool disabled;
+
+  int _clamp(int n) => n.clamp(1, totalPages == 0 ? 1 : totalPages);
+
+  /// Effective one-based page, or 1 for an empty result.
+  int get page => _clamp(_rawPage);
+
+  /// Correction from the supplied page, or null when already in range.
+  SeedPageChange? get constraintChange => page == _rawPage
+      ? null
+      : SeedPageChange(
+          page: page,
+          previousPage: _rawPage,
+          reason: SeedPageChangeReason.constraint,
+        );
+
+  /// Numbered and omitted pages in display order, excluding the arrows.
+  late final List<SeedPaginationItem> items = List.unmodifiable(
+    _buildPageNumbers(_slots),
+  );
+
+  /// Whether an earlier page exists, independent of [disabled].
+  bool get hasPreviousPage => page > 1;
+
+  /// Whether a later page exists, independent of [disabled].
+  bool get hasNextPage => page < totalPages;
+
+  /// Requests the nearest valid page to [nextPage].
+  void goToPage(int nextPage) =>
+      _change(nextPage, SeedPageChangeReason.pageItem);
+
+  /// Requests the preceding page if available.
+  void goToPreviousPage() {
+    if (hasPreviousPage) _change(page - 1, SeedPageChangeReason.previous);
+  }
+
+  /// Requests the following page if available.
+  void goToNextPage() {
+    if (hasNextPage) _change(page + 1, SeedPageChangeReason.next);
+  }
+
+  void _change(int requested, SeedPageChangeReason reason) {
+    final next = _clamp(requested);
+    if (disabled || next == page) return;
+    _onPageChange?.call(
+      SeedPageChange(page: next, previousPage: page, reason: reason),
+    );
+  }
+
+  List<SeedPaginationItem> _buildPageNumbers(int slots) {
+    const startGap = SeedPaginationItem._(null, SeedPaginationEllipsis.start);
+    const endGap = SeedPaginationItem._(null, SeedPaginationEllipsis.end);
+    SeedPaginationItem number(int n) => SeedPaginationItem._(n, null);
+    List<SeedPaginationItem> pages(int first, int count) =>
+        List.generate(count, (index) => number(first + index));
+
+    if (totalPages <= slots) {
+      return pages(1, totalPages);
+    }
+
+    // In compact layouts, keep a contiguous window around the current page.
+    // Previous/next remain available without shrinking the 40px controls.
+    if (slots < 5) {
+      final start = (page - (slots - 1) ~/ 2).clamp(1, totalPages - slots + 1);
+      return pages(start, slots);
+    }
+
+    // The official compact layout prioritizes adjacent pages over fixed
+    // endpoints, so selecting an edge page never hides its previous neighbor.
+    if (slots == 5) {
+      if (page <= 3) return [...pages(1, 4), endGap];
+      if (page >= totalPages - 2) {
+        return [startGap, ...pages(totalPages - 3, 4)];
+      }
+      return [startGap, ...pages(page - 1, 3), endGap];
+    }
+
+    final edgeCount = slots - 2;
+    if (page <= edgeCount - 1) {
+      return [...pages(1, edgeCount), endGap, number(totalPages)];
+    }
+    if (page >= totalPages - edgeCount + 2) {
+      return [
+        number(1),
+        startGap,
+        ...pages(totalPages - edgeCount + 1, edgeCount),
+      ];
+    }
+    final middleCount = slots - 4;
+    final start = page - (middleCount - 1) ~/ 2;
+    return [
+      number(1),
+      start == 3 ? number(2) : startGap,
+      ...pages(start, middleCount),
+      start + middleCount == totalPages - 1 ? number(totalPages - 1) : endGap,
+      number(totalPages),
+    ];
+  }
 }
 
 /// Numbered pagination for sequentially browsing pages of content.
@@ -102,7 +252,8 @@ class SeedPagination extends StatefulWidget {
   final ValueChanged<SeedPageChange>? onPageChange;
 
   /// Total slots including previous and next: 7 or 9, as in React.
-  /// Omitted values follow the official breakpoint (9 from 480px).
+  /// Defaults to 9 from a viewport width of 480dp, otherwise 7.
+  /// Narrow parents reduce the count to keep controls at 40dp.
   final int? visibleItemCount;
 
   /// Flutter extension counting page slots only.
@@ -118,6 +269,7 @@ class SeedPagination extends StatefulWidget {
 
   /// [pageLabelBuilder] supplies each page's accessible label, while
   /// [numberFormatter] changes the digits in page links and default labels.
+  /// Korean defaults include thousands separators.
   final String Function(int)? pageLabelBuilder, numberFormatter;
   @override
   /// Creates state that manages an uncontrolled page and clamps page counts.
@@ -134,7 +286,13 @@ class _SeedPaginationState extends State<SeedPagination> {
 
   int get totalPages => widget.totalPages;
   int get _rawPage => widget.page ?? _page;
-  int get currentPage => _rawPage.clamp(1, totalPages < 1 ? 1 : totalPages);
+  // Re-read uncontrolled state for repeated taps within a single frame.
+  SeedPaginationModel get _model => SeedPaginationModel(
+    totalPages: totalPages,
+    page: _rawPage,
+    disabled: widget.disabled,
+    onPageChange: _onPageChange,
+  );
 
   @override
   void initState() {
@@ -152,7 +310,7 @@ class _SeedPaginationState extends State<SeedPagination> {
 
   void _scheduleConstraintCheck() {
     if (_constraintCheckScheduled ||
-        (_lastConstraint == null && _rawPage == currentPage)) {
+        (_lastConstraint == null && _model.constraintChange == null)) {
       return;
     }
     _constraintCheckScheduled = true;
@@ -160,96 +318,29 @@ class _SeedPaginationState extends State<SeedPagination> {
       _constraintCheckScheduled = false;
       if (!mounted) return;
       // The parent may rebuild with different bounds before this frame ends.
-      final previous = _rawPage;
-      final next = currentPage;
-      if (next == previous) {
+      final change = _model.constraintChange;
+      if (change == null) {
         _lastConstraint = null;
         return;
       }
+      final next = change.page;
       if (widget.page == null) {
         _page = next;
         _lastConstraint = null;
       } else {
-        final constraint = (previous, next);
+        final constraint = (change.previousPage, next);
         if (_lastConstraint == constraint) return;
         _lastConstraint = constraint;
       }
       widget.onPageChanged?.call(next);
-      widget.onPageChange?.call(
-        SeedPageChange(
-          page: next,
-          previousPage: previous,
-          reason: SeedPageChangeReason.constraint,
-        ),
-      );
+      widget.onPageChange?.call(change);
     });
   }
 
-  void _change(int next, SeedPageChangeReason reason) {
-    // The arrow can still receive another tap before its disabled state builds.
-    if (widget.disabled || next < 1 || next > totalPages) return;
-    final previous = currentPage;
-    if (next == previous) return;
-    if (widget.currentPage == null) setState(() => _page = next);
-    widget.onPageChanged?.call(next);
-    widget.onPageChange?.call(
-      SeedPageChange(page: next, previousPage: previous, reason: reason),
-    );
-  }
-
-  List<Object> _buildPageNumbers(int slots) {
-    if (totalPages <= slots) {
-      return List.generate(totalPages, (i) => i + 1);
-    }
-
-    // In compact layouts, keep a contiguous window around the current page.
-    // Previous/next remain available without shrinking the 40px controls.
-    if (slots < 5) {
-      final start = (currentPage - (slots - 1) ~/ 2).clamp(
-        1,
-        totalPages - slots + 1,
-      );
-      return List.generate(slots, (index) => start + index);
-    }
-
-    // The official compact layout prioritizes adjacent pages over fixed
-    // endpoints, so selecting an edge page never hides its previous neighbor.
-    if (slots == 5) {
-      if (currentPage <= 3) return [1, 2, 3, 4, '...'];
-      if (currentPage >= totalPages - 2) {
-        return ['...', ...List.generate(4, (index) => totalPages - 3 + index)];
-      }
-      return ['...', currentPage - 1, currentPage, currentPage + 1, '...'];
-    }
-
-    final edgeCount = slots - 2;
-    if (currentPage <= edgeCount - 1) {
-      return [
-        ...List.generate(edgeCount, (index) => index + 1),
-        '...',
-        totalPages,
-      ];
-    }
-    if (currentPage >= totalPages - edgeCount + 2) {
-      return [
-        1,
-        '...',
-        ...List.generate(
-          edgeCount,
-          (index) => totalPages - edgeCount + index + 1,
-        ),
-      ];
-    }
-
-    final middleCount = slots - 4;
-    final start = currentPage - (middleCount - 1) ~/ 2;
-    return [
-      1,
-      start == 3 ? 2 : '...',
-      ...List.generate(middleCount, (index) => start + index),
-      start + middleCount == totalPages - 1 ? totalPages - 1 : '...',
-      totalPages,
-    ];
+  void _onPageChange(SeedPageChange change) {
+    if (widget.page == null) setState(() => _page = change.page);
+    widget.onPageChanged?.call(change.page);
+    widget.onPageChange?.call(change);
   }
 
   @override
@@ -257,7 +348,12 @@ class _SeedPaginationState extends State<SeedPagination> {
     if (totalPages <= 1) return const SizedBox.shrink();
     final colors = context.seedColor;
     final typography = context.seedTypography;
+    final korean = Localizations.maybeLocaleOf(context)?.languageCode == 'ko';
+    final formatter =
+        widget.numberFormatter ??
+        (korean ? NumberFormat.decimalPattern('ko').format : null);
     return Semantics(
+      enabled: !widget.disabled,
       role: SemanticsRole.navigation,
       label:
           widget._semanticsLabel ??
@@ -267,17 +363,20 @@ class _SeedPaginationState extends State<SeedPagination> {
         builder: (context, constraints) {
           const navigationWidth = 2 * _controlSize;
           const slotWidth = _controlSize;
+          final viewport =
+              MediaQuery.maybeSizeOf(context)?.width ?? constraints.maxWidth;
+          final wide =
+              viewport >= 480 && constraints.maxWidth >= 9 * _controlSize;
           final maxVisibleSlots =
               widget.maxVisibleSlots ??
-              (widget.visibleItemCount == null
-                  ? (constraints.maxWidth >= 480 ? 7 : 5)
-                  : widget.visibleItemCount! - 2);
+              (widget.visibleItemCount ?? (wide ? 9 : 7)) - 2;
           final slots = constraints.hasBoundedWidth
               ? ((constraints.maxWidth - navigationWidth) / slotWidth)
                     .floor()
                     .clamp(1, maxVisibleSlots)
               : maxVisibleSlots;
-          final pageItems = _buildPageNumbers(slots);
+          final model = _model;
+          final pageItems = model._buildPageNumbers(slots);
           final content = Row(
             key: _controlsKey,
             mainAxisSize: MainAxisSize.min,
@@ -288,14 +387,15 @@ class _SeedPaginationState extends State<SeedPagination> {
                 context,
                 icon: Icons.chevron_left,
                 label: SeedLocalizations.label(context, SeedLabel.previousPage),
-                enabled: currentPage > 1,
-                onTap: () =>
-                    _change(currentPage - 1, SeedPageChangeReason.previous),
+                enabled: model.hasPreviousPage,
+                onTap: () => _model.goToPreviousPage(),
               ),
               // Page buttons and ellipses
-              ...pageItems.map((item) {
-                if (item is int) {
-                  final isCurrent = item == currentPage;
+              ...pageItems.map((entry) {
+                final item = entry.page;
+                if (item != null) {
+                  final isCurrent = item == model.page;
+                  final formatted = formatter?.call(item) ?? '$item';
                   return SeedPaginationPressable(
                     key: ValueKey(item),
                     enabled: !widget.disabled,
@@ -305,11 +405,8 @@ class _SeedPaginationState extends State<SeedPagination> {
                         SeedLocalizations.label(
                           context,
                           SeedLabel.pageNumber,
-                        ).replaceAll(
-                          '{page}',
-                          '${widget.numberFormatter?.call(item) ?? item}',
-                        ),
-                    onTap: () => _change(item, SeedPageChangeReason.pageItem),
+                        ).replaceAll('{page}', formatted),
+                    onTap: () => _model.goToPage(item),
                     builder: (context, isEngaged) => Container(
                       width: _controlSize,
                       height: _controlSize,
@@ -327,7 +424,7 @@ class _SeedPaginationState extends State<SeedPagination> {
                       ),
                       alignment: Alignment.center,
                       child: Text(
-                        widget.numberFormatter?.call(item) ?? '$item',
+                        formatted,
                         maxLines: 1,
                         softWrap: false,
                         overflow: TextOverflow.ellipsis,
@@ -363,9 +460,8 @@ class _SeedPaginationState extends State<SeedPagination> {
                 context,
                 icon: Icons.chevron_right,
                 label: SeedLocalizations.label(context, SeedLabel.nextPage),
-                enabled: currentPage < totalPages,
-                onTap: () =>
-                    _change(currentPage + 1, SeedPageChangeReason.next),
+                enabled: model.hasNextPage,
+                onTap: () => _model.goToNextPage(),
               ),
             ],
           );

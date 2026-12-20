@@ -5,27 +5,62 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
 
-import '../../support/official_spec.dart';
 import '../../support/seed_test_fonts.dart';
 import '../../support/seed_test_host.dart';
 
 void main() {
   setUpAll(loadSeedTestFonts);
 
-  test('official 3.5.0 recipe has no banner root minimum height', () {
-    expect(officialSeed['tag'], '@seed-design/css@3.5.0');
-    expect(
-      officialSeed['revision'],
-      'c62593c16a87e1bed420745c9b037167435005eb',
+  testWidgets('disabled link owns its tap inside an actionable banner', (
+    tester,
+  ) async {
+    var taps = 0;
+    await _pump(
+      tester,
+      SeedPageBanner(
+        description: 'Banner',
+        linkText: 'Action',
+        onTap: () => taps++,
+      ),
     );
-    final root =
-        officialSeed['components']['page-banner']['base']['enabled']['root'];
-    expect(root, isNot(contains('minHeight')));
-    expect(officialProp('page-banner', 'base', 'root', 'paddingY'), 10);
-    expect(
-      officialProp('page-banner', 'base', 'description', 'lineHeight'),
-      19,
+    await tester.tap(find.text('Action'));
+    await tester.pumpAndSettle();
+    expect(taps, 0);
+    await tester.tap(find.text('Banner'));
+    await tester.pumpAndSettle();
+    expect(taps, 1);
+  });
+
+  testWidgets('link URI and target follow the enlarged line box', (
+    tester,
+  ) async {
+    final uri = Uri.parse('/help');
+    var taps = 0;
+    await _pump(
+      tester,
+      SeedPageBanner(
+        description: 'Banner',
+        prefixIcon: const Icon(Icons.add, semanticLabel: 'Decorative'),
+        linkText: 'Action',
+        linkUrl: uri,
+        onLinkTap: () => taps++,
+      ),
+      textScaler: TextScaler.linear(1.5),
     );
+    final data = tester.getSemantics(_linkPressable()).getSemanticsData();
+    expect(data.flagsCollection.isLink, isTrue);
+    expect(data.flagsCollection.isButton, isFalse);
+    expect(data.linkUrl, uri);
+    expect(find.bySemanticsLabel(RegExp('Decorative')), findsNothing);
+    final target = tester.getRect(_linkPressable());
+    expect(target.height, closeTo(40, 0.01));
+    expect(find.text('Action'), findsOneWidget);
+    expect(
+      tester.getRect(find.text('Action')).left - target.left,
+      closeTo(6.5, 0.01),
+    );
+    await tester.tap(_linkPressable());
+    expect(taps, 1);
   });
 
   group('Single-line layout', () {

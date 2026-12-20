@@ -1,9 +1,26 @@
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:material_ui/material_ui.dart';
 
+import '../../foundations/feedback/seed_scale_feedback.dart';
 import '../../theme/seed_theme.dart';
 import '../layout/seed_avatar.dart';
 import 'avatar_stack_size_scope.dart';
+
+/// Marks a wrapped avatar as responsible for clipping its own artwork.
+///
+/// Use this around a [Builder] or custom wrapper in [SeedAvatarStack.children]
+/// to keep the badge visible and tappable outside the artwork circle.
+/// The cell still uses the stack diameter.
+class SeedAvatarStackItem extends StatelessWidget {
+  /// Creates a stack cell without an extra circular clip.
+  const SeedAvatarStackItem({super.key, required this.child});
+
+  /// The wrapped avatar.
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => child;
+}
 
 /// Avatar Stack component of SEED Design System.
 ///
@@ -39,6 +56,19 @@ class SeedAvatarStack extends StatelessWidget {
     this.overflowBadge,
     this.strokeColor,
   });
+
+  // Keep circular clipping for arbitrary content. An avatar under a gesture
+  // or semantics wrapper already clips its artwork independently of its badge.
+  static bool _wrapsAvatar(Widget? child) => switch (child) {
+    SeedAvatar() || SeedAvatarStackItem() => true,
+    InkResponse() => _wrapsAvatar(child.child),
+    GestureDetector() => _wrapsAvatar(child.child),
+    SeedPressable() => _wrapsAvatar(child.child),
+    Focus() => _wrapsAvatar(child.child),
+    ProxyWidget() => _wrapsAvatar(child.child),
+    SingleChildRenderObjectWidget() => _wrapsAvatar(child.child),
+    _ => false,
+  };
 
   double get _gap {
     switch (size.dimension.toInt()) {
@@ -127,7 +157,9 @@ class SeedAvatarStack extends StatelessWidget {
                     ? item
                     : SizedBox.square(
                         dimension: diameter,
-                        child: ClipOval(child: item),
+                        child: _wrapsAvatar(item)
+                            ? item
+                            : ClipOval(child: item),
                       ),
               ),
             if (remaining > 0)

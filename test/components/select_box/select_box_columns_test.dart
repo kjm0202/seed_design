@@ -6,6 +6,34 @@ import 'package:seed_design/seed_design.dart';
 import '../../support/seed_test_host.dart';
 
 void main() {
+  testWidgets('a stretched horizontal trigger centers above its footer', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      seedAppSized(
+        const SeedSelectBoxGroup(
+          columns: 2,
+          children: [
+            SeedSelectBox(
+              title: 'A',
+              layout: SeedSelectBoxLayout.horizontal,
+              footerVisibility: SeedSelectBoxFooterVisibility.always,
+              footer: SizedBox(key: ValueKey('footer'), height: 24),
+            ),
+            SeedSelectBox(title: 'B', customContent: SizedBox(height: 100)),
+          ],
+        ),
+      ),
+    );
+    final card = tester.getRect(find.byType(SeedSelectBox).first);
+    final footer = tester.getRect(find.byKey(const ValueKey('footer')));
+    expect(footer.bottom, card.bottom);
+    expect(
+      tester.getCenter(find.text('A')).dy,
+      closeTo((card.top + footer.top) / 2, 0.01),
+    );
+  });
+
   testWidgets('overflowing cards and dynamic content share a finite height', (
     tester,
   ) async {

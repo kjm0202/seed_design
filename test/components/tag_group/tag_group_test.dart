@@ -1,6 +1,3 @@
-import 'dart:convert';
-
-import 'package:flutter/foundation.dart' show debugPrintSynchronously;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,11 +5,6 @@ import 'package:seed_design/seed_design.dart';
 
 import '../../support/seed_test_fonts.dart';
 import '../../support/seed_test_host.dart';
-
-// Phase4 continuation: public SeedTagGroup without the Flutter example shell.
-// NEW axes not in earlier 240: width96/320/600, text scale3 and explicit
-// SeedTagItem.semanticsLabel override, including its zero-width rescue path.
-// Default observational mode GREEN; opt-in strict React-style policy RED.
 
 const _labels = ['광고', '끌올 3시간 전', '서초4동'];
 
@@ -57,46 +49,60 @@ Widget _host({
   ),
 );
 
-Widget _screen(
-  double width,
-  SeedTagGroupSize size,
-  double scale,
-  bool override,
-) {
-  return MaterialApp(
-    theme: SeedThemeData.light(fontFamily: seedTestFontFamily).toThemeData(),
-    home: Scaffold(
-      body: MediaQuery(
-        data: MediaQueryData(textScaler: TextScaler.linear(scale)),
-        child: Align(
-          alignment: Alignment.topLeft,
-          child: SizedBox(
-            width: width,
-            child: SeedTagGroup(
-              key: const Key('phase4b-tags'),
-              size: size,
-              truncate: true,
-              items: [
-                SeedTagItem(
-                  label: _labels[0],
-                  suffix: const Icon(Icons.campaign),
-                  semanticsLabel: override ? '광고 메타데이터' : null,
-                ),
-                SeedTagItem(label: _labels[1]),
-                SeedTagItem(
-                  label: _labels[2],
-                  icon: const Icon(Icons.location_on),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
 void main() {
+  testWidgets('rich labels keep their spans when truncated', (tester) async {
+    const span = TextSpan(text: 'A rather long styled location name');
+    const key = ValueKey('label');
+    await tester.pumpWidget(
+      seedAppSized(
+        SeedTagGroup(
+          truncate: true,
+          items: [
+            SeedTagItem(
+              label: 'Location',
+              labelWidget: RichText(key: key, text: span),
+            ),
+          ],
+        ),
+        width: 96,
+      ),
+    );
+    final paragraph = tester.renderObject<RenderParagraph>(find.byKey(key));
+    expect(paragraph.text, span);
+    expect(paragraph.maxLines, 1);
+    expect(paragraph.overflow, TextOverflow.ellipsis);
+    expect(paragraph.didExceedMaxLines, true);
+  });
+
+  testWidgets(
+    'custom text truncates to one line without repeating decorative icons',
+    (tester) async {
+      const text = 'A long location label with spaces';
+      await tester.pumpWidget(
+        seedAppSized(
+          const SeedTagGroup(
+            truncate: true,
+            items: [
+              SeedTagItem(
+                label: 'Location',
+                semanticsLabel: 'Location',
+                labelWidget: Text(text),
+                icon: Icon(Icons.place, semanticLabel: 'Location'),
+                suffix: Icon(Icons.star, semanticLabel: 'Location'),
+              ),
+            ],
+          ),
+          width: 110,
+        ),
+      );
+      final paragraph = tester.renderObject<RenderParagraph>(find.text(text));
+      expect(paragraph.maxLines, 1);
+      expect(paragraph.overflow, TextOverflow.ellipsis);
+      expect(paragraph.didExceedMaxLines, true);
+      expect(find.bySemanticsLabel('Location'), findsOneWidget);
+    },
+  );
+
   setUpAll(loadSeedTestFonts);
   for (final size in SeedTagGroupSize.values) {
     for (final width in [220.0, 400.0]) {
@@ -190,74 +196,52 @@ void main() {
   group('semantics label', () {
     setUpAll(loadSeedTestFonts);
 
-    testWidgets('TagGroup width, scale and semanticsLabel cases', (
-      tester,
-    ) async {
-      final semanticsHandle = tester.ensureSemantics();
-      try {
-        var cases = 0;
+    testWidgets(
+      'layout preserves each spoken label at narrow and scaled widths',
+      (tester) async {
         for (final size in [SeedTagGroupSize.t2, SeedTagGroupSize.t4]) {
           for (final width in [96.0, 320.0, 600.0]) {
             for (final scale in [1.0, 2.0, 3.0]) {
-              for (final override in [false, true]) {
-                await tester.pumpWidget(_screen(width, size, scale, override));
-                final group = find.byKey(const Key('phase4b-tags'));
-                final label = find.descendant(
-                  of: group,
-                  matching: find.text(_labels[0]),
+              for (final label in [null, '광고 메타데이터']) {
+                await tester.pumpWidget(
+                  _host(
+                    width: width,
+                    size: size,
+                    scale: scale,
+                    semanticsLabel: label,
+                  ),
                 );
-                expect(label, findsOneWidget);
-                final textWidth = tester.getSize(label).width;
-                final paragraph = tester.renderObject<RenderParagraph>(label);
-                final semantics =
-                    tester
-                        .binding
-                        // ignore: deprecated_member_use
-                        .pipelineOwner
-                        .semanticsOwner
-                        ?.rootSemanticsNode
-                        ?.toStringDeep() ??
-                    '';
-                final observed = {
-                  'size': size.name,
-                  'width': width,
-                  'scale': scale,
-                  'semanticsOverride': override,
-                  'labelTextWidth': textWidth,
-                  'overflow': paragraph.didExceedMaxLines,
-                  'hasOriginalAX': semantics.contains(_labels[0]),
-                  'hasOverrideAX': semantics.contains('광고 메타데이터'),
-                  'groupWidth': tester.getSize(group).width,
-                };
-                // No screenshot/click derived verdicts; measured public RenderParagraph + AX.
-                debugPrintSynchronously(
-                  'PHASE4B_TAG_CONTRACT ${jsonEncode(observed)}',
-                );
-                expect(textWidth, greaterThanOrEqualTo(0));
+                final group = find.byType(SeedTagGroup);
                 expect(
                   tester.getSize(group).width,
                   lessThanOrEqualTo(width + .1),
                 );
-                if (override) expect(observed['hasOverrideAX'], isTrue);
-                if (width == 600 && scale == 1) {
-                  // Official React 220px demo renders all three short labels
-                  // completely; a 600px group cannot legitimately clip them.
+                for (final name in [
+                  label ?? _labels.first,
+                  ..._labels.skip(1),
+                ]) {
                   expect(
-                    paragraph.didExceedMaxLines,
-                    isFalse,
-                    reason: 'React-visible short tag at abundant width',
+                    find.bySemanticsLabel(name),
+                    findsOneWidget,
+                    reason: '$size at width $width and scale $scale',
                   );
                 }
-                cases++;
+                if (width == 600 && scale == 1) {
+                  for (final text in _labels) {
+                    expect(
+                      tester
+                          .renderObject<RenderParagraph>(find.text(text))
+                          .didExceedMaxLines,
+                      isFalse,
+                    );
+                  }
+                }
               }
             }
           }
         }
-        expect(cases, 36);
-      } finally {
-        semanticsHandle.dispose();
-      }
-    });
+      },
+    );
   });
 
   group('wrapping', () {
@@ -355,6 +339,9 @@ void main() {
     testWidgets(
       'tag truncation remeasures resized separators and preserves fixed tags',
       (tester) async {
+        // The flexible tag must already be truncated before the separator grows.
+        const longLabel =
+            'A long label that needs truncation even at first layout';
         var separatorWidth = 20.0;
         late StateSetter update;
         await tester.pumpWidget(
@@ -369,7 +356,7 @@ void main() {
                     separatorWidget: SizedBox(width: separatorWidth),
                     items: const [
                       SeedTagItem(label: 'Fixed', flexShrink: 0),
-                      SeedTagItem(label: 'A long label to truncate'),
+                      SeedTagItem(label: longLabel),
                     ],
                   ),
                 );
@@ -378,14 +365,13 @@ void main() {
           ),
         );
         final fixedWidth = tester.getSize(find.text('Fixed')).width;
-        final longWidth = tester
-            .getSize(find.text('A long label to truncate'))
-            .width;
+        final longWidth = tester.getSize(find.text(longLabel)).width;
+        expect(longWidth, closeTo(180 - fixedWidth - separatorWidth, .01));
         update(() => separatorWidth = 70);
         await tester.pump();
         expect(tester.getSize(find.text('Fixed')).width, fixedWidth);
         expect(
-          tester.getSize(find.text('A long label to truncate')).width,
+          tester.getSize(find.text(longLabel)).width,
           closeTo(longWidth - 50, .01),
         );
         expect(

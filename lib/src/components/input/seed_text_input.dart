@@ -140,6 +140,7 @@ class SeedTextInput extends StatefulWidget {
   // Preserve the default of 1 without capping legacy autoResize calls.
   static const _implicitMaxLines = -1;
   final bool _hasExplicitMaxLines;
+  final bool _isTextarea;
 
   int? get _editableMaxLines =>
       autoResize && !_hasExplicitMaxLines ? null : maxLines;
@@ -338,6 +339,7 @@ class SeedTextInput extends StatefulWidget {
     this.maxHeight,
     this.semanticsLabel,
   }) : maxLines = maxLines == _implicitMaxLines ? 1 : maxLines,
+       _isTextarea = false,
        _hasExplicitMaxLines = maxLines != _implicitMaxLines,
        hasError = invalid ?? hasError ?? false,
        assert(invalid == null || hasError == null),
@@ -355,7 +357,8 @@ class SeedTextInput extends StatefulWidget {
 
   /// Creates a multiline textarea input that auto-resizes by default,
   /// matching React's `<TextFieldTextarea>`.
-  /// Creates the React TextFieldTextarea counterpart with multiline editing.
+  /// With [autoResize] off and no explicit line or height bounds, content
+  /// scrolls within the default multiline height.
   /// Unlike the default constructor, [maxLines] defaults to null,
   /// [keyboardType] to multiline and [autoResize] to true. Remaining properties
   /// have the same controlled/uncontrolled, callback and Flutter option rules.
@@ -419,7 +422,8 @@ class SeedTextInput extends StatefulWidget {
     this.autoResize = true,
     this.maxHeight,
     this.semanticsLabel,
-  }) : _hasExplicitMaxLines = true,
+  }) : _isTextarea = true,
+       _hasExplicitMaxLines = true,
        hasError = invalid ?? hasError ?? false,
        assert(invalid == null || hasError == null),
        hintText = placeholder ?? hintText,
@@ -677,9 +681,11 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
     final double strokeWidth = showFocusStroke || hasError ? 2 : 1;
     final double underlinePaddingY = isLarge ? 8.0 : 6.0;
     final double multilinePaddingY = isLarge ? 14.0 : 12.0;
-    final double minHeight = isSingleLine
+    // The underline root uses a content-box minimum with padding outside it.
+    final double baseHeight = isSingleLine
         ? (isOutline ? (isLarge ? 52.0 : 40.0) : (isLarge ? 40.0 : 34.0))
-        : (isLarge ? 94.0 : 82.0) + (isOutline ? 0 : 2 * underlinePaddingY);
+        : (isLarge ? 94.0 : 82.0);
+    final minHeight = baseHeight + (isOutline ? 0.0 : 2 * underlinePaddingY);
     final double paddingY = isSingleLine
         ? (isOutline ? 6.0 : underlinePaddingY)
         : multilinePaddingY + (isOutline ? 0 : underlinePaddingY);
@@ -779,12 +785,19 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
           : SemanticsValidationResult.none,
       child: fieldWidget,
     );
-    if (widget.maxHeight != null) {
-      fieldWidget = ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: widget.maxHeight!),
-        child: fieldWidget,
-      );
-    }
+    // Keep the multiline keyboard and scroll excess text inside the editor.
+    final fixedTextarea =
+        widget._isTextarea &&
+        widget.inputBuilder == null &&
+        !widget.autoResize &&
+        maxLines == null &&
+        minLines == null;
+    final heightLimit =
+        widget.maxHeight ?? (fixedTextarea ? minHeight - 2 * paddingY : null);
+    fieldWidget = ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: heightLimit ?? double.infinity),
+      child: fieldWidget,
+    );
 
     final container = AnimatedContainer(
       duration: SeedDuration.d2,
@@ -804,10 +817,6 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
       ),
       child: Row(
         children: [
-          if (widget.prefixText != null) ...[
-            Text(widget.prefixText!, style: affixTextStyle),
-            SizedBox(width: gap),
-          ],
           if (widget.prefixIcon != null) ...[
             IconTheme(
               data: IconThemeData(
@@ -816,6 +825,10 @@ class _SeedTextInputState extends State<SeedTextInput> with RestorationMixin {
               ),
               child: widget.prefixIcon!,
             ),
+            SizedBox(width: gap),
+          ],
+          if (widget.prefixText != null) ...[
+            Text(widget.prefixText!, style: affixTextStyle),
             SizedBox(width: gap),
           ],
           Expanded(

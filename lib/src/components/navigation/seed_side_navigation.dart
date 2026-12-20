@@ -1,5 +1,4 @@
-import '../../localization/seed_localizations.dart';
-
+import 'dart:math' as math;
 import 'dart:ui' show SemanticsRole;
 
 import 'package:material_ui/material_ui.dart';
@@ -10,12 +9,13 @@ import '../../foundations/dimensions/seed_dimension.dart';
 import '../../foundations/feedback/seed_scale_feedback.dart';
 import '../../foundations/radius/seed_radius.dart';
 import '../../foundations/typography/seed_typography.dart';
+import '../../localization/seed_localizations.dart';
 import '../../theme/seed_theme.dart';
 import '../feedback/seed_help_bubble.dart';
 import '../overlay/seed_anchored_overlay.dart';
 import '../badge/seed_badge.dart';
+import '../layout/scroll_focus_reveal.dart';
 import '../layout/seed_divider.dart';
-import '../layout/seed_scroll_fog.dart';
 import '../overlay/seed_menu.dart' show SeedMenuSize;
 import 'seed_navigation_menu.dart';
 
@@ -159,12 +159,22 @@ class SeedSideNavigationContextValue {
   const SeedSideNavigationContextValue._(
     this.collapsed,
     this._readCollapsed,
-    this._setCollapsed,
-  );
+    this._setCollapsed, {
+    required this.transitioning,
+    this._owner,
+  });
 
   /// Whether the side navigation is collapsed to its icon-only width.
   final bool collapsed;
 
+  /// Whether the navigation is animating its width.
+  ///
+  /// Headers and footers see the local transition immediately. Outside a
+  /// navigation, a provider reflects its participating roots after layout.
+  /// A provider with no navigation, or a rejected request, stays idle.
+  final bool transitioning;
+
+  final _SeedSideNavigationProviderState? _owner;
   final bool Function() _readCollapsed;
   final ValueChanged<bool> _setCollapsed;
 
@@ -184,7 +194,9 @@ class _SeedSideNavigationScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(_SeedSideNavigationScope oldWidget) =>
-      value.collapsed != oldWidget.value.collapsed;
+      value.collapsed != oldWidget.value.collapsed ||
+      value.transitioning != oldWidget.value.transitioning ||
+      value._owner != oldWidget.value._owner;
 }
 
 /// The official `SideNavigation.Provider`: owns the collapsed state above a
@@ -249,6 +261,24 @@ class _SeedSideNavigationProviderState
   late bool _uncontrolled = widget.defaultCollapsed;
 
   bool get _collapsed => widget.collapsed ?? _uncontrolled;
+  final _moving = <_SeedSideNavigationState>{};
+  bool _transitioning = false;
+
+  // Several roots may follow the same provider. Publish their aggregate
+  // after the frame, once all moves, reversals and removals are known.
+  void _track(_SeedSideNavigationState root, bool moving) {
+    if (moving) {
+      _moving.add(root);
+    } else {
+      _moving.remove(root);
+    }
+    if (_transitioning == _moving.isNotEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _transitioning != _moving.isNotEmpty) {
+        setState(() => _transitioning = _moving.isNotEmpty);
+      }
+    });
+  }
 
   void _setCollapsed(bool next) {
     if (next == _collapsed) return;
@@ -262,6 +292,8 @@ class _SeedSideNavigationProviderState
       _collapsed,
       () => _collapsed,
       _setCollapsed,
+      transitioning: _transitioning,
+      owner: this,
     ),
     child: widget.child,
   );
@@ -312,6 +344,7 @@ class SeedSideNavigation extends StatefulWidget {
     super.key,
     this.header,
     this.footer,
+    this.semanticsLabel,
     required this.groups,
     this.selectedId,
     bool? collapsed,
@@ -338,6 +371,10 @@ class SeedSideNavigation extends StatefulWidget {
 
   /// Footer widget (external links, settings, help).
   final Widget? footer;
+
+  /// Accessible name of the navigation landmark (React `aria-label`).
+  /// Use distinct names when more than one navigation is present.
+  final String? semanticsLabel;
 
   /// Navigation item groups.
   final List<SeedSideNavGroup> groups;
@@ -399,7 +436,8 @@ class SeedSideNavigation extends StatefulWidget {
   State<SeedSideNavigation> createState() => _SeedSideNavigationState();
 }
 
-class _SeedSideNavigationState extends State<SeedSideNavigation> {
+class _SeedSideNavigationState extends State<SeedSideNavigation>
+    with SingleTickerProviderStateMixin {
   // A false entry records a manual close for the current selection.
   final Map<String, bool> _itemExpansion = {};
   final Set<String> _knownItemIds = {};
@@ -407,8 +445,17 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
   late bool _uncontrolledCollapsed = widget.defaultCollapsed;
   bool _scrolled = false;
   bool? _previousCollapsed;
-  double? _previousWidth;
-  bool _transitioning = false;
+  _SeedSideNavigationProviderState? _tracking;
+  late final _width = AnimationController(
+    vsync: this,
+    value: 1,
+    duration: const Duration(milliseconds: 200),
+  );
+  final _extent = Tween<double>();
+  bool get _transitioning => _width.isAnimating;
+  double get _animatedWidth =>
+      _extent.transform(Curves.easeInOut.transform(_width.value));
+
   // Open collapsed-sidebar flyout (SeedNavigationMenu value).
   String? _flyout;
 
@@ -437,11 +484,13 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
     if (oldWidget.selectedId != widget.selectedId) {
       _itemExpansion.removeWhere((_, expanded) => !expanded);
     }
-    _syncItemState();
+    _syncItemState(previous: oldWidget);
   }
 
   @override
   void dispose() {
+    _tracking?._track(this, false);
+    _width.dispose();
     _scrollController.removeListener(_updateScrolled);
     _scrollController.dispose();
     super.dispose();
@@ -454,7 +503,7 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
     }
   }
 
-  void _syncItemState() {
+  void _syncItemState({SeedSideNavigation? previous}) {
     final currentIds = <String>{};
     final selectedId = widget.selectedId;
     String? availableFlyout;
@@ -469,9 +518,19 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
             item.subItems?.any((sub) => sub.id == selectedId) == true) {
           _itemExpansion[item.id] = true;
         }
-        if (item.id == _flyout &&
-            item.isEnabled &&
-            item.subItems?.isNotEmpty == true) {
+        if (item.id == _flyout && item.isEnabled && item.subItems != null) {
+          // Clear a stale flyout if its last destination was removed. An
+          // explicitly empty group still owns a label-only flyout.
+          if (item.subItems!.isEmpty &&
+              previous != null &&
+              previous.groups.any(
+                (group) => group.items.any(
+                  (old) =>
+                      old.id == item.id && old.subItems?.isNotEmpty == true,
+                ),
+              )) {
+            continue;
+          }
           availableFlyout = item.id;
         }
       }
@@ -509,6 +568,34 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
     widget.onCollapsedChanged?.call(next);
   }
 
+  // Only width changes gate flyouts. Retarget from the actual intermediate
+  // width so reversing before the first tick also settles immediately.
+  void _syncWidth(double target, bool reduceMotion) {
+    if (reduceMotion || _extent.end == null) {
+      _width.stop();
+      _extent.begin = _extent.end = target;
+    } else if (_extent.end != target) {
+      final start = _animatedWidth;
+      _extent.begin = start;
+      _extent.end = target;
+      if (start == target) {
+        _width.stop();
+      } else {
+        _width.forward(from: 0).then((_) {
+          if (mounted && !_transitioning) setState(() {});
+        });
+      }
+    }
+    final owner = _transitioning && widget._isCollapsed == null
+        ? _provider?._owner
+        : null;
+    if (_tracking != owner) {
+      _tracking?._track(this, false);
+      _tracking = owner;
+      _tracking?._track(this, true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.seedColor;
@@ -516,13 +603,14 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
     final currentWidth = _collapsed ? widget.collapsedWidth : widget.width;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     // The registry installs collapsed overlays only after the root transition.
-    if (reduceMotion || !_collapsed) {
-      _transitioning = false;
-    } else if (_previousCollapsed == false) {
-      _transitioning = _previousWidth != currentWidth;
+    if (!_collapsed && _previousCollapsed == true && !_transitioning) {
+      // The registry remounts collapsibles after switching to flyouts.
+      _knownItemIds.clear();
+      _itemExpansion.clear();
+      _syncItemState();
     }
+    _syncWidth(currentWidth, reduceMotion);
     _previousCollapsed = _collapsed;
-    _previousWidth = currentWidth;
     // A flyout does not survive leaving collapsed mode.
     if (!_collapsed) _flyout = null;
     final rtl = Directionality.of(context) == TextDirection.rtl;
@@ -545,19 +633,54 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
         _collapsed,
         () => _collapsed,
         _requestCollapsed,
+        transitioning: _transitioning,
       ),
-      child: _buildNavigation(
-        context,
-        colors: colors,
-        typography: typography,
-        currentWidth: currentWidth,
-        reduceMotion: reduceMotion,
-        rtl: rtl,
-        hasCollapseTrigger: hasCollapseTrigger,
-        effectiveBgColor: effectiveBgColor,
+      child: AnimatedBuilder(
+        animation: _width,
+        builder: (context, child) =>
+            SizedBox(width: _animatedWidth, child: child),
+        child: FocusTraversalGroup(
+          child: _buildNavigation(
+            context,
+            colors: colors,
+            typography: typography,
+            currentWidth: currentWidth,
+            reduceMotion: reduceMotion,
+            rtl: rtl,
+            hasCollapseTrigger: hasCollapseTrigger,
+            effectiveBgColor: effectiveBgColor,
+          ),
+        ),
       ),
     );
   }
+
+  static const _fadeHeight = 24.0;
+
+  // Fade the content itself so a transparent sidebar still shows its parent.
+  Widget _maskedContent(Widget child) => ShaderMask(
+    blendMode: BlendMode.dstIn,
+    shaderCallback: (bounds) =>
+        const LinearGradient(
+          begin: Alignment.bottomCenter,
+          end: Alignment.topCenter,
+          colors: [Colors.transparent, Colors.black],
+        ).createShader(
+          Rect.fromLTWH(
+            0,
+            bounds.height - _fadeHeight,
+            bounds.width,
+            _fadeHeight,
+          ),
+        ),
+    child: NotificationListener<ScrollMetricsNotification>(
+      onNotification: (notification) {
+        if (notification.depth == 0) _updateScrolled();
+        return false;
+      },
+      child: FocusTraversalGroup(child: child),
+    ),
+  );
 
   Widget _buildNavigation(
     BuildContext context, {
@@ -569,18 +692,48 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
     required bool hasCollapseTrigger,
     required Color effectiveBgColor,
   }) {
+    Widget groupContent(SeedSideNavGroup group) {
+      final keyedIds = <String>{};
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (group.label != null)
+            _SeedSideNavPanel(
+              expanded: !_collapsed,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: SeedDimension.x1_5,
+                ),
+                child: Text(
+                  group.label!,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: typography.t4Bold.copyWith(
+                    color: colors.fg.neutralMuted,
+                  ),
+                ),
+              ),
+            ),
+          for (final item in group.items)
+            KeyedSubtree(
+              key: _itemKey(item.id, keyedIds),
+              child: _buildMenuItem(context, item, colors),
+            ),
+        ],
+      );
+    }
+
     return Semantics(
       container: true,
       role: SemanticsRole.navigation,
+      label: widget.semanticsLabel,
       child: AnimatedContainer(
         duration: reduceMotion
             ? Duration.zero
             : const Duration(milliseconds: 200),
-        onEnd: _transitioning
-            ? () => setState(() => _transitioning = false)
-            : null,
         curve: Curves.easeInOut,
-        width: currentWidth,
         decoration: BoxDecoration(
           color: effectiveBgColor,
           border:
@@ -616,7 +769,9 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
                             ),
                             child: Align(
                               alignment: AlignmentDirectional.centerStart,
-                              child: !_collapsed && widget.header != null
+                              child:
+                                  (!_collapsed || !hasCollapseTrigger) &&
+                                      widget.header != null
                                   ? widget.header!
                                   : const SizedBox.shrink(),
                             ),
@@ -684,56 +839,34 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
                     size: SeedMenuSize.responsive,
                     child: Stack(
                       children: [
-                        NotificationListener<ScrollMetricsNotification>(
-                          onNotification: (notification) {
-                            if (notification.depth == 0) _updateScrolled();
-                            return false;
-                          },
-                          child: ListView.separated(
+                        _maskedContent(
+                          SingleChildScrollView(
                             controller: _scrollController,
-                            padding: const EdgeInsets.fromLTRB(0, 8, 0, 24),
-                            itemCount: widget.groups.length,
-                            separatorBuilder: (_, _) => SizedBox(
-                              height: _collapsed ? 0 : SeedDimension.x2,
+                            padding: const EdgeInsets.fromLTRB(
+                              0,
+                              8,
+                              0,
+                              _fadeHeight,
                             ),
-                            itemBuilder: (context, groupIndex) {
-                              final group = widget.groups[groupIndex];
-                              final keyedIds = <String>{};
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                            child: ScrollFocusReveal(
+                              bottom: _fadeHeight,
+                              // Keep the first and last group reachable even
+                              // when returning from a pinned action.
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  if (group.label != null)
-                                    _SeedSideNavPanel(
-                                      expanded: !_collapsed,
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 14,
-                                          vertical: SeedDimension.x1_5,
-                                        ),
-                                        child: Text(
-                                          group.label!,
-                                          maxLines: 1,
-                                          softWrap: false,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: typography.t4Bold.copyWith(
-                                            color: colors.fg.neutralMuted,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  for (final item in group.items)
-                                    KeyedSubtree(
-                                      key: _itemKey(item.id, keyedIds),
-                                      child: _buildMenuItem(
-                                        context,
-                                        item,
-                                        colors,
-                                        typography,
-                                      ),
-                                    ),
+                                  for (
+                                    var i = 0;
+                                    i < widget.groups.length;
+                                    i++
+                                  ) ...[
+                                    if (i > 0 && !_collapsed)
+                                      const SizedBox(height: SeedDimension.x2),
+                                    groupContent(widget.groups[i]),
+                                  ],
                                 ],
-                              );
-                            },
+                              ),
+                            ),
                           ),
                         ),
                         if (_scrolled)
@@ -745,18 +878,6 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
                               key: ValueKey('seed-side-nav-scroll-divider'),
                             ),
                           ),
-                        Positioned(
-                          bottom: 0,
-                          left: 0,
-                          right: 0,
-                          child: SeedScrollFog(
-                            placement: SeedScrollFogPlacement.bottom,
-                            size: 24,
-                            color: effectiveBgColor == Colors.transparent
-                                ? colors.bg.layerDefault
-                                : effectiveBgColor,
-                          ),
-                        ),
                       ],
                     ),
                   ),
@@ -785,10 +906,9 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
     BuildContext context,
     SeedSideNavItem item,
     SeedColorScheme colors,
-    SeedTypography typography,
   ) {
     final isSelected = item.id == widget.selectedId;
-    final hasSubItems = item.subItems != null && item.subItems!.isNotEmpty;
+    final hasSubItems = item.subItems != null;
     final isExpanded = _isItemExpanded(item);
     final isItemEnabled = item.isEnabled;
     final keyedSubIds = <String>{};
@@ -906,60 +1026,13 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
                 horizontal: SeedDimension.x2,
                 vertical: SeedDimension.x3,
               ),
-              child: Row(
-                children: [
-                  if (item.icon != null) ...[
-                    Icon(
-                      item.icon,
-                      size: 20,
-                      color: !isItemEnabled
-                          ? colors.fg.disabled
-                          : (isSelected
-                                ? colors.fg.neutral
-                                : inactiveIconColor),
-                    ),
-                    const SizedBox(width: SeedDimension.x3),
-                  ] else
-                    // React's label always reserves the icon column and gap.
-                    const SizedBox(width: SeedDimension.x8),
-                  Expanded(
-                    child: Text(
-                      item.label,
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                      style: typography.t4Medium.copyWith(
-                        color: !isItemEnabled
-                            ? colors.fg.disabled
-                            : (isSelected
-                                  ? colors.fg.neutral
-                                  : colors.fg.neutralMuted),
-                      ),
-                    ),
-                  ),
-                  if (item.badge != null) ...[
-                    SeedBadge(
-                      label: item.badge!,
-                      tone: isSelected
-                          ? SeedBadgeTone.brand
-                          : SeedBadgeTone.neutral,
-                    ),
-                    const SizedBox(width: SeedDimension.x1),
-                  ],
-                  if (hasSubItems)
-                    AnimatedRotation(
-                      turns: isExpanded ? 0.5 : 0,
-                      duration: const Duration(milliseconds: 200),
-                      curve: Curves.easeInOut,
-                      child: Icon(
-                        Icons.keyboard_arrow_down,
-                        size: 16,
-                        color: !isItemEnabled
-                            ? colors.fg.disabled
-                            : colors.fg.neutralSubtle,
-                      ),
-                    ),
-                ],
+              child: _SideNavLabel(
+                label: item.label,
+                badge: item.badge,
+                selected: isSelected,
+                enabled: isItemEnabled,
+                icon: item.icon,
+                expanded: hasSubItems ? isExpanded : null,
               ),
             ),
           ),
@@ -995,31 +1068,12 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
                         top: SeedDimension.x1_5,
                         bottom: SeedDimension.x1_5,
                       ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              sub.label,
-                              maxLines: 1,
-                              softWrap: false,
-                              overflow: TextOverflow.ellipsis,
-                              style: typography.t4Medium.copyWith(
-                                color: !isSubEnabled
-                                    ? colors.fg.disabled
-                                    : (isSubSelected
-                                          ? colors.fg.neutral
-                                          : colors.fg.neutralMuted),
-                              ),
-                            ),
-                          ),
-                          if (sub.badge != null)
-                            SeedBadge(
-                              label: sub.badge!,
-                              tone: isSubSelected
-                                  ? SeedBadgeTone.brand
-                                  : SeedBadgeTone.neutral,
-                            ),
-                        ],
+                      child: _SideNavLabel(
+                        label: sub.label,
+                        badge: sub.badge,
+                        selected: isSubSelected,
+                        enabled: isSubEnabled,
+                        subItem: true,
                       ),
                     ),
                   ),
@@ -1028,6 +1082,103 @@ class _SeedSideNavigationState extends State<SeedSideNavigation> {
             ),
           ),
       ],
+    );
+  }
+}
+
+class _SideNavLabel extends StatelessWidget {
+  const _SideNavLabel({
+    required this.label,
+    required this.badge,
+    required this.selected,
+    required this.enabled,
+    this.icon,
+    this.expanded,
+    this.subItem = false,
+  });
+
+  final String label;
+  final String? badge;
+  final bool selected;
+  final bool enabled;
+  final IconData? icon;
+  final bool? expanded;
+  final bool subItem;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.seedColor;
+    final text = context.seedTypography.t4Medium.copyWith(
+      color: !enabled
+          ? colors.fg.disabled
+          : selected
+          ? colors.fg.neutral
+          : colors.fg.neutralMuted,
+    );
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        // The recipe reserves a 20px icon and a 12px gap even without an
+        // icon. A custom sidebar can be narrower than its fixed slots.
+        final width = bounds.maxWidth;
+        final prefix = subItem ? 0.0 : math.min(SeedDimension.x8, width);
+        final arrow = expanded == null ? 0.0 : math.min(16.0, width - prefix);
+        final remaining = width - prefix - arrow;
+        final gap = subItem ? 0.0 : math.min(SeedDimension.x1, remaining);
+        return Row(
+          children: [
+            if (!subItem)
+              SizedBox(
+                width: prefix,
+                child: icon == null
+                    ? null
+                    : Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Icon(
+                          icon,
+                          size: math.min(prefix, 20.0),
+                          color: !enabled
+                              ? colors.fg.disabled
+                              : selected
+                              ? colors.fg.neutral
+                              : colors.isDark
+                              ? SeedPalette.gray600Dark
+                              : SeedPalette.gray600Light,
+                        ),
+                      ),
+              ),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
+                style: text,
+              ),
+            ),
+            if (badge != null) ...[
+              SeedBadge(
+                label: badge!,
+                maxWidth: remaining - gap,
+                tone: selected ? SeedBadgeTone.brand : SeedBadgeTone.neutral,
+              ),
+              if (gap > 0) SizedBox(width: gap),
+            ],
+            if (expanded != null)
+              AnimatedRotation(
+                turns: expanded! ? 0.5 : 0,
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeInOut,
+                child: Icon(
+                  Icons.keyboard_arrow_down,
+                  size: arrow,
+                  color: !enabled
+                      ? colors.fg.disabled
+                      : colors.fg.neutralSubtle,
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }

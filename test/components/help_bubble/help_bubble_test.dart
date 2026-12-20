@@ -12,6 +12,243 @@ Finder get closeButton => find.byWidgetPredicate(
 );
 
 void main() {
+  for (final tooltip in [false, true]) {
+    final kind = tooltip ? 'Tooltip' : 'HelpBubble';
+    testWidgets(
+      '$kind respects gutter, arrow padding, slide and aligned fallback',
+      (tester) async {
+        const anchor = SizedBox(key: Key('anchor'), width: 12, height: 24);
+        const fallback = [
+          (side: SeedOverlaySide.top, align: SeedOverlayAlign.end),
+        ];
+        final bubble = find.byType(SeedHelpBubble);
+        Future<void> mount({required bool flip, double padding = 4}) async {
+          final trigger = tooltip
+              ? SeedHelpBubbleTooltip(
+                  title: 'Hint text',
+                  open: true,
+                  align: SeedOverlayAlign.start,
+                  gutter: 16,
+                  arrowPadding: padding,
+                  tipRadius: 0,
+                  slide: false,
+                  flip: flip,
+                  flipFallbackPlacements: fallback,
+                  child: anchor,
+                )
+              : SeedHelpBubbleTrigger(
+                  title: 'Hint text',
+                  open: true,
+                  align: SeedOverlayAlign.start,
+                  gutter: 16,
+                  arrowPadding: padding,
+                  tipRadius: 0,
+                  slide: false,
+                  flip: flip,
+                  flipFallbackPlacements: fallback,
+                  triggerBuilder: (_, _, _) => anchor,
+                );
+          await tester.pumpWidget(
+            seedApp(
+              Align(
+                alignment: Alignment.centerRight,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 24),
+                  child: trigger,
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        await mount(flip: false);
+        final reference = tester.getRect(find.byKey(anchor.key!));
+        final initial = tester.getRect(bubble);
+        expect(initial.left, reference.left);
+        expect(reference.top - initial.bottom, 24);
+        expect(tester.widget<SeedHelpBubble>(bubble).arrowOffset, 4);
+        expect(
+          find.descendant(
+            of: bubble,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is CustomPaint && widget.size == const Size(12, 8),
+            ),
+          ),
+          paints..path(includes: [const Offset(6, 7.5)]),
+        );
+
+        await mount(flip: true);
+        final resolved = tester.getRect(bubble);
+        expect(resolved.right, reference.right);
+        expect(resolved.bottom, initial.bottom);
+        expect(
+          tester.widget<SeedHelpBubble>(bubble).arrowOffset,
+          resolved.width - 16,
+        );
+        await mount(flip: true, padding: 500);
+        expect(
+          tester.widget<SeedHelpBubble>(bubble).arrowOffset,
+          closeTo((resolved.width - 12) / 2 + 1, .01),
+        );
+      },
+    );
+  }
+
+  testWidgets('standalone arrow repaints when its tip radius changes', (
+    tester,
+  ) async {
+    final arrow = find.descendant(
+      of: find.byType(SeedHelpBubble),
+      matching: find.byType(CustomPaint),
+    );
+    await tester.pumpWidget(
+      seedAppCentered(
+        const SeedHelpBubble(
+          title: 'Card',
+          arrowPlacement: SeedHelpBubbleArrowPlacement.bottom,
+        ),
+      ),
+    );
+    final original = tester.widget<CustomPaint>(arrow).painter!;
+    expect(arrow, paints..path(excludes: [const Offset(6, 7.5)]));
+    await tester.pumpWidget(
+      seedAppCentered(
+        const SeedHelpBubble(
+          title: 'Card',
+          arrowPlacement: SeedHelpBubbleArrowPlacement.bottom,
+          tipRadius: 0,
+        ),
+      ),
+    );
+    expect(
+      tester.widget<CustomPaint>(arrow).painter!.shouldRepaint(original),
+      isTrue,
+    );
+    expect(arrow, paints..path(includes: [const Offset(6, 7.5)]));
+  });
+
+  for (final lazy in [false, true]) {
+    for (final unmount in [false, true]) {
+      testWidgets(
+        'HelpBubble mount before opening and after exit (lazy=$lazy, unmount=$unmount)',
+        (tester) async {
+          final controller = SeedOverlayController();
+          addTearDown(controller.dispose);
+          final mounted = find.byType(SeedHelpBubble, skipOffstage: false);
+          await tester.pumpWidget(
+            seedAppCentered(
+              SeedHelpBubbleTrigger(
+                title: 'Retained help',
+                controller: controller,
+                lazyMount: lazy,
+                unmountOnExit: unmount,
+                triggerBuilder: (_, _, toggle) =>
+                    TextButton(onPressed: toggle, child: const Text('Anchor')),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(mounted, lazy ? findsNothing : findsOneWidget);
+          expect(find.text('Retained help'), findsNothing);
+          await tester.tap(find.text('Anchor'));
+          await tester.pumpAndSettle();
+          expect(find.text('Retained help'), findsOneWidget);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await tester.pumpAndSettle();
+          expect(mounted, unmount ? findsNothing : findsOneWidget);
+          expect(find.text('Retained help'), findsNothing);
+        },
+      );
+    }
+  }
+
+  testWidgets(
+    'trigger exposes expanded state and waits for an outside drag or release',
+    (tester) async {
+      final handle = tester.ensureSemantics();
+      final controller = SeedOverlayController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        seedAppCentered(
+          SeedHelpBubbleTrigger(
+            controller: controller,
+            title: 'Hint',
+            triggerBuilder: (_, _, _) => const Text('Anchor'),
+          ),
+        ),
+      );
+      expect(
+        tester.getSemantics(find.text('Anchor')),
+        isSemantics(hasExpandedState: true, isExpanded: false),
+      );
+      controller.open();
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSemantics(find.text('Anchor')),
+        isSemantics(hasExpandedState: true, isExpanded: true),
+      );
+      final touch = await tester.startGesture(const Offset(20, 20));
+      await tester.pump();
+      expect(controller.isOpen, isTrue);
+      await touch.moveBy(const Offset(11, 0));
+      expect(controller.isOpen, isFalse);
+      await touch.up();
+      await tester.pumpAndSettle();
+      handle.dispose();
+    },
+  );
+
+  testWidgets(
+    'defaultOpen tooltip supports selection and independent trigger actions',
+    (tester) async {
+      final handle = tester.ensureSemantics();
+      final actions = <String>[];
+      await tester.pumpWidget(
+        seedAppCentered(
+          SeedHelpBubbleTooltip(
+            defaultOpen: true,
+            title: 'Hover help',
+            keepOpenOnContentHover: true,
+            mergeSemantics: false,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final label in ['First', 'Second'])
+                  TextButton(
+                    onPressed: () => actions.add(label),
+                    child: Text(label),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Hover help'), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.text('Hover help'),
+          matching: find.byType(SelectionArea),
+        ),
+        findsOneWidget,
+      );
+      for (final label in ['First', 'Second']) {
+        final node = tester.getSemantics(find.text(label));
+        expect(node, isSemantics(label: label, hasTapAction: true));
+        node.owner!.performAction(node.id, SemanticsAction.tap);
+        await tester.pump();
+        expect(actions, [label]);
+        actions.clear();
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(SeedHelpBubble), findsNothing);
+      handle.dispose();
+    },
+  );
+
   group('semantics and scroll', () {
     setUpAll(loadSeedTestFonts);
 
@@ -283,6 +520,9 @@ void main() {
           final close = tester.getRect(closeButton);
           expect(body.height, 38);
           expect(close.size, const Size(38, 38));
+          final button = tester.widget<SeedPressable>(closeButton);
+          expect(button.focusRingInside, isTrue);
+          expect(button.focusBorderRadius, SeedBorderRadius.r3);
           expect(close.top, body.top);
           expect(close.right, body.right);
           await tester.tapAt(close.topRight + const Offset(-1, 1));

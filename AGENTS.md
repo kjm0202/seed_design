@@ -4,13 +4,13 @@ Flutter 포트의 사용자 API와 동작은 공식 SEED Design React를 우선�
 
 - 컴포넌트의 prop 이름·타입·기본값을 바꾸기 전에 공식 소스를 확인한다.
   근거와 Dart 대응은 `doc/REACT_API_REFERENCE.md`, 유지할 계약은 `doc/PUBLIC_API_CONTRACT.md`에 기록한다.
-- 현재 비교 기준은 공식 React·CSS·rootage 3.5.0(태그 `@seed-design/react@3.5.0`·`@seed-design/css@3.5.0`, 커밋 `c62593c1`)이다.
+- 현재 비교 기준은 공식 React 3.6.2(태그 `@seed-design/react@3.6.2`, 커밋 `dd936011`), CSS 3.7.1(태그 `@seed-design/css@3.7.1`, 커밋 `0480e4c1`), rootage-artifacts 3.6.3(태그 `@seed-design/rootage-artifacts@3.6.3`, 커밋 `56ce0995`)이다.
   로컬 참고 저장소는 `doc/react_package_3.3.0`이다. 작업 트리는 3.3.0에 체크아웃되어 있으므로,
-  현재 기준 소스는 `git -C doc/react_package_3.3.0 show '@seed-design/css@3.5.0:<path>'`처럼 태그로 읽는다.
+  현재 기준 소스는 `git -C doc/react_package_3.3.0 show '@seed-design/css@3.7.1:<path>'`처럼 태그로 읽는다.
   컴포넌트는 `packages/react`·`packages/react-headless`, 토큰과 레시피는 `packages/rootage`·`packages/qvism-preset`,
   공식 조합 예제는 `docs/registry/react`를 본다.
-- 모바일 동작은 Lynx 1.5.0과 대조한다. 공식 모노레포 참고 클론 `doc/react_package_3.3.0`에서
-  `git -C doc/react_package_3.3.0 show '@seed-design/lynx-react@1.5.0:<path>'`로 소스를 읽는다.
+- 모바일 동작은 Lynx React·CSS 1.8.0(커밋 `35fd1c9a`)과 대조한다. 공식 모노레포 참고 클론 `doc/react_package_3.3.0`에서
+  `git -C doc/react_package_3.3.0 show '@seed-design/lynx-react@1.8.0:<path>'`로 소스를 읽는다.
   `doc/lynx_package_1.4.3`은 과거 Lynx 1.4.3의 소스 사본이며, 버전과 커밋은 해당 폴더의 `SOURCE.txt`에 있다.
 - `doc/react_package`는 3.0.1 사본이다. 과거 버전과의 비교와 `tool/generate_content_placeholder_presets.py`의 입력으로만 쓰고,
   현재 API의 근거로 삼지 않는다.

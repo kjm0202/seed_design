@@ -2,8 +2,11 @@ import 'dart:ui' show SemanticsRole;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/semantics.dart' show SemanticsValidationResult;
 
 import '../../foundations/dimensions/seed_dimension.dart';
+import '../../foundations/feedback/seed_control.dart';
+import '../../localization/seed_localizations.dart';
 import '../layout/equal_height_grid.dart';
 import 'seed_select_box.dart';
 
@@ -18,6 +21,7 @@ class SeedSelectBoxGroupScope extends InheritedWidget {
     required this.selectedValue,
     required this.enabled,
     required this.readOnly,
+    this.invalid = false,
     required this.onSelect,
     this.focusCoordinator,
     required super.child,
@@ -38,6 +42,9 @@ class SeedSelectBoxGroupScope extends InheritedWidget {
   /// Whether the group permits focus but suppresses selection changes.
   final bool readOnly;
 
+  /// Marks the radio group and its options invalid for assistive technology.
+  final bool invalid;
+
   /// Called by a descendant when the user proposes another identifier.
   final ValueChanged<Object?> onSelect;
 
@@ -56,12 +63,16 @@ class SeedSelectBoxGroupScope extends InheritedWidget {
       selectedValue != oldWidget.selectedValue ||
       enabled != oldWidget.enabled ||
       readOnly != oldWidget.readOnly ||
+      invalid != oldWidget.invalid ||
       focusCoordinator != oldWidget.focusCoordinator;
 }
 
 /// Legacy radio focus policy for [SeedSelectBoxGroup].
 @Deprecated('Use SeedSelectBoxGroup.radio for radio card keyboard navigation.')
 class SeedSelectBoxFocusCoordinator {
+  /// Creates a coordinator for one group. Call [dispose] when the group leaves.
+  SeedSelectBoxFocusCoordinator();
+
   /// Non-focusable root used to determine widget traversal order.
   final FocusNode root = FocusNode(canRequestFocus: false);
   final _items =
@@ -259,6 +270,9 @@ class SeedSelectBoxGroup extends StatefulWidget {
   /// Allows navigation while preventing selection changes.
   final bool readOnly;
 
+  /// Marks the radio group and its options invalid for assistive technology.
+  final bool invalid;
+
   /// Accessible name of the radio group, like the official Root `label`
   /// when the visible label comes from a surrounding [SeedField].
   final String? semanticsLabel;
@@ -283,6 +297,7 @@ class SeedSelectBoxGroup extends StatefulWidget {
     ValueChanged<Object?>? onValueChanged,
     this.enabled = true,
     this.readOnly = false,
+    this.invalid = false,
     this.semanticsLabel,
   }) : onValueChanged = onValueChange ?? onValueChanged,
        _explicitRadio = false,
@@ -306,6 +321,7 @@ class SeedSelectBoxGroup extends StatefulWidget {
     ValueChanged<Object?>? onValueChanged,
     this.enabled = true,
     this.readOnly = false,
+    this.invalid = false,
     this.semanticsLabel,
   }) : onValueChanged = onValueChange ?? onValueChanged,
        _explicitRadio = true,
@@ -386,15 +402,22 @@ class _SeedSelectBoxGroupState extends State<SeedSelectBoxGroup> {
       selectedValue: _effectiveValue,
       enabled: widget.enabled,
       readOnly: widget.readOnly,
+      invalid: _isRadioGroup && widget.invalid,
       onSelect: _handleSelect,
       focusCoordinator: _isRadioGroup ? _focusCoordinator : null,
       child: content,
     );
 
     if (_isRadioGroup) {
+      final enabled = widget.enabled && SeedControlScope.enabledOf(context);
       result = Semantics(
         container: true,
         role: SemanticsRole.radioGroup,
+        enabled: enabled,
+        hint: seedWebDisabledHint(context, enabled),
+        validationResult: widget.invalid
+            ? SemanticsValidationResult.invalid
+            : SemanticsValidationResult.none,
         label: widget.semanticsLabel,
         child: FocusTraversalGroup(
           child: Focus(

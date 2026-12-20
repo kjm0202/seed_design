@@ -13,6 +13,35 @@ Widget _host(SeedThemeData theme, Widget button) => MaterialApp(
 void main() {
   setUpAll(loadSeedTestFonts);
 
+  testWidgets('count-only reaction reserves room for zero and the spinner', (
+    tester,
+  ) async {
+    final theme = SeedThemeData.light();
+    for (final label in [null, '', '  ']) {
+      Future<void> show(bool loading) => tester.pumpWidget(
+        _host(
+          theme,
+          SeedReactionButton(
+            label: label,
+            showPrefixIcon: false,
+            loading: loading,
+          ),
+        ),
+      );
+      await show(false);
+      expect(find.text('0'), findsOneWidget);
+      final button = find.byType(SeedReactionButton);
+      final size = tester.getSize(button);
+      await show(true);
+      final spinner = find.byType(SeedProgressCircle);
+      expect(tester.getSize(spinner), const Size.square(14));
+      expect(tester.getCenter(spinner), tester.getCenter(button));
+      expect(tester.getSize(button), size);
+    }
+    await tester.pumpWidget(_host(theme, const SeedReactionButton()));
+    expect(find.text('0'), findsNothing);
+  });
+
   for (final dark in [false, true]) {
     final theme = dark ? SeedThemeData.dark() : SeedThemeData.light();
     final colors = theme.colorScheme;

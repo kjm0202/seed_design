@@ -1,4 +1,6 @@
 // Reopening an overlay after dismissal restores focus to the right owner.
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -26,6 +28,163 @@ class _Routes extends NavigatorObserver {
 
 void main() {
   setUpAll(loadSeedTestFonts);
+  for (final menu in [true, false]) {
+    for (final dismiss in [true, if (!menu) false]) {
+      testWidgets(
+        '${menu ? 'Menu' : 'Popover'} Shift+Tab leaves through the trigger '
+        '(closeOnFocusOut=$dismiss)',
+        (tester) async {
+          final previous = FocusNode();
+          final trigger = FocusNode();
+          final controller = SeedOverlayController();
+          addTearDown(previous.dispose);
+          addTearDown(trigger.dispose);
+          addTearDown(controller.dispose);
+          final reasons = <SeedOverlayDismissReason>[];
+          void changed(bool open, SeedOverlayDismissReason reason) {
+            if (!open) reasons.add(reason);
+          }
+
+          Widget button(BuildContext context, bool open, VoidCallback toggle) =>
+              SeedPressable(
+                focusNode: trigger,
+                onTap: toggle,
+                child: const Text('Open'),
+              );
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Scaffold(
+                body: Center(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SeedPressable(
+                        focusNode: previous,
+                        onTap: () {},
+                        child: const Text('Previous'),
+                      ),
+                      if (menu)
+                        SeedMenuTrigger(
+                          controller: controller,
+                          onOpenChange: changed,
+                          triggerBuilder: button,
+                          builder: (_) => const SeedMenu(
+                            groups: [
+                              SeedMenuGroupData(
+                                items: [SeedMenuItemData(label: 'Edit')],
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        SeedPopoverTrigger(
+                          controller: controller,
+                          closeOnFocusOut: dismiss,
+                          onOpenChange: changed,
+                          triggerBuilder: button,
+                          builder: (_) =>
+                              const SeedPopover(titleText: 'Details'),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+          Future<void> shiftTab() async {
+            await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+            await tester.pumpAndSettle();
+          }
+
+          await tester.tap(find.text('Open'), kind: PointerDeviceKind.mouse);
+          await tester.pumpAndSettle();
+          expect(trigger.hasFocus, isFalse);
+          await shiftTab();
+          expect(trigger.hasPrimaryFocus, isTrue);
+          expect(controller.isOpen, isTrue);
+          expect(reasons, isEmpty);
+          await shiftTab();
+          expect(previous.hasPrimaryFocus, isTrue);
+          expect(reasons, [if (dismiss) SeedOverlayDismissReason.focusOut]);
+          expect(controller.isOpen, !dismiss);
+        },
+      );
+    }
+
+    testWidgets(
+      '${menu ? 'Menu' : 'Popover'} blank dismissal restarts Tab after Escape',
+      (tester) async {
+        final trigger = FocusNode();
+        final sibling = FocusNode();
+        addTearDown(trigger.dispose);
+        addTearDown(sibling.dispose);
+        Widget button(BuildContext context, bool open, VoidCallback toggle) =>
+            SeedPressable(
+              focusNode: trigger,
+              onTap: toggle,
+              child: const Text('Open'),
+            );
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (menu)
+                      SeedMenuTrigger(
+                        triggerBuilder: button,
+                        builder: (_) => const SeedMenu(
+                          groups: [
+                            SeedMenuGroupData(
+                              items: [SeedMenuItemData(label: 'Edit')],
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      SeedPopoverTrigger(
+                        triggerBuilder: button,
+                        builder: (_) => const SeedPopover(titleText: 'Details'),
+                      ),
+                    const SizedBox(width: 160),
+                    SeedPressable(
+                      focusNode: sibling,
+                      onTap: () {},
+                      child: const Text('Next'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        Future<void> click(String label) async {
+          await tester.tap(find.text(label), kind: PointerDeviceKind.mouse);
+          await tester.pumpAndSettle();
+        }
+
+        await click('Open');
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(trigger.hasPrimaryFocus, isTrue);
+        await click('Open');
+        expect(trigger.hasFocus, isFalse);
+        await tester.tapAt(const Offset(16, 56), kind: PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+        expect(trigger.hasFocus, isFalse);
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        expect(trigger.hasPrimaryFocus, isTrue);
+        await click('Open');
+        await click('Next');
+        expect(sibling.hasPrimaryFocus, isTrue);
+      },
+    );
+  }
+
   for (final width in [800, 390]) {
     for (final parentType in ['dialog', 'sheet']) {
       for (final firstDismiss in ['outside', 'action']) {

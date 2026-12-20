@@ -25,11 +25,16 @@ typedef SeedContextualFloatingButtonVariant = SeedContextualFloatingButtonTone;
 /// A secondary floating button dynamically appearing above screen content
 /// based on context (e.g. "새 글 5개 보기 ↑", "맨 위로").
 class SeedContextualFloatingButton extends StatelessWidget {
-  /// Leading symbol; required when [label] is absent.
+  /// Leading symbol; required without [label] or [labelSpan].
   final Widget? icon;
 
   /// Optional action text; omit for an icon-only button.
   final String? label;
+
+  /// Optional formatted caption. Overrides the visible [label], which remains
+  /// the accessible name unless [semanticsLabel] is given. Without either
+  /// string the span's plain text supplies the accessible name.
+  final InlineSpan? labelSpan;
 
   /// Accessible name; required for an icon-only button.
   final String? semanticsLabel;
@@ -65,6 +70,7 @@ class SeedContextualFloatingButton extends StatelessWidget {
     this.semanticsLabel,
     this.icon,
     this.label,
+    this.labelSpan,
     required this.onPressed,
     SeedContextualFloatingButtonVariant? variant,
     @Deprecated('Use variant instead.') SeedContextualFloatingButtonTone? tone,
@@ -74,9 +80,14 @@ class SeedContextualFloatingButton extends StatelessWidget {
     this.enabled = true,
   }) : variant = variant ?? tone ?? SeedContextualFloatingButtonTone.solid,
        assert(variant == null || tone == null),
-       assert(icon != null || label != null, 'Must provide icon or label.'),
        assert(
-         label != null || (semanticsLabel != null && semanticsLabel != ''),
+         icon != null || label != null || labelSpan != null,
+         'Must provide icon or label.',
+       ),
+       assert(
+         label != null ||
+             labelSpan != null ||
+             (semanticsLabel != null && semanticsLabel != ''),
          'Icon-only buttons require a semanticsLabel.',
        );
 
@@ -96,10 +107,12 @@ class SeedContextualFloatingButton extends StatelessWidget {
   }) : variant = variant ?? tone ?? SeedContextualFloatingButtonTone.solid,
        assert(variant == null || tone == null),
        assert(semanticsLabel != ''),
+       labelSpan = null,
        label = null;
 
   @override
   Widget build(BuildContext context) {
+    final label = this.label ?? labelSpan?.toPlainText();
     final colors = context.seedColor;
     final typography = context.seedTypography;
     final shadows = context.seedShadows;
@@ -123,16 +136,14 @@ class SeedContextualFloatingButton extends StatelessWidget {
 
     return SeedPressable(
       semanticsLabel: semanticsLabel ?? label,
+      semanticsValue: loading ? 'loading...' : null,
       enabled: enabled && (!disableOnLoading || !loading),
       focusBorderRadius: SeedBorderRadius.full,
       onTap: onPressed,
       builder: (context, isPressed) => AnimatedContainer(
         duration: SeedDuration.colorTransition,
         curve: SeedCurves.easing,
-        constraints: BoxConstraints(
-          minHeight: label == null ? 44 : 36,
-          minWidth: label == null ? 44 : 0,
-        ),
+        constraints: BoxConstraints(minHeight: label == null ? 44 : 36),
 
         padding: EdgeInsets.symmetric(
           horizontal: label == null ? 0 : SeedDimension.x3_5,
@@ -160,25 +171,36 @@ class SeedContextualFloatingButton extends StatelessWidget {
               maintainSize: true,
               maintainAnimation: true,
               maintainState: true,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  if (icon != null)
-                    IconTheme(
-                      data: IconThemeData(
-                        color: fgColor,
-                        size: label == null ? 22 : 16,
+              child: label == null
+                  ? SizedBox.square(
+                      dimension: 44,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: IconTheme(
+                          data: IconThemeData(color: fgColor, size: 22),
+                          child: icon!,
+                        ),
                       ),
-                      child: icon!,
+                    )
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        if (icon != null)
+                          IconTheme(
+                            data: IconThemeData(color: fgColor, size: 16),
+                            child: icon!,
+                          ),
+                        if (icon != null)
+                          const SizedBox(width: SeedDimension.x1),
+                        Flexible(
+                          child: labelSpan == null
+                              ? Text(label, style: textStyle)
+                              : Text.rich(labelSpan!, style: textStyle),
+                        ),
+                      ],
                     ),
-                  if (label != null) ...[
-                    if (icon != null) const SizedBox(width: SeedDimension.x1),
-                    Flexible(child: Text(label!, style: textStyle)),
-                  ],
-                ],
-              ),
             ),
             if (loading)
               Positioned.fill(

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -243,6 +244,29 @@ void main() {
     });
   });
   group('alert title', () {
+    testWidgets(
+      'a compound heading names the alert only when it contains the title',
+      (tester) async {
+        for (final visible in [true, false]) {
+          await tester.pumpWidget(
+            seedApp(
+              SeedAlertDialog(
+                title: 'Delete',
+                header: Row(
+                  children: [
+                    const Icon(Icons.warning),
+                    Text(visible ? 'Delete' : 'Other'),
+                  ],
+                ),
+              ),
+            ),
+          );
+          final alert = tester.getSemantics(find.byType(SeedAlertDialog));
+          expect(alert.label, kIsWeb && visible ? 'Delete' : '');
+        }
+      },
+    );
+
     setUpAll(loadSeedTestFonts);
 
     testWidgets(
@@ -511,6 +535,34 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+    }
+
+    for (final explicit in [false, true]) {
+      testWidgets(
+        'sm dialog respects omitted and explicit maxWidth (explicit=$explicit)',
+        (tester) async {
+          await mount(
+            tester,
+            SeedDialogTrigger(
+              defaultOpen: true,
+              dialogBreakpoint: SeedBreakpoint.sm,
+              triggerBuilder: (_, _, _) => const SizedBox(),
+              builder: (_) => SeedDialog(
+                maxWidth: explicit ? 480 : null,
+                content: const Text('Body'),
+              ),
+            ),
+            width: 600,
+          );
+          final surface = find
+              .descendant(
+                of: find.byType(SeedDialog),
+                matching: find.byType(CustomScrollView),
+              )
+              .first;
+          expect(tester.getSize(surface).width, explicit ? 480 : 540);
+        },
+      );
     }
 
     testWidgets('responsive dialog resizes without losing its editor state', (

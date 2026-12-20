@@ -181,6 +181,17 @@ void main() {
       final text = tester.getRect(buttonOf('완료'));
       expect(text.right, closeTo(384, 0.01));
       expect(icon.right, closeTo(text.left, 0.01));
+      final buttons = tester.widgetList<SeedPressable>(
+        find.descendant(
+          of: find.byType(SeedTopNavigation),
+          matching: find.byType(SeedPressable),
+        ),
+      );
+      expect(buttons.map((button) => button.focusRingInside), [true, true]);
+      expect(buttons.map((button) => button.focusBorderRadius), [
+        SeedBorderRadius.r1,
+        SeedBorderRadius.r2,
+      ]);
       expect(icon.width, 44);
       expect(
         tester.getRect(find.byKey(slotKey)).right,
@@ -295,8 +306,7 @@ void main() {
       );
       final text = tester.getSize(find.text(label));
       expect(button.width, closeTo(text.width + 20, 0.5), reason: label);
-      // The leading slot stretches its child to the toolbar height.
-      expect(button.height, label == '완료' ? 44 : greaterThanOrEqualTo(44));
+      expect(button.height, 44, reason: label);
     }
     expect(find.text('Title'), findsOneWidget);
     expect(tester.takeException(), isNull);

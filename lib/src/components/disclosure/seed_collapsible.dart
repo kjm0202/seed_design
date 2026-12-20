@@ -103,7 +103,13 @@ class SeedCollapsible extends StatefulWidget {
 }
 
 class _SeedCollapsibleState extends State<SeedCollapsible> {
-  late bool _uncontrolled = widget.defaultOpen;
+  late bool _uncontrolled;
+
+  @override
+  void initState() {
+    super.initState();
+    _uncontrolled = widget.defaultOpen;
+  }
 
   bool get _open => widget.open ?? _uncontrolled;
 

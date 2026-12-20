@@ -8,6 +8,55 @@ import 'package:seed_design/seed_design.dart';
 import '../../support/seed_test_host.dart';
 
 void main() {
+  testWidgets('radio card activation is separate from arrow navigation', (
+    tester,
+  ) async {
+    final events = <String>[];
+    await tester.pumpWidget(
+      seedAppNarrow(
+        SeedSelectBoxGroup.radio(
+          value: 1,
+          onValueChange: (value) => events.add('select $value'),
+          children: [
+            for (var i = 1; i <= 3; i++)
+              SeedSelectBox(
+                title: 'Card $i',
+                value: i,
+                readOnly: i == 3,
+                onPressed: () => events.add('press $i'),
+              ),
+          ],
+        ),
+      ),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(events, ['select 2']);
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.tap(find.text('Card 1'));
+    await tester.tap(find.text('Card 3'));
+    expect(events, ['select 2', 'press 2', 'select 2', 'press 1']);
+  });
+
+  testWidgets('check card calls the item action before the proposal', (
+    tester,
+  ) async {
+    final events = <String>[];
+    await tester.pumpWidget(
+      seedAppNarrow(
+        SeedSelectBox(
+          title: 'Check',
+          onPressed: () => events.add('press'),
+          onCheckedChange: (value) => events.add('$value'),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Check'));
+    expect(events, ['press', 'true']);
+  });
+
   testWidgets('controlled check card is operable without an observer', (
     tester,
   ) async {

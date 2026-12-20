@@ -68,6 +68,105 @@ Future<TestGesture> _pickupA(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'controlled drop keeps parent status updates and a same-frame addition',
+    (tester) async {
+      final entries = _entries('AB');
+      late StateSetter update;
+      final changes = <String>[];
+      await tester.pumpWidget(
+        _app(
+          StatefulBuilder(
+            builder: (context, setState) {
+              update = setState;
+              return SeedAttachmentDisplayField(
+                entries: entries,
+                reorderable: true,
+                maxEntries: 4,
+                onEntriesChange: (next) => setState(() {
+                  changes.add(_ids(next));
+                  entries
+                    ..clear()
+                    ..addAll(next);
+                }),
+              );
+            },
+          ),
+        ),
+      );
+      final gesture = await _pickupA(tester);
+      update(
+        () => entries[0] = entries[0].copyWith(
+          status: SeedAttachmentStatus.success,
+        ),
+      );
+      await tester.pump();
+      await gesture.moveBy(const Offset(80, 0));
+      await tester.pump(const Duration(milliseconds: 250));
+      await gesture.up();
+      update(() => entries.addAll(_entries('C')));
+      await tester.pumpAndSettle();
+      expect(changes, ['BA']);
+      expect(_ids(entries), 'BAC');
+      expect(entries[1].status, SeedAttachmentStatus.success);
+      expect(_inList('C'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'adding immediately after pointer up preserves the completed move',
+    (tester) async {
+      final key = GlobalKey<_DragHarnessState>();
+      await tester.pumpWidget(_app(_DragHarness(key: key)));
+      final target = tester.getCenter(_tile('C')) + const Offset(24, 0);
+      final gesture = await _pickupA(tester);
+      await gesture.moveTo(target);
+      await tester.pump(const Duration(milliseconds: 250));
+      await gesture.up();
+      final state = key.currentState!;
+      state.replace('${_ids(state.entries)}D');
+      await tester.pumpAndSettle();
+      expect(state.moved, ['A']);
+      expect(_ids(state.entries), 'BCAD');
+      expect(_inList('A'), findsOneWidget);
+    },
+  );
+
+  testWidgets('stationary drag proxy reflects an upload finishing', (
+    tester,
+  ) async {
+    final controller = SeedAttachmentController(
+      items: [
+        _entries('A').single
+            .copyWith(status: SeedAttachmentStatus.uploading, progress: .5),
+        ..._entries('B'),
+      ],
+    );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      _app(
+        SeedAttachmentDisplayField(
+          controller: controller,
+          reorderable: true,
+          maxEntries: 3,
+        ),
+      ),
+    );
+    final gesture = await _pickupA(tester);
+    expect(find.byType(SeedProgressCircle), findsOneWidget);
+    controller.updateStatus('A', SeedAttachmentStatus.completed);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(SeedProgressCircle), findsNothing);
+    expect(_inList('A'), findsNothing);
+    await gesture.moveBy(const Offset(100, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(_ids(controller.items), 'BA');
+    expect(controller.items.last.status, SeedAttachmentStatus.completed);
+  });
+
   testWidgets('an external replacement cannot move the new first item', (
     tester,
   ) async {

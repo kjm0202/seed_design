@@ -174,7 +174,8 @@ class SeedBadge extends StatelessWidget {
         children: [
           if (prefix != null) slot(prefix!),
           Flexible(child: text),
-          if (action != null) slot(action!),
+          if (action != null)
+            slot(_BadgeActionSize(size: size, child: action!)),
         ],
       );
     } else {
@@ -415,6 +416,15 @@ class _RenderSeedBadgeRow extends RenderFlex {
       : super.describeApproximatePaintClip(child);
 }
 
+class _BadgeActionSize extends InheritedWidget {
+  const _BadgeActionSize({required this.size, required super.child});
+
+  final SeedBadgeSize size;
+
+  @override
+  bool updateShouldNotify(_BadgeActionSize oldWidget) => oldWidget.size != size;
+}
+
 /// Keyboard-accessible action for [SeedBadge.action].
 ///
 /// Supply a label describing the action, such as 'Remove category'. The badge
@@ -448,7 +458,12 @@ class SeedBadgeAction extends StatelessWidget {
     enabled: onPressed != null,
     semanticsLabel: semanticsLabel,
     focusNode: focusNode,
-    focusBorderRadius: SeedBorderRadius.r1,
+    focusBorderRadius:
+        context
+            .dependOnInheritedWidgetOfExactType<_BadgeActionSize>()
+            ?.size
+            .borderRadius ??
+        SeedBorderRadius.r1,
     focusRingInside: true,
     child: child,
   );

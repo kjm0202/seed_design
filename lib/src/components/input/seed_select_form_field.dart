@@ -29,11 +29,16 @@ class SeedSelectFormField<T> extends SeedFormField<List<T>> {
   /// [enabled] controls interaction, while [readOnly] leaves it viewable but
   /// uneditable. [multiple] enables selecting several items.
   ///
+  /// [required] marks the trigger for accessibility, defaulting to the
+  /// enclosing Field or false. Validation remains with [validator].
+  /// [showRequiredIndicator] independently shows a mark beside [label].
   /// [label] and [description] render the field text; [placeholder] and
-  /// [prefixIcon] customize the trigger. [size] defaults to medium.
-  /// [showClear] adds a clear-selection action; [matchWidth] defaults true;
-  /// [maxMenuHeight] defaults to 480 logical pixels and [side] specifies popup
-  /// placement. [open], [defaultOpen], and [onOpenChange] control and observe
+  /// [prefixIcon] customize the trigger. [suffixIcon] replaces the default
+  /// chevron, and null hides it. [size] defaults to medium.
+  /// [showClear] adds a clear-selection action. [matchWidth] defaults to true.
+  /// [maxMenuHeight] defaults to 480 logical pixels. [side] and [align] place
+  /// the popup below the trigger and centered on it by default.
+  /// [open], [defaultOpen], and [onOpenChange] control and observe
   /// popup visibility separately from the selection.
   /// [valueBuilder] and [formatValue] customize selected-value rendering.
   SeedSelectFormField({
@@ -52,16 +57,21 @@ class SeedSelectFormField<T> extends SeedFormField<List<T>> {
     String? errorMessage,
     super.enabled,
     bool readOnly = false,
+    bool? required,
+    bool showRequiredIndicator = false,
     bool multiple = false,
     String? label,
     String? description,
     String? placeholder,
     Widget? prefixIcon,
+    Widget? suffixIcon = const Icon(Icons.keyboard_arrow_down),
     SeedInputButtonSize size = SeedInputButtonSize.medium,
     bool showClear = false,
     bool matchWidth = true,
     double maxMenuHeight = 480,
     SeedOverlaySide? side,
+    SeedOverlayAlign align = SeedOverlayAlign.center,
+    double overflowPadding = 8,
     bool? open,
     bool defaultOpen = false,
     SeedOverlayOpenChanged? onOpenChange,
@@ -76,12 +86,14 @@ class SeedSelectFormField<T> extends SeedFormField<List<T>> {
              onValueChange?.call(List<T>.unmodifiable(next ?? <T>[])),
          builder: (field) {
            final parent = SeedFieldScope.maybeOf(field.context);
-           final usesParentLabel = label == null && description == null;
+           final usesParentLabel = label == null;
            // Keep the trigger and open option list mounted as errors appear
            // or clear, including when the form has no label or description.
            return SeedField(
              label: label,
              helperText: description,
+             required: required ?? parent?.required ?? false,
+             showRequiredIndicator: showRequiredIndicator,
              errorMessage: field.errorText,
              disabled: parent?.disabled ?? false,
              readOnly: parent?.readOnly ?? false,
@@ -97,12 +109,15 @@ class SeedSelectFormField<T> extends SeedFormField<List<T>> {
                semanticsLabel: usesParentLabel ? parent?.label : null,
                placeholder: placeholder,
                prefixIcon: prefixIcon,
+               suffixIcon: suffixIcon,
                size: size,
                isError: field.hasError,
                showClear: showClear,
                matchWidth: matchWidth,
                maxMenuHeight: maxMenuHeight,
                side: side,
+               align: align,
+               overflowPadding: overflowPadding,
                open: open,
                defaultOpen: defaultOpen,
                onOpenChange: onOpenChange,

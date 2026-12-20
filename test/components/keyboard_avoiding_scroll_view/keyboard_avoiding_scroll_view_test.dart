@@ -59,6 +59,142 @@ void main() {
     );
   });
 
+  testWidgets('an external editor leaves a footerless viewport unchanged', (
+    tester,
+  ) async {
+    _setView(tester);
+    await tester.pumpWidget(
+      _app(
+        const Column(
+          children: [
+            SeedTextInput(),
+            Expanded(
+              child: SeedKeyboardAvoidingScrollView(
+                content: SizedBox(height: 900),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.showKeyboard(find.byType(EditableText));
+    await _setKeyboard(tester, _keyboardHeight);
+    expect(
+      tester.getBottomLeft(find.byType(SingleChildScrollView)).dy,
+      _screenHeight,
+    );
+  });
+
+  for (final clearance in [8.0, 40.0]) {
+    testWidgets('parent clearance $clearance counts towards the keyboard gap', (
+      tester,
+    ) async {
+      _setView(tester);
+      await tester.pumpWidget(
+        _app(
+          Align(
+            alignment: Alignment.topCenter,
+            child: SizedBox(
+              height: _keyboardTop - clearance,
+              child: const SeedKeyboardAvoidingScrollView(
+                content: SeedTextInput(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.showKeyboard(find.byType(EditableText));
+      await _setKeyboard(tester, _keyboardHeight);
+      expect(
+        tester.getBottomLeft(find.byType(SingleChildScrollView)).dy,
+        _keyboardTop - (clearance < 24 ? 24 : clearance),
+      );
+    });
+  }
+
+  testWidgets('instant reveal includes the error below an oversized field', (
+    tester,
+  ) async {
+    _setView(tester);
+    await tester.pumpWidget(
+      _app(
+        const SeedKeyboardAvoidingScrollView(
+          scrollBehavior: SeedKeyboardAvoidingScrollBehavior.instant,
+          content: Column(
+            children: [
+              SizedBox(height: 240),
+              SeedTextField(
+                key: _inputKey,
+                label: 'Address',
+                errorMessage: 'Required',
+              ),
+              SizedBox(height: 500),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.showKeyboard(find.byType(EditableText));
+    await tester.pumpAndSettle();
+    final available = tester.getSize(find.byKey(_inputKey)).height - 8;
+    tester.view.viewInsets = FakeViewPadding(
+      bottom: _screenHeight - available - 24,
+    );
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+    expect(_inputBottom(tester), closeTo(available, 0.01));
+    expect(
+      tester.getTopLeft(find.byType(SeedTextInput)).dy,
+      greaterThanOrEqualTo(0),
+    );
+  });
+
+  testWidgets('a layout change defers reveal until the drag ends', (
+    tester,
+  ) async {
+    _setView(tester);
+    final leading = ValueNotifier<double>(240);
+    addTearDown(leading.dispose);
+    await tester.pumpWidget(
+      _app(
+        SeedKeyboardAvoidingScrollView(
+          scrollBehavior: SeedKeyboardAvoidingScrollBehavior.instant,
+          content: Column(
+            children: [
+              ValueListenableBuilder(
+                valueListenable: leading,
+                builder: (_, height, _) => SizedBox(height: height),
+              ),
+              // A touch outside the editor normally unfocuses it on web.
+              // Keep the editor active while testing deferred reveal.
+              SeedTextInput(key: _inputKey, onTapOutside: (_) {}),
+              const SizedBox(height: 800),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.showKeyboard(find.byType(EditableText));
+    await _setKeyboard(tester, _keyboardHeight);
+    final initialBottom = _inputBottom(tester);
+    final drag = await tester.startGesture(const Offset(100, 160));
+    await drag.moveBy(const Offset(0, -40));
+    await drag.moveBy(const Offset(0, -40));
+    await tester.pump();
+    final editor = tester.widget<EditableText>(find.byType(EditableText));
+    expect(editor.focusNode.hasFocus, isTrue);
+    final before = _inputBottom(tester);
+    expect(before, lessThan(initialBottom));
+    leading.value += 300;
+    await tester.pump();
+    await tester.pump();
+    expect(_inputBottom(tester), closeTo(before + 300, .01));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(_inputBottom(tester), closeTo(_keyboardTop - 24, .01));
+  });
+
   for (final gap in [null, 8.0]) {
     testWidgets('standalone content reveals the full input with gap $gap', (
       tester,

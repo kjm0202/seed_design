@@ -13,6 +13,7 @@ import 'package:flutter/foundation.dart'
 
 import '../../foundations/dimensions/seed_dimension.dart';
 import '../../foundations/radius/seed_radius.dart';
+import '../../foundations/feedback/seed_haptic.dart';
 import '../../foundations/motion/seed_motion.dart';
 import '../../theme/seed_theme.dart';
 import '../layout/seed_scroll_fog.dart';
@@ -136,6 +137,7 @@ abstract class SeedWheelColumn {
   ///
   /// [value] controls selection, whereas [defaultValue] initializes the local
   /// selection (first item by default). Both must occur in [items].
+  /// Removing [value] restores the last local selection.
   /// An absent uncontrolled selection is displayed as the first item until it
   /// returns or the user selects a different item.
   /// [onValueChange] receives the selected item and
@@ -183,6 +185,7 @@ abstract class SeedWheelColumn {
     return _SeedWheelColumnImpl<T>(
       id: id,
       preserveInitialSelection: true,
+      notifyFullTurns: onValueStepChanged != null,
       items: options,
       index: value == null ? null : options.indexOf(value),
       initialIndex: defaultValue == null ? 0 : options.indexOf(defaultValue),
@@ -248,6 +251,7 @@ abstract class SeedWheelColumn {
   int get flex;
 
   /// Whether the column repeats across its first/last item boundary.
+  /// A wheel with fewer than two items never repeats.
   /// Change callbacks still report indices in `0 .. itemCount - 1`.
   bool get loop => looping;
 
@@ -287,6 +291,28 @@ abstract class SeedWheelColumn {
 }
 
 extension _ColumnState on SeedWheelColumn {
+  bool get _loops => itemCount > 1 && loop;
+
+  int _boundary(int current, {required bool end}) {
+    final last = itemCount - 1;
+    if (!_loops) return end ? last : 0;
+    // Hours start physically at 12, but the official option order is 1…12.
+    final column = this;
+    final first = column is TimePickerWheelColumn && column.isHour ? 1 : 0;
+    final logical = (current - first) % itemCount;
+    if (end && logical == 0) return current - 1;
+    if (!end && logical == last) return current + 1;
+    return current + (end ? last : 0) - logical;
+  }
+
+  Object? get _initialLocalValue {
+    final column = this;
+    if (column is _SeedWheelColumnImpl && column.preserveInitialSelection) {
+      return _valueAt(initialIndex);
+    }
+    return null;
+  }
+
   bool get _usesSmoothUpdates {
     if (index == null) return false;
     try {
@@ -338,10 +364,13 @@ class _SeedWheelColumnImpl<T> extends SeedWheelColumn {
     this.semanticsValueFormatter,
     this.onIndexChanged,
     this.preserveInitialSelection = false,
+    this.notifyFullTurns = true,
     this.valueChangeBehavior = SeedWheelPickerValueChangeBehavior.auto,
   });
 
   final bool preserveInitialSelection;
+  // Index-based and legacy step observers can report signed full turns.
+  final bool notifyFullTurns;
   bool _hasSameOptions(SeedWheelColumn previous) =>
       previous is _SeedWheelColumnImpl && listEquals(items, previous.items);
 
@@ -406,16 +435,8 @@ class _SeedWheelColumnImpl<T> extends SeedWheelColumn {
     bool isSelected,
     SeedWheelPickerSize size,
   ) {
-    final item = items[index];
     if (itemBuilder != null) {
-      // React's wheel item is a full-width flex row whose `justify-content`
-      // places the label on the inline axis (the TimePicker sets it to
-      // flex-end for hours). Custom builders must honor the column alignment
-      // too; the wheel otherwise wraps every item in `Center`.
-      return Align(
-        alignment: alignment,
-        child: itemBuilder!(context, item, isSelected),
-      );
+      return _buildCustomItem(context, index, isSelected);
     }
     final colors = context.seedColor;
     return _buildLabel(
@@ -423,6 +444,48 @@ class _SeedWheelColumnImpl<T> extends SeedWheelColumn {
       index,
       size,
       isSelected ? colors.fg.neutral : colors.fg.disabled,
+    );
+  }
+
+  Widget _buildCustomItem(
+    BuildContext context,
+    int index,
+    bool selected, {
+    FixedExtentScrollController? controller,
+    double rowCenter = 0,
+    double bandHeight = 0,
+  }) {
+    final fg = context.seedColor.fg;
+    return DefaultTextStyle.merge(
+      style: TextStyle(color: selected ? fg.neutral : fg.disabled),
+      child: Builder(
+        builder: (context) {
+          final label = itemBuilder!(context, items[index], selected);
+          final row = Align(alignment: alignment, child: label);
+          // Match background-clip:text for plain inherited labels without
+          // tinting arbitrary widgets, rich spans or explicitly styled ink.
+          if (controller == null ||
+              label is! Text ||
+              label.data == null ||
+              label.style?.color != null ||
+              label.style?.foreground != null ||
+              label.style?.backgroundColor != null ||
+              label.style?.background != null ||
+              label.style?.inherit == false) {
+            return row;
+          }
+          return ListenableBuilder(
+            listenable: controller,
+            child: row,
+            builder: (context, child) => _maskLabel(
+              context,
+              child!,
+              bandHeight,
+              offset: controller.offset - rowCenter,
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -459,10 +522,36 @@ class _SeedWheelColumnImpl<T> extends SeedWheelColumn {
   }
 }
 
+Widget _maskLabel(
+  BuildContext context,
+  Widget child,
+  double height, {
+  double offset = 0,
+}) {
+  final fg = context.seedColor.fg;
+  return ShaderMask(
+    blendMode: BlendMode.srcIn,
+    shaderCallback: (bounds) {
+      final center = bounds.height / 2 + offset;
+      final start = ((center - height / 2) / bounds.height).clamp(0.0, 1.0);
+      final end = ((center + height / 2) / bounds.height).clamp(0.0, 1.0);
+      return LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [fg.disabled, fg.neutral, fg.neutral, fg.disabled],
+        stops: [start, start, end, end],
+      ).createShader(bounds);
+    },
+    child: child,
+  );
+}
+
 /// Internal time-picker column. Its localized labels are also its spoken values.
 class TimePickerWheelColumn extends _SeedWheelColumnImpl<String> {
   /// Creates a column of preformatted labels in the time picker's wheel.
   const TimePickerWheelColumn({
+    super.id,
+    super.valueChangeBehavior,
     required super.items,
     required super.initialIndex,
     required super.index,
@@ -473,19 +562,10 @@ class TimePickerWheelColumn extends _SeedWheelColumnImpl<String> {
     super.onChanged,
     super.onStepChanged,
     this.isHour = false,
-  });
+  }) : super(notifyFullTurns: false);
 
   /// Whether Home and End should use the web's hour order (1 through 12).
   final bool isHour;
-
-  // The physical wheel starts at 12; the web keyboard order starts at 1.
-  // Stay in the current revolution, wrapping by one step between 12 and 1.
-  int _hourBoundary(int current, {required bool end}) {
-    final logical = (current - 1) % 12;
-    if (end && logical == 0) return current - 1;
-    if (!end && logical == 11) return current + 1;
-    return current + (end ? 11 : 0) - logical;
-  }
 }
 
 /// A SEED Design multi-column vertical wheel picker.
@@ -509,6 +589,7 @@ class SeedWheelPicker extends StatefulWidget {
     this.size = SeedWheelPickerSize.medium,
     this.height,
     this.showFog = true,
+    this.scrollFogSize,
     this.showIndicator = true,
     this.hapticFeedback = true,
     this.enabled = true,
@@ -528,6 +609,10 @@ class SeedWheelPicker extends StatefulWidget {
 
   /// Whether to show the top and bottom fade/fog gradients.
   final bool showFog;
+
+  /// Top and bottom fade depth in logical pixels when [showFog] is true.
+  /// Defaults to 40% of the height, capped at three rows.
+  final double? scrollFogSize;
 
   /// Whether to display the centered selection indicator.
   final bool showIndicator;
@@ -605,10 +690,7 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
     _committedIndices = List.of(_selectedIndices);
     _selectedScrollIndices = List.of(_selectedIndices);
     _committedScrollIndices = List.of(_selectedIndices);
-    _uncontrolledValues = [
-      for (var i = 0; i < _columns.length; i++)
-        _columns[i]._valueAt(_committedIndices[i]),
-    ];
+    _uncontrolledValues = [for (final col in _columns) col._initialLocalValue];
   }
 
   int _validIndex(SeedWheelColumn col) => col.itemCount == 0
@@ -694,24 +776,22 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
               widget.readOnly ||
               !column.enabled ||
               column.readOnly);
-      final preserveValue =
+      final previousColumn = previousIndex == null
+          ? null
+          : oldColumns[previousIndex];
+      final hasPreviousValue =
           column is _SeedWheelColumnImpl &&
           column.preserveInitialSelection &&
-          column.index == null &&
           previousIndex != null &&
-          oldColumns[previousIndex].index == null;
-      final hasPreviousValue =
-          preserveValue &&
-          oldColumns[previousIndex] is _SeedWheelColumnImpl &&
-          _itemCounts[previousIndex] > 0;
+          previousColumn is _SeedWheelColumnImpl &&
+          previousColumn.preserveInitialSelection;
+      final preserveValue = hasPreviousValue && column.index == null;
       final optionsChanged =
-          preserveValue && !column._hasSameOptions(oldColumns[previousIndex]);
+          preserveValue &&
+          (previousColumn.index != null ||
+              !column._hasSameOptions(previousColumn));
       final targetIndex = optionsChanged
-          ? (hasPreviousValue
-                ? column._indexOfValueOrFirst(
-                    _uncontrolledValues[previousIndex],
-                  )
-                : _validIndex(column))
+          ? column._indexOfValueOrFirst(_uncontrolledValues[previousIndex])
           : preserveValue && !becameConstrained
           ? _selectedIndices[previousIndex]
           : becameConstrained && column.index == null && column.itemCount > 0
@@ -721,7 +801,7 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
           !optionsChanged &&
           previousIndex != null &&
           itemCount == _itemCounts[previousIndex] &&
-          column.loop == oldColumns[previousIndex].loop &&
+          column._loops == oldColumns[previousIndex]._loops &&
           column.effectiveItemExtent(widget.size) ==
               oldColumns[previousIndex].effectiveItemExtent(oldWidget.size);
       final sameTarget =
@@ -785,7 +865,7 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
       updatedUncontrolledValues.add(
         hasPreviousValue
             ? _uncontrolledValues[previousIndex]
-            : column._valueAt(updatedCommits.last),
+            : column._initialLocalValue,
       );
     }
 
@@ -883,10 +963,10 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
     final stepDelta =
         _selectedScrollIndices[columnIndex] -
         _committedScrollIndices[columnIndex];
-    if (indexChanged || (column.loop && stepDelta != 0)) {
+    if (indexChanged || (column._loops && stepDelta != 0)) {
       setState(() {
         _committedIndices[columnIndex] = index;
-        if (indexChanged) {
+        if (indexChanged && column.index == null) {
           _uncontrolledValues[columnIndex] = column._valueAt(index);
         }
         _committedScrollIndices[columnIndex] =
@@ -894,9 +974,11 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
       });
       // A full lap still moves the physical origin of the next accessibility
       // step, even without a callback.
-      if (indexChanged || column.onStepChanged != null) {
+      if (indexChanged ||
+          (column.onStepChanged != null &&
+              (column is! _SeedWheelColumnImpl || column.notifyFullTurns))) {
         if (widget.hapticFeedback) {
-          HapticFeedback.selectionClick();
+          SeedHapticPreset.selection.play();
         }
         column.onStepChanged?.call(index, stepDelta);
         if (indexChanged) {
@@ -937,7 +1019,7 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
           current._usesSmoothUpdates &&
           !MediaQuery.disableAnimationsOf(context);
       var scrollTarget = target;
-      if (animate && current.loop) {
+      if (animate && current._loops) {
         // Resolve the nearest copy of the logical option in the looping wheel.
         final position = controller.selectedItem;
         final forward = (target - position) % current.itemCount;
@@ -1018,7 +1100,8 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
         : widget.size.itemExtent;
     final pickerHeight = widget.effectiveHeight;
     final indicatorInset = SeedWheelPickerIndicatorScope.insetOf(context);
-    final fogHeight = (pickerHeight * 0.4).clamp(0.0, itemHeight * 3);
+    final fogHeight =
+        widget.scrollFogSize ?? (pickerHeight * 0.4).clamp(0.0, itemHeight * 3);
 
     return Container(
       color: colors.bg.layerFloating,
@@ -1069,9 +1152,9 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
                       final selected = _committedIndices[colIdx];
                       final canIncrease =
                           editable &&
-                          (col.loop || selected < col.itemCount - 1);
+                          (col._loops || selected < col.itemCount - 1);
                       final canDecrease =
-                          editable && (col.loop || selected > 0);
+                          editable && (col._loops || selected > 0);
                       final focusNode = _focusNodes.putIfAbsent(
                         _columnKeys[colIdx],
                         FocusNode.new,
@@ -1086,7 +1169,12 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
                         }
                       }
 
-                      void startPointerInteraction(PointerEvent _) {
+                      void startPointerInteraction(PointerEvent event) {
+                        if (editable &&
+                            event.kind == PointerDeviceKind.mouse &&
+                            event.buttons == kPrimaryMouseButton) {
+                          focusNode.requestFocus();
+                        }
                         _adjustmentTargets.remove(controller);
                         _interruptExternalMove(controller);
                       }
@@ -1098,7 +1186,7 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
                       void move(int target, {bool repeat = false}) {
                         if (!editable || !controller.hasClients) return;
                         _interruptExternalMove(controller);
-                        final destination = col.loop
+                        final destination = col._loops
                             ? target
                             : target.clamp(0, col.itemCount - 1);
                         _adjustmentTargets[controller] = destination;
@@ -1194,10 +1282,7 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
                             } else if (key == LogicalKeyboardKey.home ||
                                 key == LogicalKeyboardKey.end) {
                               final end = key == LogicalKeyboardKey.end;
-                              target =
-                                  col is TimePickerWheelColumn && col.isHour
-                                  ? col._hourBoundary(current, end: end)
-                                  : (end ? col.itemCount - 1 : 0);
+                              target = col._boundary(current, end: end);
                             } else {
                               return KeyEventResult.ignored;
                             }
@@ -1276,7 +1361,7 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
                                     if (!editable && !external) return;
                                     final prevScrollIndex =
                                         _selectedScrollIndices[colIdx];
-                                    final nextIndex = col.loop && hasItems
+                                    final nextIndex = col._loops
                                         ? scrollIndex % col.itemCount
                                         : scrollIndex;
                                     setState(() {
@@ -1299,21 +1384,22 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
                                         s += step
                                       ) {
                                         col.onIndexChanged!(
-                                          col.loop ? s % col.itemCount : s,
+                                          col._loops ? s % col.itemCount : s,
                                         );
                                       }
                                     }
                                   },
                                   childDelegate: ListWheelChildBuilderDelegate(
-                                    childCount: col.loop && hasItems
+                                    childCount: col._loops
                                         ? null
                                         : col.itemCount,
                                     builder: (context, scrollIndex) {
-                                      final index = col.loop
+                                      final index = col._loops
                                           ? scrollIndex % col.itemCount
                                           : scrollIndex;
                                       final isSelected =
-                                          _selectedIndices[colIdx] == index;
+                                          _selectedScrollIndices[colIdx] ==
+                                          scrollIndex;
                                       // Wheel slots have a tight itemExtent height. Center
                                       // custom content within the slot, just like defaults.
                                       final item = GestureDetector(
@@ -1357,6 +1443,21 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
                                                   widget.size,
                                                   const Color(0xffffffff),
                                                 )
+                                              : col is _SeedWheelColumnImpl &&
+                                                    !col._usesLabel &&
+                                                    enabled
+                                              ? col._buildCustomItem(
+                                                  context,
+                                                  index,
+                                                  isSelected,
+                                                  controller: controller,
+                                                  rowCenter:
+                                                      scrollIndex *
+                                                      col.effectiveItemExtent(
+                                                        widget.size,
+                                                      ),
+                                                  bandHeight: itemHeight,
+                                                )
                                               : col.buildItemForSize(
                                                   context,
                                                   index,
@@ -1385,26 +1486,7 @@ class _SeedWheelPickerState extends State<SeedWheelPicker> {
                           // Color the glyphs in viewport coordinates; one tree serves
                           // both sides of the band, hit testing and accessibility.
                           if (labelColumn != null && enabled)
-                            ShaderMask(
-                              blendMode: BlendMode.srcIn,
-                              shaderCallback: (bounds) {
-                                final edge = bounds.height <= itemHeight
-                                    ? 0.0
-                                    : (1 - itemHeight / bounds.height) / 2;
-                                return LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    colors.fg.disabled,
-                                    colors.fg.neutral,
-                                    colors.fg.neutral,
-                                    colors.fg.disabled,
-                                  ],
-                                  stops: [edge, edge, 1 - edge, 1 - edge],
-                                ).createShader(bounds);
-                              },
-                              child: columnChild,
-                            )
+                            _maskLabel(context, columnChild, itemHeight)
                           else
                             columnChild,
                           if (enabled &&

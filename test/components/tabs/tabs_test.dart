@@ -1,3 +1,6 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -274,7 +277,8 @@ class _CounterPanelState extends State<CounterPanel> {
 const _lineAnimationItems = [
   SeedTabItem(label: 'A'),
   SeedTabItem(label: 'B', enabled: false),
-  SeedTabItem(label: 'Longer label'),
+  // Exceed a 120dp fill share even with proportional browser fonts.
+  SeedTabItem(label: 'Weekend Markets'),
 ];
 const _lineAnimationPages = [
   SizedBox.expand(),
@@ -322,6 +326,98 @@ void _expectIndicatorGeometry(Rect actual, Rect expected, {double gutter = 0}) {
 }
 
 void main() {
+  for (final variant in [SeedTabsVariant.line, SeedTabsVariant.chipSolid]) {
+    testWidgets(
+      '$variant calls the trigger before a change and on reselection',
+      (tester) async {
+        final events = <String>[];
+        await tester.pumpWidget(
+          seedApp(
+            SeedTabsView(
+              variant: variant,
+              carousel: variant == SeedTabsVariant.chipSolid,
+              height: 120,
+              onValueChange: (value) => events.add('change $value'),
+              items: [
+                SeedTabItem(label: 'A', onTap: () => events.add('tap A')),
+                SeedTabItem(label: 'B', onTap: () => events.add('tap B')),
+                SeedTabItem(
+                  label: 'C',
+                  enabled: false,
+                  onTap: () => events.add('tap C'),
+                ),
+              ],
+              children: const [Text('First'), Text('Second'), Text('Third')],
+            ),
+          ),
+        );
+        final panel = find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics &&
+              widget.properties.role == ui.SemanticsRole.tabPanel,
+        );
+        expect(tester.getSemantics(panel).label, 'A');
+        await tester.tap(find.text('B'));
+        await tester.pumpAndSettle();
+        expect(events, ['tap B', 'change 1']);
+        expect(tester.getSemantics(panel).label, 'B');
+        await tester.tap(find.text('B'));
+        await tester.tap(find.text('C'), warnIfMissed: false);
+        await tester.pumpAndSettle();
+        expect(events, ['tap B', 'change 1', 'tap B']);
+        if (variant == SeedTabsVariant.chipSolid) {
+          await tester.drag(find.byType(PageView), const Offset(620, 0));
+          await tester.pumpAndSettle();
+          expect(events, ['tap B', 'change 1', 'tap B', 'change 0']);
+          expect(tester.getSemantics(panel).label, 'A');
+        }
+      },
+    );
+  }
+
+  testWidgets('line tab tone changes only the strip background', (
+    tester,
+  ) async {
+    for (final tone in SeedTabsTone.values) {
+      await tester.pumpWidget(
+        seedAppNarrow(
+          SeedTabsView(
+            tone: tone,
+            items: const [
+              SeedTabItem(label: 'First'),
+              SeedTabItem(label: 'Second'),
+            ],
+            children: const [Text('One'), Text('Two')],
+          ),
+        ),
+      );
+      final header = find.byType(SeedTabs);
+      final color = tester.element(header).seedColor;
+      final strip = tester.widget<Container>(
+        find.descendant(of: header, matching: find.byType(Container)).first,
+      );
+      expect(
+        strip.color,
+        tone == SeedTabsTone.layer ? color.bg.layerDefault : Colors.transparent,
+      );
+      expect(tester.getSize(header).height, 40);
+      expect(
+        find.descendant(
+          of: header,
+          matching: find.byWidgetPredicate(
+            (w) => w is ColoredBox && w.color == color.stroke.neutralMuted,
+          ),
+        ),
+        findsOneWidget,
+      );
+      if (tone == SeedTabsTone.layer) {
+        await tester.tap(find.text('Second'));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('Two'), findsOneWidget);
+    }
+  });
+
   setUpAll(loadSeedTestFonts);
 
   for (final fill in [true, false]) {
@@ -615,6 +711,7 @@ void main() {
       testWidgets(
         'fill tabs keep enlarged labels inside their targets ($direction)',
         (tester) async {
+          const wideLabel = 'Neighborhood marketplace';
           await tester.pumpWidget(
             MaterialApp(
               theme: SeedThemeData.light().toThemeData(),
@@ -633,7 +730,7 @@ void main() {
                           onTabSelected: (_) {},
                           items: const [
                             SeedTabItem(label: 'A'),
-                            SeedTabItem(label: 'Neighborhood'),
+                            SeedTabItem(label: wideLabel),
                             SeedTabItem(label: 'Chat'),
                           ],
                         ),
@@ -645,7 +742,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          for (final label in ['A', 'Neighborhood', 'Chat']) {
+          for (final label in ['A', wideLabel, 'Chat']) {
             final text = find.text(label);
             final target = find.ancestor(
               of: text,
@@ -1017,6 +1114,42 @@ void main() {
       },
     );
 
+    for (final carousel in [false, true]) {
+      testWidgets(
+        'unmountOnExit retains unvisited eager panels (carousel=$carousel)',
+        (tester) async {
+          final counter = _MountCounter();
+          await tester.pumpWidget(
+            seedApp(
+              SeedTabsView(
+                carousel: carousel,
+                height: 120,
+                unmountOnExit: true,
+                items: const [
+                  SeedTabItem(label: 'A'),
+                  SeedTabItem(label: 'B'),
+                  SeedTabItem(label: 'C'),
+                ],
+                children: [
+                  for (var i = 0; i < 3; i++) _CountingPanel(i, counter),
+                ],
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(counter.created, [1, 1, 1]);
+          await tester.tap(find.text('B'));
+          await tester.pumpAndSettle();
+          expect(counter.created, [1, 1, 1]);
+          expect(counter.disposed, [1, 0, 0]);
+          await tester.tap(find.text('A'));
+          await tester.pumpAndSettle();
+          expect(counter.created, [2, 1, 1]);
+          expect(counter.disposed, [1, 1, 0]);
+        },
+      );
+    }
+
     testWidgets('unmountOnExit discards visited carousel panel state', (
       tester,
     ) async {
@@ -1160,6 +1293,7 @@ void main() {
             ),
           ),
         );
+        await tester.pumpAndSettle();
         final surface = find.ancestor(
           of: find.text('A'),
           matching: find.byType(AnimatedContainer),
@@ -1168,6 +1302,61 @@ void main() {
       }
     });
   });
+
+  for (final variant in SeedTabsVariant.values) {
+    testWidgets('$variant exposes disabled tab semantics until enabled', (
+      tester,
+    ) async {
+      final selections = <int>[];
+
+      Future<void> pumpTabs({required bool enabled}) async {
+        await tester.pumpWidget(
+          koreanAppCentered(
+            SeedTabs(
+              variant: variant,
+              selectedIndex: 0,
+              onTabSelected: selections.add,
+              items: [
+                const SeedTabItem(label: 'First'),
+                SeedTabItem(label: 'Second', enabled: enabled),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await pumpTabs(enabled: false);
+      final first = tester.getSemantics(find.text('First')).getSemanticsData();
+      expect(first.role, ui.SemanticsRole.tab);
+      expect(first.flagsCollection.isEnabled, ui.Tristate.isTrue);
+      expect(first.flagsCollection.isSelected, ui.Tristate.isTrue);
+      expect(first.hasAction(ui.SemanticsAction.tap), isTrue);
+
+      final second = find.text('Second');
+      final disabled = tester.getSemantics(second).getSemanticsData();
+      expect(disabled.role, ui.SemanticsRole.tab);
+      expect(disabled.hint, kIsWeb ? '사용할 수 없음' : '');
+      expect(disabled.flagsCollection.isEnabled, ui.Tristate.isFalse);
+      expect(disabled.flagsCollection.isSelected, ui.Tristate.isFalse);
+      expect(disabled.flagsCollection.isFocused, ui.Tristate.none);
+      expect(disabled.hasAction(ui.SemanticsAction.tap), isFalse);
+      await tester.tap(second);
+      await tester.pumpAndSettle();
+      expect(selections, isEmpty);
+
+      await pumpTabs(enabled: true);
+      final enabled = tester.getSemantics(second).getSemanticsData();
+      expect(enabled.role, ui.SemanticsRole.tab);
+      expect(enabled.hint, isEmpty);
+      expect(enabled.flagsCollection.isEnabled, ui.Tristate.isTrue);
+      expect(enabled.flagsCollection.isFocused, isNot(ui.Tristate.none));
+      expect(enabled.hasAction(ui.SemanticsAction.tap), isTrue);
+      await tester.tap(second);
+      await tester.pumpAndSettle();
+      expect(selections, [1]);
+    });
+  }
 
   group('keyboard', () {
     testWidgets(
@@ -1382,7 +1571,7 @@ void main() {
             final page = tester.widget<PageView>(view).controller!.page!;
             expect(page, inExclusiveRange(0, 1));
             final from = _lineTabRect(tester, 'A'),
-                to = _lineTabRect(tester, 'Longer label');
+                to = _lineTabRect(tester, _lineAnimationItems.last.label);
             expect(from.width, isNot(to.width));
             final selectedNext = page >= .5;
             final expected = reduced
@@ -1448,7 +1637,7 @@ void main() {
           _lineIndicatorRect(tester),
           Rect.lerp(
             _lineTabRect(tester, 'A'),
-            _lineTabRect(tester, 'Longer label'),
+            _lineTabRect(tester, _lineAnimationItems.last.label),
             page,
           )!,
         );
@@ -1482,7 +1671,7 @@ void main() {
           Color? color(String label) =>
               tester.widget<Text>(find.text(label)).style!.color;
           expect(color('A'), initial);
-          expect(color('Longer label'), target);
+          expect(color(_lineAnimationItems.last.label), target);
           await tester.pumpAndSettle();
           await tester.tap(find.text('A'));
           await tester.pump();
@@ -1497,7 +1686,7 @@ void main() {
           expect(color('B'), _lineAnimationTheme.colorScheme.fg.disabled);
           await tester.pump(const Duration(milliseconds: 100));
           expect(color('A'), target);
-          expect(color('Longer label'), initial);
+          expect(color(_lineAnimationItems.last.label), initial);
         },
       );
     }

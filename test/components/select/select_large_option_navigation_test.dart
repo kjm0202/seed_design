@@ -103,10 +103,6 @@ void main() {
     final openHashes = _CountedValue.hashes;
     expect(openHashes, lessThan(20 * _optionCount));
     expect(_option('Item 500').hitTestable(), findsOneWidget);
-    // Counts include the normal trigger and overlay lifecycle.
-    debugPrint(
-      'Option lookup closedEqualities=$closedEqualities openHashes=$openHashes',
-    );
   });
 
   testWidgets('closed allocation and bounded variable-height navigation', (
@@ -184,10 +180,6 @@ void main() {
       expect(mounted, lessThan(35));
       expect(allocations.length, lessThan(60));
       expect(_option('Option 800'), findsNothing);
-      debugPrint(
-        'Option navigation closedFocusNodes=$closedFocusNodes openRows=$mounted '
-        'openFocusNodes=${allocations.length} viewport=$viewport',
-      );
 
       await _press(tester, LogicalKeyboardKey.keyZ);
       _expectFocused(tester, 'Option 800');
@@ -257,6 +249,7 @@ void main() {
     expect(find.text('Choice 75', skipOffstage: false), findsNothing);
 
     final selected = tester.getSemantics(_option('Choice 67'));
+    expect(selected.hint, 'Group 6');
     expect(selected.flagsCollection.isSelected, Tristate.isTrue);
     // The selection opened near the bottom of the viewport. Reveal the first
     // cached row below it, then page down through semantics into the next group.
@@ -280,6 +273,7 @@ void main() {
     final heading = tester.getSemantics(find.bySemanticsLabel('Group 7'));
     expect(heading.flagsCollection.isHeader, isTrue);
     final disabled = tester.getSemantics(_option('Choice 71'));
+    expect(disabled.hint, 'Group 7');
     expect(disabled.flagsCollection.isEnabled, Tristate.isFalse);
     expect(disabled.getSemanticsData().hasAction(SemanticsAction.tap), isFalse);
     for (

@@ -1,6 +1,3 @@
-import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:seed_design/seed_design.dart';
@@ -8,12 +5,12 @@ import 'package:seed_design/seed_design.dart';
 import 'support/official_spec.dart';
 
 void main() {
-  final defaults =
-      jsonDecode(
-            File('test/fixtures/seed_size_defaults_reference.json')
-                .readAsStringSync(),
-          )['components']
-          as Map<String, dynamic>;
+  late final Map<String, dynamic> defaults;
+  setUpAll(() async {
+    await loadOfficialSpec();
+    final sizes = await readFixture('seed_size_defaults_reference.json');
+    defaults = sizes['components'] as Map<String, dynamic>;
+  });
 
   test('omitted sizes match official recipe and snippet defaults', () {
     final actual = <String, Object>{

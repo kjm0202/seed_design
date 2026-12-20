@@ -16,6 +16,18 @@ import '../../theme/seed_theme.dart';
 import '../../foundations/feedback/seed_scale_feedback.dart';
 import 'seed_content_placeholder.dart';
 
+/// Loading state of the current [SeedImageFrame] image.
+enum SeedImageFrameLoadingStatus {
+  /// Waiting for the first frame.
+  loading,
+
+  /// The image is available.
+  loaded,
+
+  /// The provider is missing or failed.
+  error,
+}
+
 /// Predefined aspect ratios for [SeedImageFrame].
 enum SeedImageRatio {
   /// Square image frame (1:1).
@@ -46,6 +58,7 @@ class SeedImageFrame extends StatelessWidget {
   const SeedImageFrame({
     super.key,
     this.imageProvider,
+    this.onLoadingStatusChange,
     this.onLoad,
     this.onError,
     this.semanticLabel,
@@ -69,13 +82,18 @@ class SeedImageFrame extends StatelessWidget {
   /// The image provider to load.
   final ImageProvider? imageProvider;
 
+  /// Reports status changes after the frame, following [onLoad] or [onError].
+  /// A new provider starts a new sequence. A synchronous cache hit reports
+  /// only loaded. A missing provider reports error without calling [onError].
+  final ValueChanged<SeedImageFrameLoadingStatus>? onLoadingStatusChange;
+
   /// Called once when the current provider produces its first image frame.
   final VoidCallback? onLoad;
 
   /// Called once if the current provider fails to load.
   final void Function(Object error, StackTrace? stackTrace)? onError;
 
-  /// Image description passed to Flutter's accessible image semantics.
+  /// Image description. An empty string marks the image decorative.
   final String? semanticLabel;
 
   /// Aspect ratio preset (square 1:1, standard 4:3, wide 16:9).
@@ -142,20 +160,18 @@ class SeedImageFrame extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             // Image or Fallback
-            if (provider != null)
-              _SeedFrameImage(
-                // Reset Flutter Image and its callbacks together on a swap.
-                key: ValueKey(provider),
-                provider: provider,
-                fit: fit,
-                loading: loading,
-                fallback: fallback,
-                semanticLabel: semanticLabel,
-                onLoad: onLoad,
-                onError: onError,
-              )
-            else
-              fallback ?? const SeedContentPlaceholder(),
+            _SeedFrameImage(
+              // Reset Flutter Image and its callbacks together on a swap.
+              key: ValueKey(provider),
+              provider: provider,
+              fit: fit,
+              loading: loading,
+              fallback: fallback,
+              semanticLabel: semanticLabel,
+              onLoadingStatusChange: onLoadingStatusChange,
+              onLoad: onLoad,
+              onError: onError,
+            ),
 
             if (overlay != null)
               _ImageFrameBleedScope(insets: bleed, child: overlay!),
@@ -387,10 +403,12 @@ class _SeedFrameImage extends StatefulWidget {
     this.loading,
     this.fallback,
     this.semanticLabel,
+    this.onLoadingStatusChange,
     this.onLoad,
     this.onError,
   });
-  final ImageProvider provider;
+  final ImageProvider? provider;
+  final ValueChanged<SeedImageFrameLoadingStatus>? onLoadingStatusChange;
   final BoxFit fit;
   final Widget? loading, fallback;
   final String? semanticLabel;
@@ -403,6 +421,17 @@ class _SeedFrameImage extends StatefulWidget {
 
 class _SeedFrameImageState extends State<_SeedFrameImage> {
   bool _loaded = false, _failed = false;
+  SeedImageFrameLoadingStatus? _status;
+
+  void _report(SeedImageFrameLoadingStatus status) {
+    if (_status == status) return;
+    _status = status;
+    if (widget.onLoadingStatusChange != null) {
+      _notify(() {
+        if (_status == status) widget.onLoadingStatusChange?.call(status);
+      });
+    }
+  }
 
   void _notify(VoidCallback callback) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -411,30 +440,41 @@ class _SeedFrameImageState extends State<_SeedFrameImage> {
   }
 
   @override
-  Widget build(BuildContext context) => Image(
-    image: widget.provider,
-    fit: widget.fit,
-    semanticLabel: widget.semanticLabel,
-    frameBuilder: (context, child, frame, synchronous) {
-      if (frame == null) {
-        return widget.loading ?? widget.fallback ?? child;
-      }
-      if (!_loaded) {
-        _loaded = true;
-        if (widget.onLoad != null) _notify(() => widget.onLoad?.call());
-      }
-      return child;
-    },
-    errorBuilder: (context, error, stackTrace) {
-      if (!_failed) {
-        _failed = true;
-        if (widget.onError != null) {
-          _notify(() => widget.onError?.call(error, stackTrace));
-        }
-      }
+  Widget build(BuildContext context) {
+    final provider = widget.provider;
+    if (provider == null) {
+      _report(SeedImageFrameLoadingStatus.error);
       return widget.fallback ?? const SeedContentPlaceholder();
-    },
-  );
+    }
+    return Image(
+      image: provider,
+      fit: widget.fit,
+      semanticLabel: widget.semanticLabel,
+      excludeFromSemantics: widget.semanticLabel == '',
+      frameBuilder: (context, child, frame, synchronous) {
+        if (frame == null) {
+          _report(SeedImageFrameLoadingStatus.loading);
+          return widget.loading ?? widget.fallback ?? child;
+        }
+        if (!_loaded) {
+          _loaded = true;
+          if (widget.onLoad != null) _notify(() => widget.onLoad?.call());
+        }
+        _report(SeedImageFrameLoadingStatus.loaded);
+        return child;
+      },
+      errorBuilder: (context, error, stackTrace) {
+        if (!_failed) {
+          _failed = true;
+          if (widget.onError != null) {
+            _notify(() => widget.onError?.call(error, stackTrace));
+          }
+        }
+        _report(SeedImageFrameLoadingStatus.error);
+        return widget.fallback ?? const SeedContentPlaceholder();
+      },
+    );
+  }
 }
 
 /// An overlay slot with nine placements and independent inward offsets.
@@ -598,7 +638,13 @@ class SeedImageFrameReactionButton extends StatefulWidget {
 
 class _SeedImageFrameReactionButtonState
     extends State<SeedImageFrameReactionButton> {
-  late bool _selected = widget.defaultSelected;
+  late bool _selected;
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = widget.defaultPressed;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -611,6 +657,7 @@ class _SeedImageFrameReactionButtonState
       child: SeedPressable(
         enabled: widget.enabled,
         toggled: selected,
+        focusRingInside: true,
         enableScale: false,
         semanticsLabel:
             widget._semanticsLabel ??

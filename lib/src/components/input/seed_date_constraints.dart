@@ -2,11 +2,36 @@ import 'package:material_ui/material_ui.dart';
 
 import 'seed_wheel_picker.dart';
 
-/// Returns the calendar date of [date] at local midnight, discarding time.
+/// Discards time without converting [date] to another time zone.
 ///
-/// This does not convert [date] to another time zone.
-DateTime seedDateOnly(DateTime date) =>
-    DateTime(date.year, date.month, date.day);
+/// Returns local midnight (or its local adjustment for a clock change).
+/// If the entire date was skipped locally, returns UTC midnight on that date.
+DateTime seedDateOnly(DateTime date) {
+  final local = DateTime(date.year, date.month, date.day);
+  return seedIsSameDate(local, date)
+      ? local
+      : DateTime.utc(date.year, date.month, date.day);
+}
+
+/// Compares calendar dates by year, month and day, ignoring time and zone.
+///
+/// Returns a negative value if [a] precedes [b], zero for the same calendar
+/// date and a positive value if [a] follows [b].
+int seedCompareDates(DateTime a, DateTime b) {
+  if (a.year != b.year) return a.year.compareTo(b.year);
+  if (a.month != b.month) return a.month.compareTo(b.month);
+  return a.day.compareTo(b.day);
+}
+
+/// Whether both dates are present and share the same year, month and day.
+/// Returns false even when both arguments are null.
+bool seedIsSameDate(DateTime? a, DateTime? b) =>
+    a != null && b != null && seedCompareDates(a, b) == 0;
+
+/// The SEED calendar key with an unpadded year and two-digit month and day.
+String seedDateKey(DateTime date) =>
+    '${date.year}-${date.month.toString().padLeft(2, '0')}-'
+    '${date.day.toString().padLeft(2, '0')}';
 
 /// Counts calendar days from [start] through [end], including both endpoints.
 ///
@@ -49,7 +74,12 @@ class SeedDateSelection {
     this.start,
     this.end,
     this.dates = const [],
+    this.previous,
   });
+
+  /// Snapshot before the proposed change, supplied by the picker.
+  /// Its own [previous] is null. In multiple mode the list is immutable.
+  final SeedDateSelection? previous;
 
   /// Single date, range start, and range end in the proposed selection.
   final DateTime? date, start, end;
@@ -78,17 +108,18 @@ typedef SeedDateConstraint = bool Function(
 
 /// Accepts dates on or after [first], inclusive, ignoring the time of day.
 SeedDateConstraint seedDateOnOrAfter(DateTime first) =>
-    (date, _) => !seedDateOnly(date).isBefore(seedDateOnly(first));
+    (date, _) => seedCompareDates(date, first) >= 0;
 
 /// Accepts dates on or before [last], inclusive, ignoring the time of day.
 SeedDateConstraint seedDateOnOrBefore(DateTime last) =>
-    (date, _) => !seedDateOnly(date).isAfter(seedDateOnly(last));
+    (date, _) => seedCompareDates(date, last) <= 0;
 
 /// Rejects dates for which [excluded] returns true.
 ///
 /// With the default [SeedExcludeDatesScope.range], a proposed selection with
 /// both range endpoints checks every included day. [SeedExcludeDatesScope.selection]
-/// checks only the proposed date. Matches React's `excludeDates` helper.
+/// checks only the proposed date. For a day skipped entirely in local time,
+/// [excluded] receives the corresponding UTC calendar date.
 SeedDateConstraint seedExcludeDates(
   bool Function(DateTime) excluded, {
   SeedExcludeDatesScope scope = SeedExcludeDatesScope.range,
@@ -97,12 +128,11 @@ SeedDateConstraint seedExcludeDates(
   if (scope == SeedExcludeDatesScope.range &&
       selection.start != null &&
       selection.end != null) {
-    for (
-      var day = seedDateOnly(selection.start!);
-      !day.isAfter(selection.end!);
-      day = DateTime(day.year, day.month, day.day + 1)
-    ) {
-      if (excluded(day)) return false;
+    final start = selection.start!;
+    final count = seedCalendarDayCount(start, selection.end!);
+    for (var offset = 0; offset < count; offset++) {
+      final civil = DateTime.utc(start.year, start.month, start.day + offset);
+      if (excluded(seedDateOnly(civil))) return false;
     }
   }
   return true;
@@ -145,7 +175,7 @@ SeedDateConstraint seedMaxSelectionCount(int count) {
     throw RangeError.value(count, 'count', 'Must be at least 1');
   }
   return (date, selection) =>
-      !selection.dates.contains(seedDateOnly(date)) ||
+      !selection.dates.any((item) => seedIsSameDate(item, date)) ||
       selection.dates.length <= count;
 }
 
@@ -156,6 +186,9 @@ SeedDateConstraint seedMaxSelectionCount(int count) {
 /// proposes the new view through its view callback and follows the supplied
 /// `viewDate`.
 class SeedDatePickerController extends ChangeNotifier {
+  /// Creates a controller with no pending navigation or focus request.
+  SeedDatePickerController();
+
   DateTime? _target;
   bool _focus = false;
 
@@ -189,7 +222,7 @@ class SeedDateCellInfo {
   ///
   /// [selected], [today], [inRange], [rangeStart], and [rangeEnd] describe
   /// selection visuals. [unavailable], [readOnly], and [disabled] describe
-  /// interaction limits; [focused] is the keyboard focus target.
+  /// interaction limits. [focused] reports actual keyboard focus.
   const SeedDateCellInfo({
     required this.date,
     required this.label,
@@ -202,7 +235,12 @@ class SeedDateCellInfo {
     required this.readOnly,
     this.disabled = false,
     required this.focused,
+    this.focusTarget = false,
   });
+
+  /// Whether this date is the grid's current Tab target, even before focus
+  /// enters the calendar. Corresponds to React's `isFocused`.
+  final bool focusTarget;
 
   /// Calendar date associated with this cell.
   final DateTime date;
@@ -291,7 +329,7 @@ class SeedDatePickerWheelRenderProps {
   /// False while the picker is disabled.
   final bool enabled;
 
-  /// True while the picker is read-only.
+  /// Always false for a date picker wheel. Read-only limits selection only.
   final bool readOnly;
 
   /// The year column followed by the month column.

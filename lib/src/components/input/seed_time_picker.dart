@@ -22,6 +22,43 @@ enum SeedTimePeriod {
   final String label;
 }
 
+/// The three columns returned by the official time picker hook.
+enum SeedTimePickerColumnType {
+  /// AM or PM.
+  period,
+
+  /// Display hour from 1 to 12.
+  hour,
+
+  /// Minute aligned to [SeedTimePicker.minuteStep].
+  minute,
+}
+
+/// A localized column for [SeedTimePicker.wheelBuilder].
+///
+/// Option values are `am`/`pm` or unpadded decimal strings. Use the localized
+/// labels for display. An hour selection without details keeps the current
+/// period. Pass signed wheel travel details to cross noon or midnight.
+typedef SeedTimePickerColumn = ({
+  SeedTimePickerColumnType type,
+  String semanticsLabel,
+  List<({String value, String label})> options,
+  String value,
+  bool loop,
+  void Function(String value, [SeedWheelPickerValueChangeDetails? details])
+  onValueChange,
+});
+
+/// The rounded time and columns in locale order for a custom time picker.
+typedef SeedTimePickerWheelRenderProps = ({
+  TimeOfDay value,
+  List<SeedTimePickerColumn> columns,
+  String semanticsLabel,
+  double height,
+  bool enabled,
+  bool readOnly,
+});
+
 /// A SEED Design Time Picker component.
 ///
 /// Implements the 3-column wheel:
@@ -62,6 +99,7 @@ class SeedTimePicker extends StatefulWidget {
     this.periodSemanticsLabel,
     this.hourSemanticsLabel,
     this.minuteSemanticsLabel,
+    this.wheelBuilder,
   }) : onChanged = onValueChange ?? onChanged,
        assert(onValueChange == null || onChanged == null),
        initialTime =
@@ -119,6 +157,12 @@ class SeedTimePicker extends StatefulWidget {
 
   /// Accessible name of the minute wheel.
   final String? minuteSemanticsLabel;
+
+  /// Replaces the built-in wheel layout with a custom view of the same state.
+  /// The builder provides its own semantics and interaction affordances.
+  /// Changes are ignored while disabled or read-only.
+  final Widget Function(BuildContext, SeedTimePickerWheelRenderProps)?
+  wheelBuilder;
 
   @override
   State<SeedTimePicker> createState() => _SeedTimePickerState();
@@ -214,7 +258,12 @@ class _SeedTimePickerState extends State<SeedTimePicker> {
   TimeOfDay get _displayTime => _normalizeTime(widget.value ?? _localTime);
 
   void _selectTime(TimeOfDay nextTime) {
-    if (nextTime == _displayTime) return;
+    if (!mounted ||
+        !widget.enabled ||
+        widget.readOnly ||
+        nextTime == _displayTime) {
+      return;
+    }
     if (widget.value == null) setState(() => _localTime = nextTime);
     widget.onValueChange?.call(nextTime);
   }
@@ -327,7 +376,9 @@ class _SeedTimePickerState extends State<SeedTimePicker> {
       items: wheels.period.labels,
       semanticsLabel: widget.periodSemanticsLabel ?? defaultPeriodLabel,
       initialIndex: periodIndex,
-      index: widget.value == null ? null : periodIndex,
+      id: SeedTimePickerColumnType.period.name,
+      valueChangeBehavior: SeedWheelPickerValueChangeBehavior.smooth,
+      index: periodIndex,
       width: wheels.period.width,
       onChanged: (idx) {
         final current = _displayTime;
@@ -342,7 +393,8 @@ class _SeedTimePickerState extends State<SeedTimePicker> {
       isHour: true,
       semanticsLabel: widget.hourSemanticsLabel ?? defaultHourLabel,
       initialIndex: hourIndex,
-      index: widget.value == null ? null : hourIndex,
+      id: SeedTimePickerColumnType.hour.name,
+      index: hourIndex,
       looping: true,
       width: wheels.hour.width,
       // React 3.4.0 sets the hour column's item justify-content to flex-end,
@@ -360,7 +412,8 @@ class _SeedTimePickerState extends State<SeedTimePicker> {
       items: wheels.minute.labels,
       semanticsLabel: widget.minuteSemanticsLabel ?? defaultMinuteLabel,
       initialIndex: minuteIndex,
-      index: widget.value == null ? null : minuteIndex,
+      id: SeedTimePickerColumnType.minute.name,
+      index: minuteIndex,
       looping: _minutes.length > 1,
       width: wheels.minute.width,
       onChanged: (idx) {
@@ -369,17 +422,72 @@ class _SeedTimePickerState extends State<SeedTimePicker> {
     );
 
     final periodFollowsMinute = !_localesWithLeadingDayPeriod.contains(locale);
-    final orderedColumns = periodFollowsMinute
-        ? [hourColumn, minuteColumn, periodColumn]
-        : [periodColumn, hourColumn, minuteColumn];
+    List<T> inLocaleOrder<T>(T period, T hour, T minute) =>
+        periodFollowsMinute ? [hour, minute, period] : [period, hour, minute];
+
+    final builder = widget.wheelBuilder;
+    if (builder != null) {
+      return builder(context, (
+        value: displayed,
+        columns: List<SeedTimePickerColumn>.unmodifiable(
+          inLocaleOrder(
+            _renderColumn(SeedTimePickerColumnType.period, periodColumn),
+            _renderColumn(SeedTimePickerColumnType.hour, hourColumn),
+            _renderColumn(SeedTimePickerColumnType.minute, minuteColumn),
+          ),
+        ),
+        semanticsLabel: widget.semanticsLabel ?? defaultRootLabel,
+        height: widget.height,
+        enabled: widget.enabled,
+        readOnly: widget.readOnly,
+      ));
+    }
 
     return SeedWheelPicker(
-      key: ValueKey(periodFollowsMinute),
       height: widget.height,
       enabled: widget.enabled,
       readOnly: widget.readOnly,
       semanticsLabel: widget.semanticsLabel ?? defaultRootLabel,
-      columns: orderedColumns,
+      columns: inLocaleOrder(periodColumn, hourColumn, minuteColumn),
+    );
+  }
+
+  SeedTimePickerColumn _renderColumn(
+    SeedTimePickerColumnType type,
+    TimePickerWheelColumn wheel,
+  ) {
+    // The built-in wheel puts 12 at index zero. Expose 1…12 in hook order.
+    final step = widget.minuteStep;
+    final values = switch (type) {
+      SeedTimePickerColumnType.period => const ['am', 'pm'],
+      SeedTimePickerColumnType.hour => [for (var i = 1; i <= 12; i++) '$i'],
+      SeedTimePickerColumnType.minute => [
+        for (final minute in _minutes) '$minute',
+      ],
+    };
+    int wheelIndex(int i) => wheel.isHour ? (i + 1) % 12 : i;
+    return (
+      type: type,
+      semanticsLabel: wheel.semanticsLabel!,
+      options: List<({String value, String label})>.unmodifiable([
+        for (var i = 0; i < values.length; i++)
+          (value: values[i], label: wheel.semanticValue(wheelIndex(i))),
+      ]),
+      value: values[wheel.isHour ? (wheel.index! - 1) % 12 : wheel.index!],
+      loop: wheel.loop,
+      onValueChange: (value, [details]) {
+        final index = values.indexOf(value);
+        if (index < 0 || !mounted || step != widget.minuteStep) return;
+        if (wheel.isHour) {
+          final hour = wheelIndex(index);
+          wheel.onStepChanged!(
+            hour,
+            details?.stepDelta ?? hour - _displayTime.hour % 12,
+          );
+        } else {
+          wheel.onChanged!(index);
+        }
+      },
     );
   }
 }

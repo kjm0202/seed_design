@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../foundations/colors/seed_palette.dart';
 import '../../foundations/dimensions/seed_dimension.dart';
 import '../../foundations/radius/seed_radius.dart';
+import '../../foundations/feedback/seed_control.dart';
 import '../../foundations/feedback/seed_scale_feedback.dart';
 import '../../foundations/motion/seed_motion.dart';
 import '../../localization/seed_localizations.dart';
@@ -40,7 +41,8 @@ class SeedReactionButton extends StatefulWidget {
   bool get isReacted => _isReacted ?? defaultIsReacted;
 
   /// Reaction count. The default display uses localized digits for values
-  /// above zero. The accessible value uses localized digits at any count.
+  /// above zero, or at any count when it is the only visible content.
+  /// The accessible value always uses localized digits.
   final int count;
 
   /// Builds the displayed count with the raw [count], including zero.
@@ -67,6 +69,9 @@ class SeedReactionButton extends StatefulWidget {
 
   /// Leading icon; defaults to the filled or outlined heart by state.
   final Widget? prefixIcon;
+
+  /// Set to false to omit both the icon (including the default heart) and its gap.
+  final bool showPrefixIcon;
 
   /// Button height preset, defaulting to [SeedReactionButtonSize.small].
   final SeedReactionButtonSize size;
@@ -105,6 +110,7 @@ class SeedReactionButton extends StatefulWidget {
     @Deprecated('Use onPressedChange instead.')
     ValueChanged<bool>? onReactedChanged,
     this.prefixIcon,
+    this.showPrefixIcon = true,
     this.size = SeedReactionButtonSize.small,
     this.loading = false,
     this.disableOnLoading = true,
@@ -128,7 +134,10 @@ class SeedReactionButton extends StatefulWidget {
   Widget _build(BuildContext context, bool isReacted, VoidCallback toggle) {
     final colors = context.seedColor;
     final typography = context.seedTypography;
-    final canToggle = enabled && (pressed == null || onPressedChange != null);
+    final canToggle =
+        enabled &&
+        SeedControlScope.enabledOf(context) &&
+        (pressed == null || onPressedChange != null);
     final hasBorder = canToggle || (loading && isReacted);
 
     final Color bgColor = loading
@@ -142,9 +151,10 @@ class SeedReactionButton extends StatefulWidget {
 
     final TextStyle labelStyle = typography.t3Medium.copyWith(color: fgColor);
     final countText = localizeSeedNumber(context, count.toString());
+    final hasLabel = label?.trim().isNotEmpty == true;
     final builder = countBuilder;
     final Widget? countContent;
-    if (builder != null || count > 0) {
+    if (builder != null || count > 0 || (!showPrefixIcon && !hasLabel)) {
       final countStyle = typography.t3Bold.copyWith(color: fgColor);
       countContent = builder == null
           ? Text(countText, style: countStyle)
@@ -161,10 +171,10 @@ class SeedReactionButton extends StatefulWidget {
       // only covers a count-only button.
       semanticsLabel:
           _semanticsLabel ??
-          (label?.isNotEmpty == true
+          (hasLabel
               ? label
               : SeedLocalizations.label(context, SeedLabel.interest)),
-      semanticsValue: countText,
+      semanticsValue: loading ? '$countText, loading...' : countText,
       onTap: toggle,
       builder: (context, isPressed) => AnimatedContainer(
         duration: SeedDuration.colorTransition,
@@ -182,7 +192,7 @@ class SeedReactionButton extends StatefulWidget {
             ) -
             (hasBorder ? const EdgeInsets.all(1) : EdgeInsets.zero),
         decoration: BoxDecoration(
-          color: canToggle && isPressed
+          color: !loading && canToggle && isPressed
               ? colors.bg.transparentPressed
               : bgColor,
           borderRadius: SeedBorderRadius.full,
@@ -197,6 +207,8 @@ class SeedReactionButton extends StatefulWidget {
         child: Stack(
           alignment: Alignment.center,
           children: [
+            // Reserve the spinner footprint even for a single narrow digit.
+            if (!showPrefixIcon) const SizedBox.square(dimension: 14),
             Visibility(
               visible: !loading,
               maintainSize: true,
@@ -206,20 +218,21 @@ class SeedReactionButton extends StatefulWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  IconTheme(
-                    data: IconThemeData(size: size.iconSize, color: fgColor),
-                    child:
-                        prefixIcon ??
-                        Icon(
-                          isReacted
-                              ? Icons.favorite_rounded
-                              : Icons.favorite_border_rounded,
-                          size: size.iconSize,
-                          color: fgColor,
-                        ),
-                  ),
-                  if (label != null || countContent != null) ...[
-                    const SizedBox(width: SeedDimension.x1),
+                  if (showPrefixIcon)
+                    IconTheme(
+                      data: IconThemeData(size: size.iconSize, color: fgColor),
+                      child:
+                          prefixIcon ??
+                          Icon(
+                            isReacted
+                                ? Icons.favorite_rounded
+                                : Icons.favorite_border_rounded,
+                            size: size.iconSize,
+                            color: fgColor,
+                          ),
+                    ),
+                  if (hasLabel || countContent != null) ...[
+                    if (showPrefixIcon) const SizedBox(width: SeedDimension.x1),
                     Flexible(
                       // Keep the count in view when the two text slots no
                       // longer fit side by side at the current text scale.
@@ -227,7 +240,7 @@ class SeedReactionButton extends StatefulWidget {
                         spacing: SeedDimension.x1,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          if (label != null)
+                          if (hasLabel)
                             Text(
                               label!,
                               style: labelStyle,

@@ -129,6 +129,169 @@ class _AppColumn extends _AppColumnBase {
 }
 
 void main() {
+  testWidgets('one option never repeats or offers adjustments', (tester) async {
+    final changes = <int>[];
+    await tester.pumpWidget(
+      seedAppSized(
+        SeedWheelPicker(
+          columns: [
+            SeedWheelColumn.value(
+              items: const ['Only'],
+              loop: true,
+              semanticsLabel: 'Choice',
+              onIndexChange: (index, _) => changes.add(index),
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(find.text('Only'), findsOneWidget);
+    final data = _column(tester).getSemanticsData();
+    expect(data.value, 'Only');
+    expect(data.hasAction(SemanticsAction.increase), isFalse);
+    expect(data.hasAction(SemanticsAction.decrease), isFalse);
+    await _press(tester, LogicalKeyboardKey.tab);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(changes, isEmpty);
+    expect(_controller(tester).selectedItem, 0);
+  });
+
+  testWidgets('Home and End cross adjacent loop boundaries in one step', (
+    tester,
+  ) async {
+    final changes = <(String, int)>[];
+    await tester.pumpWidget(
+      seedAppSized(
+        SeedWheelPicker(
+          columns: [
+            SeedWheelColumn.value(
+              items: const ['A', 'B', 'C', 'D', 'E'],
+              loop: true,
+              onValueChange: (value, details) =>
+                  changes.add((value, details.stepDelta)),
+            ),
+          ],
+        ),
+      ),
+    );
+    await _press(tester, LogicalKeyboardKey.tab);
+    await _press(tester, LogicalKeyboardKey.end);
+    expect(_controller(tester).selectedItem, -1);
+    await _press(tester, LogicalKeyboardKey.home);
+    expect(changes, [('E', -1), ('A', 1)]);
+    _controller(tester).jumpToItem(12);
+    await tester.pumpAndSettle();
+    await _press(tester, LogicalKeyboardKey.home);
+    expect(changes.last, ('A', -2));
+  });
+
+  testWidgets('releasing control restores the local value across reordering', (
+    tester,
+  ) async {
+    final changes = <String>[];
+    Future<void> show(String? value, List<String> items) async {
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedWheelPicker(
+            columns: [
+              SeedWheelColumn.value(
+                items: items,
+                defaultValue: 'A',
+                value: value,
+                semanticsLabel: 'Choice',
+                onValueChange: (v, _) => changes.add(v),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    const options = ['A', 'B', 'C'];
+    await show(null, options);
+    _controller(tester).jumpToItem(1);
+    await tester.pumpAndSettle();
+    await show('C', options);
+    expect(_column(tester).value, 'C');
+    _controller(tester).jumpToItem(0);
+    await tester.pumpAndSettle();
+    expect(_column(tester).value, 'C');
+    await show(null, ['C', 'A', 'B']);
+    expect(_column(tester).value, 'B');
+    expect(changes, ['B', 'A']);
+  });
+
+  testWidgets('only the centered custom row inherits selected ink', (
+    tester,
+  ) async {
+    Future<void> show(bool enabled) async {
+      await tester.pumpWidget(
+        seedAppSized(
+          SeedWheelPicker(
+            enabled: enabled,
+            columns: [
+              SeedWheelColumn.value(
+                items: const ['A', 'B'],
+                loop: true,
+                itemBuilder: (_, item, selected) =>
+                    Text(selected ? 'selected $item' : item),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Color? ink(Finder finder) =>
+        DefaultTextStyle.of(tester.element(finder)).style.color;
+    await show(true);
+    final fg = tester.element(_wheel()).seedColor.fg;
+    expect(find.text('selected A'), findsOneWidget);
+    expect(ink(find.text('selected A')), fg.neutral);
+    expect(ink(find.text('A').first), fg.disabled);
+    _controller(tester).jumpToItem(-1);
+    await tester.pumpAndSettle();
+    expect(find.text('selected B'), findsOneWidget);
+    expect(ink(find.text('selected B')), fg.neutral);
+    await show(false);
+    expect(find.textContaining('selected'), findsNothing);
+    expect(ink(find.text('B').first), fg.disabled);
+  });
+
+  testWidgets('mouse drag transfers keyboard input to the dragged column', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      seedAppSized(
+        SeedWheelPicker(
+          columns: [
+            for (final name in ['First', 'Second'])
+              SeedWheelColumn.value(
+                items: List.generate(20, (i) => i),
+                semanticsLabel: name,
+                loop: true,
+              ),
+          ],
+        ),
+      ),
+    );
+    await _press(tester, LogicalKeyboardKey.tab);
+    final gesture = await tester.startGesture(
+      tester.getCenter(_wheel(1)),
+      kind: PointerDeviceKind.mouse,
+    );
+    await gesture.moveBy(const Offset(0, -75));
+    await tester.pump(const Duration(milliseconds: 200));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    final position = _controller(tester, 1).selectedItem;
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(_controller(tester).selectedItem, 0);
+    expect(_controller(tester, 1).selectedItem, position + 1);
+  });
+
   testWidgets(
     'controlled legacy columns synchronize without a transition getter',
     (tester) async {
@@ -501,7 +664,11 @@ void main() {
         StatefulBuilder(
           builder: (_, setState) {
             update = setState;
-            return SeedWheelPicker(columns: [column], showFog: showFog);
+            return SeedWheelPicker(
+              columns: [column],
+              showFog: showFog,
+              scrollFogSize: 24,
+            );
           },
         ),
       ),
@@ -518,6 +685,10 @@ void main() {
     for (final fog in [false, true]) {
       update(() => showFog = fog);
       await tester.pumpAndSettle();
+      expect(
+        tester.widget<SeedScrollFogMask>(find.byType(SeedScrollFogMask)).size,
+        fog ? 24 : 0,
+      );
       expect(_controller(tester), same(controller));
       expect(controller.selectedItem, 3);
       expect(controller.offset, offset);

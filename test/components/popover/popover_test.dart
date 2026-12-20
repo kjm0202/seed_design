@@ -66,6 +66,174 @@ class _ProbeState extends State<Probe> {
 }
 
 void main() {
+  testWidgets('dialog route supplies close and branded action defaults', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      seedAppCentered(
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showSeedPopover<void>(
+              context: context,
+              anchorRect: const Rect.fromLTWH(350, 80, 100, 40),
+              builder: (_) => const SeedPopover(
+                titleText: 'Route content',
+                showCloseButton: true,
+                footer: SeedPopoverAction(label: 'Done'),
+              ),
+            ),
+            child: const Text('Launch'),
+          ),
+        ),
+      ),
+    );
+    for (final target in [
+      find.byIcon(Icons.close_rounded),
+      find.text('Done'),
+    ]) {
+      await tester.tap(find.text('Launch'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SeedButton>(find.byType(SeedButton)).variant,
+        SeedButtonVariant.brandSolid,
+      );
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+      expect(find.text('Route content'), findsNothing);
+      expect(find.text('Launch'), findsOneWidget);
+    }
+  });
+
+  testWidgets('narrow popovers retain body and tappable footer bounds', (
+    tester,
+  ) async {
+    var taps = 0;
+    for (final width in [44.0, 80.0, 160.0]) {
+      await mount(
+        tester,
+        Center(
+          child: SizedBox(
+            width: width,
+            child: SeedPopover(
+              titleText: 'A',
+              body: const Text('B'),
+              footer: LayoutBuilder(
+                builder: (_, constraints) => GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => taps++,
+                  child: const SizedBox(key: ValueKey('footer'), height: 40),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+      expect(tester.getSize(find.text('A')).width, greaterThan(0));
+      expect(tester.getSize(find.text('B')).width, greaterThan(0));
+      final footer = tester.getRect(find.byKey(const ValueKey('footer')));
+      expect(footer.width, width == 160 ? 112 : width.clamp(0, 72));
+      final before = taps;
+      await tester.tapAt(footer.centerLeft + const Offset(2, 0));
+      await tester.tapAt(footer.centerRight - const Offset(2, 0));
+      expect(taps, before + 2);
+    }
+  });
+
+  testWidgets('a narrow header leaves room for the close button', (
+    tester,
+  ) async {
+    var closed = false;
+    await mount(
+      tester,
+      Center(
+        child: SizedBox(
+          width: 80,
+          child: SeedPopover(titleText: 'Title', onClose: () => closed = true),
+        ),
+      ),
+      scale: 1.5,
+    );
+    final icon = find.byIcon(Icons.close_rounded);
+    expect(
+      tester.getBottomLeft(icon).dy,
+      lessThan(tester.getTopLeft(find.text('Title')).dy),
+    );
+    await tester.tap(icon);
+    expect(closed, isTrue);
+  });
+
+  testWidgets(
+    'footer contributes to auto width and body has its own viewport',
+    (tester) async {
+      await tester.pumpWidget(
+        seedAppCentered(
+          SeedPopover(
+            titleText: 'Card',
+            bodyPaddingX: 10,
+            bodyMaxHeight: 80,
+            body: Text(List.filled(18, 'line').join('\n')),
+            footer: const SizedBox(width: 360, height: 40),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final viewport = find.byType(SeedScrollArea);
+      expect(tester.getSize(find.byType(SeedPopover)).width, 408);
+      expect(tester.getSize(viewport), const Size(388, 80));
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+      await tester.pumpAndSettle();
+      final scroll = find.descendant(
+        of: viewport,
+        matching: find.byType(Scrollable),
+      );
+      expect(
+        tester.state<ScrollableState>(scroll).position.pixels,
+        greaterThan(0),
+      );
+    },
+  );
+
+  testWidgets('Tab enters the content before controls when autofocus is off', (
+    tester,
+  ) async {
+    final trigger = FocusNode();
+    final action = FocusNode();
+    addTearDown(trigger.dispose);
+    addTearDown(action.dispose);
+    await tester.pumpWidget(
+      seedAppCentered(
+        SeedPopoverTrigger(
+          defaultOpen: true,
+          autoFocus: false,
+          triggerBuilder: (_, _, toggle) => TextButton(
+            focusNode: trigger,
+            onPressed: toggle,
+            child: const Text('Open'),
+          ),
+          builder: (_) => TextButton(
+            focusNode: action,
+            onPressed: () {},
+            child: const Text('Action'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    trigger.requestFocus();
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(trigger.hasFocus, isFalse);
+    expect(action.hasFocus, isFalse);
+    expect(FocusManager.instance.primaryFocus?.context, isNotNull);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(action.hasPrimaryFocus, isTrue);
+  });
+
   group('layout', () {
     setUpAll(loadSeedTestFonts);
 

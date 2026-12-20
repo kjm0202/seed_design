@@ -33,7 +33,7 @@ void main() {
               events.add('value $value ${details.stepDelta}'),
         ),
         SeedWheelColumn.typed(
-          items: const ['Loop'],
+          items: const ['Loop', 'Next'],
           looping: true,
           onChanged: (index) => events.add('loop index $index'),
           onStepChanged: (index, delta) =>
@@ -69,13 +69,13 @@ void main() {
 
       final loop = wheels.last;
       final itemExtent = tester.widget<ListWheelScrollView>(loop).itemExtent;
-      await tester.tapAt(tester.getCenter(loop) + Offset(0, itemExtent));
+      await tester.tapAt(tester.getCenter(loop) + Offset(0, 2 * itemExtent));
       await tester.pumpAndSettle();
       expect(events, [
         'index 1 Afternoon',
         'index 2 Evening',
         'value Evening 2',
-        'loop step 0 1',
+        'loop step 0 2',
       ]);
       expect(haptics, [
         if (enableHaptics) ...[selectionClick, selectionClick],

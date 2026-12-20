@@ -66,6 +66,77 @@ class _CounterPanelState extends State<_CounterPanel> {
 }
 
 void main() {
+  for (final chips in [false, true]) {
+    final name = chips ? 'ChipTabs' : 'Tabs';
+    testWidgets('$name keeps drag disabled after resize and adding a page, '
+        'and pairs callbacks once per enabled swipe', (tester) async {
+      final events = <String>[];
+      final changes = <String>[];
+      Future<void> show(bool enabled, int count, double height) async {
+        final items = _items.take(count).toList();
+        final panels = [
+          for (final panel in _panels.take(count))
+            SizedBox(height: height, child: panel),
+        ];
+        void start() => events.add('start');
+        void end() => events.add('end');
+        await tester.pumpWidget(
+          seedApp(
+            chips
+                ? SeedChipTabsView(
+                    items: items,
+                    carousel: true,
+                    dynamicHeight: true,
+                    swipeable: enabled,
+                    onSwipeStart: start,
+                    onSwipeEnd: end,
+                    onValueChange: changes.add,
+                    children: panels,
+                  )
+                : SeedTabsView(
+                    items: items,
+                    carousel: true,
+                    dynamicHeight: true,
+                    swipeable: enabled,
+                    onSwipeStart: start,
+                    onSwipeEnd: end,
+                    onValueChange: changes.add,
+                    children: panels,
+                  ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.getSize(_viewport).height, height);
+      }
+
+      for (final (count, height) in [(2, 100.0), (2, 180.0), (3, 180.0)]) {
+        await show(false, count, height);
+        await tester.drag(_viewport, const Offset(-620, 0));
+        await tester.pumpAndSettle();
+        _expectPage(tester, 0, 'Panel A');
+        expect(events, isEmpty);
+        expect(changes, isEmpty);
+      }
+      for (final index in [1, 2]) {
+        await show(true, 3, 180);
+        final gesture = await _dragTowardB(tester);
+        await tester.pump();
+        expect(events, ['start']);
+        await gesture.up();
+        await tester.pumpAndSettle();
+        expect(events, ['start', 'end']);
+        events.clear();
+        _expectPage(tester, index, index == 1 ? 'Panel B' : 'Panel C');
+      }
+      await show(false, 3, 100);
+      await tester.drag(_viewport, const Offset(620, 0));
+      await tester.pumpAndSettle();
+      _expectPage(tester, 2, 'Panel C');
+      expect(events, isEmpty);
+      expect(changes, ['b', 'c']);
+    });
+  }
+
   for (final accepts in [true, false]) {
     testWidgets('controlled scroll reset (accepts=$accepts)', (tester) async {
       final scroll = ScrollController();
