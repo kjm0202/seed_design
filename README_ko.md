@@ -16,7 +16,7 @@
 
 ## 설치
 
-2.2.0에서 업데이트한다면 [2.3.0 변경 이력](https://github.com/kjm0202/seed_design/blob/master/CHANGELOG_ko.md#230)에서 포커스, 선택기 콜백, 모달 내비게이션과 사용자 정의 타입의 변경 사항을 확인하세요.
+2.x에서 올리는 경우 먼저 [3.0.0 마이그레이션 안내](https://github.com/kjm0202/seed_design/blob/master/CHANGELOG_ko.md#300)를 확인하세요. 열거형 값을 모두 나열하는 `switch`에는 `SeedOverlayDismissReason.keyboardClose`와 `SeedLabel.disabled`를 각각 추가하세요.
 
 앱의 `pubspec.yaml`에 의존성을 추가합니다. `Icon(Icons.add)` 등 `Icons`의
 글리프에 필요한 Material 아이콘 폰트를 번들에 포함하려면 같은 파일에
@@ -27,7 +27,7 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.7.0
-  seed_design: ^2.3.0
+  seed_design: ^3.0.0
 
 flutter:
   uses-material-design: true
@@ -252,11 +252,11 @@ SeedField(
 
 버튼의 기본 variant는 `brandSolid`, 배지는 `solid`입니다. 다른 외형을 유지하려면 variant를 명시하세요. 로딩 중에도 동작해야 하는 버튼에는 `disableOnLoading: false`를 지정하세요. 배지의 `action`에 `SeedBadgeAction`을 넣고 `semanticsLabel`과 `onPressed`를 지정하면 키보드 조작과 버튼 의미론을 제공합니다.
 
-`showSeedAlertDialog`는 기본적으로 명시적인 액션으로 닫습니다. 배경 탭으로 닫으려면 `barrierDismissible: true`를 지정하세요. 기본 액션은 세로로 배치되며 긴 내용은 스크롤됩니다.
+`showSeedAlertDialog`는 기본적으로 배경 탭을 무시합니다. Escape로 닫으면 `null`이 반환될 수 있으므로 `true`일 때만 확인으로 처리하세요. Escape를 막으려면 `closeOnEscape: false`를, 배경 탭으로 닫으려면 `barrierDismissible: true`를 지정하세요. 기본 액션은 세로로 배치되며 긴 내용은 스크롤됩니다.
 
 아이콘만 있는 버튼에는 화면 읽기 프로그램이 용도를 안내할 수 있도록 `semanticsLabel`을 넣어주세요. 입력창에 직접 전달한 `TextEditingController`와 `FocusNode`는 사용한 쪽에서 해제해야 합니다.
 
-API 이름은 각 컴포넌트의 공식 React prop을 기준으로 합니다. Select는 단일·다중 선택 모두 리스트형 `value/defaultValue/onValueChange`를 사용합니다. non-null 값은 부모가 관리하며, 빈 선택도 부모가 관리하려면 `controlled: true`를 지정합니다. default 값은 내부 상태를 한 번 초기화합니다. 텍스트·첨부 입력에는 컨트롤러 또는 값과 초깃값 중 한 방식만 전달합니다.
+API 이름은 각 컴포넌트의 공식 React prop을 기준으로 합니다. Select는 단일·다중 선택 모두 리스트형 `value/defaultValue/onValueChange`를 사용합니다. 빈 선택을 뜻하는 `value: []`를 포함해 null이 아닌 값은 부모가 관리합니다. `null`을 전달할 때도 부모가 관리하려면 `controlled: true`를 지정하세요. default 값은 내부 상태를 한 번 초기화합니다. 텍스트·첨부 입력에는 컨트롤러 또는 값과 초깃값 중 한 방식만 전달합니다.
 
 다른 컴포넌트의 사용법은 [예제 코드](example/lib/stackflow_spa)에서 확인할 수 있습니다.
 

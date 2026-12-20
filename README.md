@@ -16,7 +16,7 @@ Verified with Flutter 3.50.3 (stable) and Dart 3.14.3.
 
 ## Installation
 
-Upgrading from 2.2.0? Review the [2.3.0 migration notes](https://github.com/kjm0202/seed_design/blob/master/CHANGELOG.md#230) for changes to focus, picker callbacks, modal navigation and custom implementations.
+Upgrading from 2.x? Read the [3.0.0 migration notes](https://github.com/kjm0202/seed_design/blob/master/CHANGELOG.md#300) before changing your version constraint. Update exhaustive switches to handle `SeedOverlayDismissReason.keyboardClose` and `SeedLabel.disabled`.
 
 Add these dependencies to your app’s `pubspec.yaml`. Enable
 `uses-material-design` in the same file to bundle the Material icon font used
@@ -27,7 +27,7 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.7.0
-  seed_design: ^2.3.0
+  seed_design: ^3.0.0
 
 flutter:
   uses-material-design: true
@@ -253,11 +253,11 @@ Buttons fit their content by default. Set `isFullWidth: true` to fill the parent
 
 Buttons default to `brandSolid`; badges default to `solid`. Use an explicit variant to retain another appearance. Set `disableOnLoading: false` when a loading button must remain actionable. `SeedBadgeAction` adds keyboard activation and button semantics to a badge’s `action` slot; provide its `semanticsLabel` and `onPressed`.
 
-`showSeedAlertDialog` requires an explicit action by default. Set `barrierDismissible: true` to allow dismissal by tapping the backdrop. Its default actions are stacked vertically and long content scrolls.
+`showSeedAlertDialog` ignores backdrop taps by default. Escape closes the dialog and can return `null`. Treat only `true` as confirmation. Set `closeOnEscape: false` to disable Escape or `barrierDismissible: true` to allow backdrop dismissal. The default actions stack vertically and long content scrolls.
 
 Give icon-only buttons a `semanticsLabel` so screen readers can describe their action. If you pass a `TextEditingController` or `FocusNode` to an input, you are responsible for disposing of it.
 
-Use the official React prop names for each component. Select uses list-valued `value/defaultValue/onValueChange` for single and multiple selection. Non-null values are parent-controlled; use `controlled: true` to control an empty selection. Default values initialize local state once. Supply either a text/attachment controller or values and defaults.
+Use the official React prop names for each component. Select uses list-valued `value/defaultValue/onValueChange` for single and multiple selection. Non-null values are parent-controlled, including `value: []` for an empty selection. Set `controlled: true` to keep control when passing `null`. Default values initialize local state once. Supply either a text/attachment controller or values and defaults.
 
 See the [example code](https://github.com/kjm0202/seed_design/tree/master/example/lib/stackflow_spa) for other components.
 

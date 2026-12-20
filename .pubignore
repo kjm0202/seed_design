@@ -2,8 +2,11 @@ screenshots/
 /doc/
 /example/doc/
 /example/assets/fonts/README.md
+/example/ios/Runner/Assets.xcassets/LaunchImage.imageset/README.md
 /AGENTS.md
 .gemini/
+.claude/
+.codex/
 test/
 
 # Build artifacts and machine-local configuration are never package contents.

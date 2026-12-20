@@ -1,10 +1,80 @@
+## 3.0.0
+
+This release brings the Flutter port up to SEED Design React 3.6.2, CSS 3.7.1 and rootage-artifacts 3.6.3. Mobile behavior was compared with Lynx React and CSS 1.8.0. The minimum versions remain Flutter 3.47.0 and Dart 3.13.0.
+
+### Upgrading from 2.x
+
+Change the dependency to `seed_design: ^3.0.0` and run `flutter analyze`. Two new enum values can break exhaustive switches.
+
+- Handle `SeedOverlayDismissReason.keyboardClose` when Enter or Space closes a Select with no highlighted option. Keep this case separate from a selection.
+- Handle `SeedLabel.disabled` in custom label resolvers. Flutter Web uses this localized hint for controls whose role omits the disabled state.
+
+If you use the 2.2.0 release on pub.dev, also review the [2.3.0 changes](#230) included here. In particular, triggers now use the root navigator by default, and date wheels commit on close.
+
+Check classes that use `implements` and wrappers that pass constructors as functions for the new optional arguments and getters. `SeedGrid` now throws `ArgumentError` for negative or non-finite gaps, including a shared `gap` overridden on both axes. Use `Stack` for overlapping items.
+
+| Area | New behavior | To keep the previous behavior |
+| --- | --- | --- |
+| Responsive pair | The gap defaults to zero. | Pass `gap: 8`. |
+| Select | Anchored menus center on the trigger. | Set `align: SeedOverlayAlign.start` on `SeedSelect` or `SeedSelectFormField`. |
+| Popover | An action with no explicit variant uses the brand fill inside a popover. | Pass `variant: SeedButtonVariant.neutralSolid`. |
+| Segmented text input | Explicit `false` on a segment can override an enclosing field's disabled or read-only state. The input's own restrictions still apply. | Omit `disabled` and `readOnly` on the segment when inheriting field restrictions. |
+| Text input and field | With `autoResize: true`, an explicit `maxLines` now caps growth. | Omit `maxLines` or pass null for unrestricted growth. |
+| Dialog | Responsive sheets use 16 logical pixels of horizontal body padding. Non-scrolling dialogs honor explicit body padding. | Pass `bodyPadding: const EdgeInsets.symmetric(horizontal: 24)` for the old sheet inset. Check for duplicate padding on non-scrolling bodies. |
+| Attachments | A standalone input shows a file tile for a name and size without media. | Pass `type: SeedAttachmentType.image` for an image placeholder. |
+| Menu sheet | The handle follows `swipeable`. The helper hides Cancel when the sheet supports drag dismissal. | Pass `showHandle: true` or `showCancelButton: true` explicitly. |
+| Snapping bottom sheet | `enableDrag: false` now blocks resizing and dismissal by dragging the handle or body. | For resizing without drag dismissal, pass `enableDrag: true, dragDismissible: false` to `showSeedBottomSheet`. |
+| Pull to refresh | The default `displacement` is 44 logical pixels. | For the previous loading position, set `displacement` to `40` when `threshold >= 88`, or `40 + (88 - threshold)` for smaller thresholds. |
+| Tag group | The default separator includes surrounding spaces. | For the previous fixed gap, pass `separatorWidget: const Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: Text('·'))`. |
+
+### Tabs, overlays and sheets
+
+- `SeedTabItem.onTap` runs before a selection change and also runs on reselection. Swiping and arrow navigation only change the selection.
+- Tabs and chip tabs honor `swipeable: false` after panels are added or resized. Swipe callbacks fire once per gesture. `orientation` selects the keyboard navigation axis. Line tabs also accept `tone: SeedTabsTone.transparent`.
+- Use `scrollAlign` to position a selected tab at the start, center, end or nearest visible edge. Omitting it keeps the existing React visibility margin. If the viewport changes during a scroll to the selected tab, the tab strip adjusts to the new width. Manual scrolling is preserved.
+- Segmented controls shrink equal-width items together on narrow screens. The four-item limit in 2.3.0 has been removed. At least two items are required.
+- Modal triggers accept `lazyMount` and `unmountOnExit`. Both default to true. Set `unmountOnExit: false` to retain a draft across openings. A retained, hidden sheet no longer receives a delayed handle tap.
+- A bottom sheet can switch between modal and non-modal presentation while open. Nested Escape and Back actions target the top layer. Selecting a menu action beneath a non-modal sheet closes the correct menu.
+- Use `SeedSheetSnapPoint.fit` for content-sized stops. `onActiveSnapChange`, `onSnapChange` and `onPositionChange` report the target, arrival and visible height. `snapToSequentialPoint` disables the fast-fling shortcut. A long drag can still cross multiple stops.
+- On the web, snapping uses average drag speed. Above 2 logical pixels per millisecond, a fling goes to an endpoint or dismisses the sheet. Otherwise, a drag faster than 0.4 and shorter than 40% of the viewport moves one stop or dismisses from the lowest stop. Slower or longer drags settle at the nearest stop. Native sheets keep the pull-to-close threshold below the lowest stop.
+- Bottom sheets and menu sheets report `onBackdropTap` even when closing on an outside tap is disabled.
+- Modal dialogs, sheets and side panels keep Tab and Shift+Tab inside the open surface by default. Disabling sheet modality restores the navigator's traversal policy. A menu sheet's hidden close action stays last when it becomes visible.
+- Sheet triggers expose `fixed`, `repositionInputs`, `autoFocus`, `scrollLockTimeout` and `onClose`. Use `onOpenChange` for open-state requests and `onAnimationEnd` for completed transitions. Height caps respect safe areas even when specified in pixels.
+- Popovers and help bubbles follow updated safe areas and support ordered fallback placements. Narrow popovers keep the footer action inside its hit area. Menu, Select and Popover restore keyboard navigation when Shift+Tab moves outside.
+
+### Controls and accessibility
+
+- Use `SeedSideNavigation.semanticsLabel` to distinguish navigation landmarks. Header and footer builders can read `SeedSideNavigationContextValue.transitioning` to defer tooltips until the width settles. The outer provider reflects its sidebars after the frame.
+- Reorderable file attachments keep their accessible filenames during uploads and retries. Keyboard navigation reaches both ends of a scrolled strip and skips disabled files without loading every thumbnail.
+- Nested pressables show the focus ring and report accessibility focus only on the button receiving keyboard input.
+- On Flutter Web, `SeedSearchInput` preserves Korean IME composition when accessibility is enabled before editing. Enter can confirm a syllable without submitting the search. Escape clears an editable query before it dismisses an enclosing dialog.
+- On Flutter Web, pasting across plain segments now updates their accessible values even when focus skips a segment. Each editor and trailing icon keeps its own tap area.
+- `SeedSegmentedTextInput` waits for IME confirmation before advancing to the next segment. Cancelling a draft or exceeding the character limit restores the latest controlled value. Web accessibility inputs expose their read-only state and numeric keyboard hints.
+- On Flutter Web 3.50.3, enabling accessibility after text editing has started can interrupt IME composition. For Korean input with assistive technology, enable accessibility before the first edit in a newly loaded page.
+- `SeedFooterLinkText` wraps its icon when space is tight. A standalone `SeedMannerTemp` aligns to the start of the row. Use `Align(alignment: AlignmentDirectional.centerEnd)` to place it at the trailing edge.
+- Read-only date pickers allow month and year navigation while blocking day selection and reset. Use `disabled: true` to block navigation as well.
+- Attachment fields can expose `required` to assistive technology independently of `showRequiredIndicator`. Omitting `required` preserves the previous behavior. Neither option validates files.
+- Customize date and quantity picker icons, checkbox and radio marks, Select indicators, slider value bubbles and time picker wheels. Grid tracks, item alignment, wrapping and baseline controls support more responsive layouts.
+- Tabbing to a range slider brings the track and thumb into view. In side panels and side navigation, keyboard focus moves through the scrolling body before the pinned footer. The focused control scrolls clear of the bottom fade.
+- Slider thumbs preserve their names, values and validation state after touch scrolling on the web. Quantity controls, dialogs and attachments expose more specific labels.
+- `SeedPullToRefresh` can report pull gestures without `onRefresh`. Omitting it skips the loading state and removes the refresh action.
+- Neutral progress tracks use `bg.neutralWeakAlpha`. Set `trackColor` for a fixed color. `SeedHapticPreset` and `SeedHapticPrimitive` support system and custom feedback.
+
+### Web example
+
+Home tabs keep the requested section visible during rapid navigation. Browser history restores detail links and nested sheets. Form submission, draft retention, image loading, responsive panels and keyboard navigation now follow the corresponding Stackflow demos more closely. Side panel text supports selection, and the width demo keeps its marker visible at large text scales. On Chrome, vertical drags inside the accessible multiline editor scroll the example page when the editor fits its content.
+
+Tab and Shift+Tab reach the full set of enabled controls in long lists, even across blocks of disabled rows. The form presents its submit button after the final agreement in keyboard order.
+
+Keyboard navigation follows the Home catalog section by section at all four grid widths. The menu, popover and help bubble examples keep the app bar after the scrolling content. The safe area example keeps focused controls above its sticky footer. The chat sheet announces the focused room separately from the selected room.
+
 ## 2.3.0
 
-This release adds keyboard-aware form layouts, finer control over pickers and richer accessibility labels. It targets SEED Design React and CSS 3.5.0, with mobile interactions checked against Lynx React 1.5.0. The minimum versions remain Flutter 3.47.0 and Dart 3.13.0.
+These changes first appeared in the Git tag `v2.3.0` and are included in 3.0.0. They add keyboard-aware form layouts, finer control over pickers and richer accessibility labels. The tag targets SEED Design React and CSS 3.5.0, with mobile interactions checked against Lynx React 1.5.0. The minimum versions remain Flutter 3.47.0 and Dart 3.13.0.
 
 ### Upgrading from 2.2.0
 
-The constraint `^2.2.0` allows this update. Run `flutter analyze` after upgrading and check these defaults before shipping your app.
+Review these defaults when upgrading from 2.2.0.
 
 | Area | What changed | How to keep the previous behavior |
 | --- | --- | --- |
@@ -26,7 +96,7 @@ No existing public names were removed. Some 2.2.0 patterns can still fail to com
 - **Wrappers and names.** If you reassign a variable inferred from a constructor tear-off, give it the function type your app needs or update its wrapper to accept the new optional arguments. Check overrides and extensions for name collisions. Qualify ambiguous imports with a prefix.
 - **Deprecated.** Use `SeedSelectBoxGroup.radio` in place of `SeedSelectBoxGroupScope` and `SeedSelectBoxFocusCoordinator`. Both helpers remain available.
 
-Release builds now reject invalid inputs with `ArgumentError`. Use 2–4 segments in `SeedSegmentedControl`, positive grid track counts and table page sizes, and `min <= max` in `SeedQuantityPicker`.
+Release builds now reject invalid inputs with `ArgumentError`. Use positive grid track counts and table page sizes, and `min <= max` in `SeedQuantityPicker`. In 2.3.0, `SeedSegmentedControl` requires 2–4 segments. Version 3.0.0 removes the upper limit.
 
 ### Themes and Material integration
 
