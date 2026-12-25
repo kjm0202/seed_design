@@ -18,6 +18,10 @@ import yaml
 
 TAG = '@seed-design/css@3.7.1'
 REVISION = '0480e4c1ccfa7d2455b5800735b1d0c9c02a8217'
+# Remove each override once the pinned CSS release includes its changes.
+COMPONENT_REVISIONS = {
+    'floating-action-button': '44db1e4c005ddaa4b49f7c2c836c823a31b443e0',
+}
 ROOTAGE = PurePosixPath('packages/rootage')
 FIXTURE = Path(__file__).resolve().parents[1] / 'test/fixtures/seed_official_reference.json'
 
@@ -31,8 +35,8 @@ def snapshot(upstream):
     if revision != REVISION:
         raise SystemExit(f'{TAG} resolves to {revision}; expected {REVISION}')
 
-    def data_at(path):
-        return (yaml.safe_load(git(upstream, 'show', f'{revision}:{path}')) or {}).get('data')
+    def data_at(path, source=revision):
+        return (yaml.safe_load(git(upstream, 'show', f'{source}:{path}')) or {}).get('data')
 
     yaml_paths = git(upstream, 'ls-tree', '-rz', '--name-only', revision, '--', str(ROOTAGE))
     paths = sorted(
@@ -51,7 +55,7 @@ def snapshot(upstream):
                 sources.append(str(path))
     for path in paths:
         if path.parent == ROOTAGE / 'components':
-            data = data_at(path)
+            data = data_at(path, COMPONENT_REVISIONS.get(path.stem, revision))
             if data is not None:
                 components[path.stem] = data.get('definitions', {})
                 sources.append(str(path))
@@ -59,6 +63,7 @@ def snapshot(upstream):
         'upstream': 'https://github.com/daangn/seed-design',
         'tag': TAG,
         'revision': revision,
+        'componentRevisions': COMPONENT_REVISIONS,
         'sources': sources,
         'tokens': tokens,
         'components': components,

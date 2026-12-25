@@ -2,6 +2,8 @@
 
 This release brings the Flutter port up to SEED Design React 3.6.2, CSS 3.7.1 and rootage-artifacts 3.6.3. Mobile behavior was compared with Lynx React and CSS 1.8.0. The minimum versions remain Flutter 3.47.0 and Dart 3.13.0.
 
+Two changes follow the upstream development branch after those releases. Floating action buttons keep a 48 logical pixel height and a 20 logical pixel icon as the label expands or collapses. Alert dialogs now use a neutral confirmation button by default. Destructive confirmations retain critical emphasis.
+
 ### Upgrading from 2.x
 
 Change the dependency to `seed_design: ^3.0.0` and run `flutter analyze`. Two new enum values can break exhaustive switches.

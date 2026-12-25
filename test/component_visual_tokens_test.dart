@@ -376,6 +376,41 @@ void main() {
     },
   );
 
+  testWidgets('FAB geometry follows the pinned post-release recipe', (
+    tester,
+  ) async {
+    const component = 'floating-action-button';
+    expect(
+      officialSeed['componentRevisions'][component],
+      '44db1e4c005ddaa4b49f7c2c836c823a31b443e0',
+    );
+    for (final extended in [true, false]) {
+      final variant = 'extended=$extended';
+      await mount(
+        tester,
+        SeedFloatingActionButton.extended(
+          icon: const Icon(Icons.add),
+          label: 'Write',
+          extended: extended,
+          onPressed: () {},
+        ),
+      );
+      final button = tester.getSize(find.byType(SeedFloatingActionButton));
+      final height = officialProp(
+        component,
+        variant,
+        'root',
+        extended ? 'minHeight' : 'size',
+      );
+      expect(button.height, height);
+      if (!extended) expect(button.width, height);
+      expect(
+        tester.getSize(find.byIcon(Icons.add)),
+        Size.square(officialProp(component, variant, 'icon', 'size')),
+      );
+    }
+  });
+
   testWidgets('floating buttons and callouts apply official pressed colors', (
     tester,
   ) async {

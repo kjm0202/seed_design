@@ -331,7 +331,7 @@ class SeedAlertDialog extends StatelessWidget {
   String? get cancelText =>
       _cancelText == _automaticCancelText ? '취소' : _cancelText;
 
-  /// Whether the confirmation action has critical/destructive emphasis.
+  /// Whether the confirmation action uses critical emphasis instead of neutral.
   final bool isCritical;
 
   /// Optional confirmation callback, invoked when the user confirms.
@@ -458,7 +458,7 @@ class SeedAlertDialog extends StatelessWidget {
                             label: confirmText,
                             variant: isCritical
                                 ? SeedButtonVariant.criticalSolid
-                                : SeedButtonVariant.brandSolid,
+                                : SeedButtonVariant.neutralSolid,
                             onPressed: () {
                               if (onConfirm != null) {
                                 onConfirm!();

@@ -11,8 +11,10 @@ import '../overlay/seed_anchored_overlay.dart';
 /// Floating Action Button component of SEED Design System.
 ///
 /// Prominently displays the screen's primary action floating above content.
+/// The button is 48 × 48 px when collapsed and stays 48 px tall as the
+/// label appears or disappears.
 class SeedFloatingActionButton extends StatelessWidget {
-  /// Primary icon; uses 24 px in compact mode and 16 px with a label.
+  /// Primary icon in a 20 × 20 px slot in both states.
   final Widget icon;
 
   /// Optional text displayed by the extended button.
@@ -196,14 +198,13 @@ class SeedFloatingActionButton extends StatelessWidget {
                       style: captionStyle,
                     ),
               builder: (context, expanded, caption) {
-                final iconSize = 24 - 8 * expanded;
+                const iconSize = SeedDimension.x5;
                 return Container(
-                  constraints: BoxConstraints(minHeight: 56 - 8 * expanded),
+                  height: SeedDimension.x12,
                   padding: EdgeInsets.symmetric(
                     horizontal:
-                        SeedDimension.x4 +
-                        (SeedDimension.x4_5 - SeedDimension.x4) * expanded,
-                    vertical: SeedDimension.x3 * expanded,
+                        SeedDimension.x3_5 +
+                        (SeedDimension.x4_5 - SeedDimension.x3_5) * expanded,
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -223,7 +224,6 @@ class SeedFloatingActionButton extends StatelessWidget {
                             child: Align(
                               alignment: AlignmentDirectional.centerStart,
                               widthFactor: expanded,
-                              heightFactor: expanded,
                               child: Opacity(opacity: expanded, child: caption),
                             ),
                           ),

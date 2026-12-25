@@ -6,9 +6,11 @@ Reference: https://github.com/daangn/seed-design
 
 The YAML token and component snapshot in `test/fixtures/seed_official_reference.json`
 comes from revision `0480e4c1ccfa7d2455b5800735b1d0c9c02a8217` (CSS 3.7.1 and
-rootage-artifacts 3.6.3). With PyYAML installed, use
+rootage-artifacts 3.6.3), except for `floating-action-button`, which uses the
+updated geometry from [SEED #3010](https://github.com/daangn/seed-design/pull/3010)
+at revision `44db1e4c005ddaa4b49f7c2c836c823a31b443e0`. With PyYAML installed, use
 `python tool/seed_reference.py doc/react_package_3.3.0 --check` to verify the
-snapshot against the release tag. Omit `--check` to regenerate the fixture.
+snapshot against the release tag and this commit. Omit `--check` to regenerate the fixture.
 
 The gradient stop definitions in `lib/src/foundations/gradient/seed_gradient.dart`
 were generated from revision `5c98c886e1b4bec422b420f073e70401eb3803db` (3.3.0),

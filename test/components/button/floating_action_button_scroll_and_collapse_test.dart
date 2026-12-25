@@ -36,7 +36,8 @@ Widget _fab(ScrollController controller, {bool? extended}) =>
 void _expectExpanded(WidgetTester tester, bool expanded) {
   final fab = find.byType(SeedFloatingActionButton);
   final label = find.text(_fabLabel);
-  expect(tester.getSize(fab).width, expanded ? greaterThan(56) : 56);
+  expect(tester.getSize(fab).height, 48);
+  expect(tester.getSize(fab).width, expanded ? greaterThan(48) : 48);
   expect(
     tester
         .widget<Opacity>(
@@ -195,7 +196,7 @@ void main() {
 
   group('Label collapse', () {
     testWidgets(
-      'an extended FAB retains its label and animates when collapsed',
+      'a FAB retains its label, height and icon size in both directions',
       (tester) async {
         Widget fab(bool extended) => seedAppCentered(
           SeedFloatingActionButton.extended(
@@ -213,33 +214,72 @@ void main() {
               find.ancestor(of: label, matching: find.byType(Opacity)).first,
             )
             .opacity;
+        void expectGeometry() {
+          expect(tester.getSize(button).height, 48);
+          expect(tester.getSize(icon), const Size(20, 20));
+          expect(IconTheme.of(tester.element(icon)).size, 20);
+        }
+
         await tester.pumpWidget(fab(true));
         await tester.pumpAndSettle();
         final original = tester.getSize(button);
         final element = tester.element(label);
-        expect(tester.getSize(icon).width, 16);
-        await tester.pumpWidget(fab(false));
-        await tester.pump(SeedDuration.d4 ~/ 2);
-        expect(opacity(), allOf(greaterThan(0), lessThan(1)));
-        expect(
-          tester.getSize(icon).width,
-          allOf(greaterThan(16), lessThan(24)),
-        );
-        expect(
-          tester.getSize(button).width,
-          allOf(greaterThan(56), lessThan(original.width)),
-        );
-        await tester.pumpAndSettle();
-        expect(tester.element(label), same(element));
-        expect(opacity(), 0);
-        expect(tester.getSize(button), const Size(56, 56));
-        expect(tester.getCenter(icon), tester.getCenter(button));
-        await tester.pumpWidget(fab(true));
-        await tester.pumpAndSettle();
-        expect(tester.element(label), same(element));
-        expect(opacity(), 1);
-        expect(tester.getSize(button), original);
+        expectGeometry();
+        for (final extended in [false, true]) {
+          await tester.pumpWidget(fab(extended));
+          for (var frame = 1; frame < 4; frame++) {
+            await tester.pump(SeedDuration.d4 ~/ 4);
+            expectGeometry();
+            expect(opacity(), allOf(greaterThan(0), lessThan(1)));
+            expect(
+              tester.getSize(button).width,
+              allOf(greaterThan(48), lessThan(original.width)),
+            );
+            expect(
+              tester.getTopLeft(icon).dx - tester.getTopLeft(button).dx,
+              allOf(greaterThan(14), lessThan(18)),
+            );
+            expect(
+              tester.getTopLeft(label).dx - tester.getTopRight(icon).dx,
+              allOf(greaterThan(0), lessThan(4)),
+            );
+          }
+          await tester.pumpAndSettle();
+          expectGeometry();
+          expect(tester.element(label), same(element));
+          expect(opacity(), extended ? 1 : 0);
+          expect(
+            tester.getSize(button),
+            extended ? original : const Size(48, 48),
+          );
+          if (!extended) {
+            expect(tester.getCenter(icon), tester.getCenter(button));
+          }
+        }
       },
     );
+
+    testWidgets('large text stays within the extended FAB', (tester) async {
+      await tester.pumpWidget(
+        seedAppCentered(
+          MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(3)),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 160),
+              child: SeedFloatingActionButton.extended(
+                icon: const Icon(Icons.add),
+                label: _fabLabel,
+                onPressed: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      final button = find.byType(SeedFloatingActionButton);
+      expect(tester.getSize(button), const Size(160, 48));
+      expect(tester.getSize(find.byIcon(Icons.add)), const Size(20, 20));
+      expect(tester.getSemantics(button).label, _fabLabel);
+      expect(tester.takeException(), isNull);
+    });
   });
 }

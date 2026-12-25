@@ -43,7 +43,7 @@ void main() {
             original = tester.getSize(finder);
             expect(tester.widget<Text>(find.text('New 5')).textSpan, caption);
           } else if (floating) {
-            expect(tester.getSize(finder).width, 56);
+            expect(tester.getSize(finder), const Size(48, 48));
           } else {
             expect(tester.getSize(finder), original);
           }

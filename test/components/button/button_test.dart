@@ -301,7 +301,7 @@ void main() {
       // Icon, gap and horizontal padding surround the label, with no expansion.
       expect(
         tester.getSize(first).width,
-        closeTo(labelWidth + 16 + 4 + 36, .01),
+        closeTo(labelWidth + 20 + 4 + 36, .01),
       );
       expect(tester.getTopLeft(first).dy, tester.getTopLeft(second).dy);
       expect(
@@ -342,7 +342,7 @@ void main() {
         expect(original.width, lessThan(240));
         update(() => extended = false);
         await tester.pumpAndSettle();
-        expect(tester.getSize(fab), const Size(56, 56));
+        expect(tester.getSize(fab), const Size(48, 48));
         update(() => extended = true);
         await tester.pumpAndSettle();
         expect(tester.getSize(fab), original);

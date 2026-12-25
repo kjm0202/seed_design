@@ -46,6 +46,35 @@ Finder get closeButton => find.byWidgetPredicate(
 );
 
 void main() {
+  testWidgets(
+    'alert actions reserve critical emphasis for destructive confirmation',
+    (tester) async {
+      addTearDown(tester.view.reset);
+      for (final critical in [false, true]) {
+        await mount(
+          tester,
+          Center(
+            child: SeedAlertDialog(
+              title: 'Title',
+              cancelText: 'Cancel',
+              confirmText: 'Confirm',
+              isCritical: critical,
+            ),
+          ),
+        );
+        SeedButton action(String label) =>
+            tester.widget<SeedButton>(find.widgetWithText(SeedButton, label));
+        expect(action('Cancel').variant, SeedButtonVariant.neutralWeak);
+        expect(
+          action('Confirm').variant,
+          critical
+              ? SeedButtonVariant.criticalSolid
+              : SeedButtonVariant.neutralSolid,
+        );
+      }
+    },
+  );
+
   testWidgets('fade padding cannot make nearly fitting content overflow', (
     tester,
   ) async {
