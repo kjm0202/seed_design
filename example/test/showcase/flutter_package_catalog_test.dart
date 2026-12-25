@@ -152,8 +152,9 @@ void main() {
     final area = tester.widget<SeedScrollArea>(find.byType(SeedScrollArea));
     final position = area.controller!.position;
     final fab = find.byType(SeedFloatingActionButton);
-    final expandedWidth = tester.getSize(fab).width;
-    expect(expandedWidth, greaterThan(56));
+    final expanded = tester.getSize(fab);
+    expect(expanded.width, greaterThan(48));
+    expect(expanded.height, 48);
 
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
@@ -161,10 +162,11 @@ void main() {
     await tester.pump();
     expect(position.pixels, greaterThan(0));
     await tester.pump(const Duration(milliseconds: 40));
-    final transitioning = tester.getSize(fab).width;
-    expect(transitioning, inExclusiveRange(56, expandedWidth));
+    final transitioning = tester.getSize(fab);
+    expect(transitioning.width, inExclusiveRange(48, expanded.width));
+    expect(transitioning.height, expanded.height);
     await tester.pumpAndSettle();
-    expect(tester.getSize(fab).width, 56);
+    expect(tester.getSize(fab), const Size.square(48));
 
     await tester.sendKeyEvent(LogicalKeyboardKey.end);
     await tester.pumpAndSettle();
@@ -174,7 +176,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.home);
     await tester.pumpAndSettle();
     expect(position.pixels, 0);
-    expect(tester.getSize(fab).width, expandedWidth);
+    expect(tester.getSize(fab), expanded);
 
     await tester.tap(fab);
     await tester.pumpAndSettle();
@@ -185,7 +187,7 @@ void main() {
     await tester.tap(find.byType(SeedContextualFloatingButton));
     await tester.pumpAndSettle();
     expect(position.pixels, 0);
-    expect(tester.getSize(fab).width, expandedWidth);
+    expect(tester.getSize(fab), expanded);
   });
 
   testWidgets('Notification badges follow their icon and text anchors in RTL', (
