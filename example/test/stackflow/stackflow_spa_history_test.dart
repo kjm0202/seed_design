@@ -240,7 +240,12 @@ void main() {
       await tester.tapAt(const Offset(4, 34));
       await tester.pumpAndSettle();
       expect(find.byType(SeedAlertDialog), findsOneWidget);
-      await tester.tap(find.widgetWithText(SeedButton, close));
+      final closeButton = find.widgetWithText(SeedButton, close);
+      expect(
+        tester.widget<SeedButton>(closeButton).variant,
+        SeedButtonVariant.neutralSolid,
+      );
+      await tester.tap(closeButton);
       await tester.pumpAndSettle();
       expect(browser.browserBackCalls, 1);
       await browser.visit(tester, base);

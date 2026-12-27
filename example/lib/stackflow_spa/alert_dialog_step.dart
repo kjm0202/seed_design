@@ -64,6 +64,7 @@ mixin AlertDialogStep<T extends StatefulWidget> on State<T> {
               children: [
                 SeedButton(
                   label: list ? '닫기' : '확인',
+                  variant: SeedButtonVariant.neutralSolid,
                   onPressed: () => Navigator.pop(dialogContext, false),
                 ),
                 if (navigate != null) ...[
