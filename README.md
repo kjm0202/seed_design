@@ -12,7 +12,7 @@ An unofficial Flutter port of Karrot’s [SEED Design](https://seed-design.io/).
 - Dart `>=3.13.0 <4.0.0` (use a Flutter SDK that bundles a Dart version in this range)
 - `material_ui` `>=1.7.0 <2.0.0` (`^1.7.0`)
 
-Verified with Flutter 3.50.3 (stable) and Dart 3.14.3.
+Verified with Flutter 3.50.4 (stable) and Dart 3.14.4.
 
 ## Installation
 

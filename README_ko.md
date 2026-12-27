@@ -12,7 +12,7 @@
 - Dart `>=3.13.0 <4.0.0` (이 범위의 Dart를 포함한 Flutter SDK를 사용하세요)
 - `material_ui` `>=1.7.0 <2.0.0` (`^1.7.0`)
 
-현재 검증 SDK는 Flutter 3.50.3(stable, Dart 3.14.3)입니다.
+현재 검증 SDK는 Flutter 3.50.4(stable, Dart 3.14.4)입니다.
 
 ## 설치
 
